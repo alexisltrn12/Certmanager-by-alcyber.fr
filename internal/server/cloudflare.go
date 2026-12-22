@@ -166,7 +166,7 @@ func (s *Server) buildManaged(m ManagedIssuer) (Issuer, error) {
 		dir = letsEncryptStaging
 	}
 	return &acmeIssuer{srv: s, dns: cloudflareDNS{tok},
-		cfg: IssuerConfig{Name: m.Name, Type: "acme", Directory: dir, Email: m.Email, Challenge: "dns-01", DNSWait: 20}}, nil
+		cfg: IssuerConfig{Name: m.Name, Type: "acme", Directory: dir, Email: m.Email, Challenge: "dns-01", DNSWait: 30}}, nil
 }
 
 func (s *Server) issuer(name string) Issuer {

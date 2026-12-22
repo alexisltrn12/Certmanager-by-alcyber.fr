@@ -210,10 +210,8 @@ func (a *acmeIssuer) Issue(ctx context.Context, _ crypto.Signer, csr []byte, dom
 	if err != nil {
 		return nil, fmt.Errorf("commande ACME : %w", err)
 	}
-	for _, u := range order.AuthzURLs {
-		if err := a.authorize(ctx, cli, u); err != nil {
-			return nil, err
-		}
+	if err := a.authorizeAll(ctx, cli, order.AuthzURLs); err != nil {
+		return nil, err
 	}
 	if order, err = cli.WaitOrder(ctx, order.URI); err != nil {
 		return nil, fmt.Errorf("commande ACME : %w", err)
@@ -233,38 +231,53 @@ func (a *acmeIssuer) Issue(ctx context.Context, _ crypto.Signer, csr []byte, dom
 	return out, nil
 }
 
-func (a *acmeIssuer) authorize(ctx context.Context, cli *acme.Client, url string) error {
-	z, err := cli.GetAuthorization(ctx, url)
-	if err != nil {
-		return err
+// authorizeAll publie toutes les preuves, puis demande toutes les validations.
+// L'ordre compte : *.exemple.fr et exemple.fr partagent le même nom DNS, et les
+// valider l'un après l'autre ferait relire à l'autorité une valeur en cache.
+func (a *acmeIssuer) authorizeAll(ctx context.Context, cli *acme.Client, urls []string) error {
+	type pending struct {
+		dom, uri string
+		ch       *acme.Challenge
 	}
-	if z.Status == acme.StatusValid {
+	var todo []pending
+	for _, u := range urls {
+		z, err := cli.GetAuthorization(ctx, u)
+		if err != nil {
+			return err
+		}
+		if z.Status == acme.StatusValid {
+			continue
+		}
+		p := pending{dom: z.Identifier.Value, uri: z.URI}
+		for _, c := range z.Challenges {
+			if c.Type == a.cfg.Challenge {
+				p.ch = c
+			}
+		}
+		if p.ch == nil {
+			return fmt.Errorf("%s : l'autorité ne propose pas la validation %s (un domaine générique exige dns-01)", p.dom, a.cfg.Challenge)
+		}
+		todo = append(todo, p)
+	}
+	if len(todo) == 0 {
 		return nil
 	}
-	var ch *acme.Challenge
-	for _, c := range z.Challenges {
-		if c.Type == a.cfg.Challenge {
-			ch = c
+	for _, p := range todo {
+		if p.ch.Type == "http-01" {
+			resp, err := cli.HTTP01ChallengeResponse(p.ch.Token)
+			if err != nil {
+				return err
+			}
+			path := cli.HTTP01ChallengePath(p.ch.Token)
+			a.srv.challenges.Store(path, resp)
+			defer a.srv.challenges.Delete(path)
+			continue
 		}
-	}
-	dom := z.Identifier.Value
-	if ch == nil {
-		return fmt.Errorf("%s : l'autorité ne propose pas la validation %s (un domaine générique exige dns-01)", dom, a.cfg.Challenge)
-	}
-	if ch.Type == "http-01" {
-		resp, err := cli.HTTP01ChallengeResponse(ch.Token)
+		val, err := cli.DNS01ChallengeRecord(p.ch.Token)
 		if err != nil {
 			return err
 		}
-		path := cli.HTTP01ChallengePath(ch.Token)
-		a.srv.challenges.Store(path, resp)
-		defer a.srv.challenges.Delete(path)
-	} else {
-		val, err := cli.DNS01ChallengeRecord(ch.Token)
-		if err != nil {
-			return err
-		}
-		fqdn := "_acme-challenge." + dom
+		fqdn := "_acme-challenge." + p.dom
 		cleanup, err := a.dns.Present(ctx, fqdn, val)
 		if err != nil {
 			return err
@@ -277,17 +290,23 @@ func (a *acmeIssuer) authorize(ctx context.Context, cli *acme.Client, url string
 				a.srv.event("warn", "Enregistrement DNS %s non supprimé : %v", fqdn, err)
 			}
 		}()
+	}
+	if a.cfg.Challenge == "dns-01" {
 		select {
 		case <-time.After(time.Duration(a.cfg.DNSWait) * time.Second):
 		case <-ctx.Done():
 			return ctx.Err()
 		}
 	}
-	if _, err := cli.Accept(ctx, ch); err != nil {
-		return fmt.Errorf("%s : %w", dom, err)
+	for _, p := range todo {
+		if _, err := cli.Accept(ctx, p.ch); err != nil {
+			return fmt.Errorf("%s : %w", p.dom, err)
+		}
 	}
-	if _, err := cli.WaitAuthorization(ctx, z.URI); err != nil {
-		return fmt.Errorf("validation de %s refusée : %w", dom, err)
+	for _, p := range todo {
+		if _, err := cli.WaitAuthorization(ctx, p.uri); err != nil {
+			return fmt.Errorf("validation de %s refusée : %w", p.dom, err)
+		}
 	}
 	return nil
 }

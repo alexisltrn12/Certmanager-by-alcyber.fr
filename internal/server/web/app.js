@@ -170,12 +170,12 @@ function pageCerts() {
 }
 
 const keyTypes = [["rsa2048", "RSA 2048 (compatible partout)"], ["ecdsa", "ECDSA P-256 (plus rapide)"], ["rsa4096", "RSA 4096"]];
-const domainsField = () => area("Noms de domaine", "domains", { required: true, placeholder: "www.exemple.fr\nexemple.fr" }, "Un par ligne. Le premier devient le nom principal.");
+const domainsField = () => area("Noms de domaine", "domains", { required: true, placeholder: "www.exemple.fr\nexemple.fr" }, "Un par ligne. Le premier devient le nom principal. Avec Cloudflare, *.exemple.fr est possible.");
 const splitDomains = (f) => f.get("domains").split(/[\s,;]+/).filter(Boolean);
 
 function dlgIssue() {
   if (!S.issuers.length) {
-    openDialog("Demander un certificat", h("p", null, "Aucune source n'est configurée. Ajoutez-en une dans la partie « issuers » de server.json, puis redémarrez le serveur."));
+    openDialog("Demander un certificat", h("div", { class: "stack" }, h("p", null, "Aucune source n'est configurée. La plus simple : Let's Encrypt avec votre compte Cloudflare."), h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgCloudflare(); } }, "Ajouter Cloudflare"))));
     return;
   }
   const d = openDialog("Demander un certificat", form([
@@ -366,6 +366,29 @@ function dlgDeploy(certId) {
   sync(true);
 }
 
+// ---- Cloudflare ----
+const tokenField = () => field("Jeton API Cloudflare", "token", { type: "password", required: true, autocomplete: "new-password" },
+  "À créer dans Cloudflare, page « API Tokens », avec le modèle « Edit zone DNS ». Il est chiffré ici et ne sera plus affiché. N'utilisez pas la clé API globale.");
+const zonesText = (z) => "Jeton accepté pour " + (z.length > 4 ? `${z.slice(0, 4).join(", ")} et ${z.length - 4} de plus` : z.join(", "));
+function dlgCloudflare() {
+  const d = openDialog("Let's Encrypt avec Cloudflare", form([
+    tokenField(),
+    h("div", { class: "two" }, field("Votre e-mail", "email", { type: "email", required: true }, "Transmis à Let's Encrypt pour votre compte."),
+      field("Nom de la source", "name", { required: true, value: "Let's Encrypt (Cloudflare)" })),
+    h("label", { class: "check" }, h("input", { type: "checkbox", name: "staging" }), "Mode essai : certificats non reconnus par les navigateurs"),
+    h("p", { class: "muted" }, "En ajoutant cette source, vous acceptez les conditions d'utilisation de Let's Encrypt."),
+  ], "Vérifier et ajouter", async (f) => {
+    const r = await api("POST", "/api/cloudflare", { name: f.get("name"), email: f.get("email"), token: f.get("token"), staging: f.has("staging") });
+    await refresh(); d.close(); toast(zonesText(r.zones));
+  }));
+}
+function dlgToken(name) {
+  const d = openDialog(`Changer le jeton de ${name}`, form(tokenField(), "Vérifier et remplacer", async (f) => {
+    const r = await api("POST", "/api/cloudflare/token", { name, token: f.get("token") });
+    d.close(); toast(zonesText(r.zones));
+  }));
+}
+
 // ---- Journal et réglages ----
 function pageLog() {
   const cls = { info: "", warn: "soon", error: "bad" };
@@ -384,12 +407,17 @@ function pageSettings() {
     await api("POST", "/api/password", { current: f.get("current"), next: f.get("next") });
     el.reset(); toast("Mot de passe changé");
   });
-  const types = { acme: "ACME", command: "commande externe", local_ca: "autorité interne" };
+  const types = { cloudflare: "Let's Encrypt avec Cloudflare", acme: "ACME", command: "commande externe", local_ca: "autorité interne" };
   return [
     h("div", { class: "head" }, h("h1", null, "Réglages")),
     h("div", { class: "sheet" }, h("div", { class: "empty" }, h("h2", null, "Sources de certificats"),
-      S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null, h("b", null, i.name), h("span", { class: "muted" }, types[i.type])))) : null,
-      h("p", null, "Elles se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page."),
+      S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null,
+        h("div", { class: "grow" }, h("b", null, i.name), h("p", null, types[i.type] + (i.staging ? ", mode essai" : ""))),
+        i.type === "cloudflare" && h("div", { class: "actions" },
+          h("button", { class: "btn", onclick: () => dlgToken(i.name) }, "Changer le jeton"),
+          h("button", { class: "btn danger", onclick: () => confirmDialog("Supprimer la source", `${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, "Supprimer", async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast("Source supprimée"); await refresh(); }) }, "Supprimer"))))) : null,
+      h("button", { class: "btn main", onclick: dlgCloudflare }, "Ajouter Cloudflare"),
+      h("p", null, "Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page."),
       h("h2", null, "Alertes"),
       h("p", null, S.alerts ? "Les échecs et les expirations proches vous sont signalés." : "Aucune alerte configurée. Renseignez « alerts » dans server.json (webhook ou e-mail)."),
       S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast("Alerte de test envoyée"); } catch (x) { toast(x.message); } } }, "Envoyer une alerte de test"),

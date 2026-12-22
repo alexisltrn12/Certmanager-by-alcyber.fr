@@ -121,6 +121,7 @@ type DB struct {
 	Tokens       []Token                 `json:"tokens"`
 	Events       []Event                 `json:"events"`
 	ACMEKeys     map[string]string       `json:"acmeKeys"`
+	Issuers      []ManagedIssuer         `json:"issuers"`
 }
 
 // Store garde l'état dans un fichier JSON, réécrit de façon atomique.

@@ -52,9 +52,18 @@ Le champ « Contrôle » (par exemple `127.0.0.1:443`) fait vérifier le certifi
 l'agent remet l'ancien et vous alerte, puis réessaie toutes les heures. Ce retour arrière couvre les fichiers et IIS,
 pas le Bureau à distance ni les actions locales du magasin Windows.
 
+## Let's Encrypt avec Cloudflare
+
+1. Dans Cloudflare, créez un jeton API avec le modèle « Edit zone DNS », limité aux domaines voulus.
+2. Dans « Réglages », cliquez sur « Ajouter Cloudflare » et collez le jeton. Il est contrôlé puis chiffré.
+3. Dans « Certificats », demandez votre certificat, `*.exemple.fr` compris.
+
+Le serveur crée l'enregistrement DNS de preuve, obtient le certificat, puis efface l'enregistrement. Il lui faut un
+accès sortant vers `api.cloudflare.com` et `acme-v02.api.letsencrypt.org`. Rien n'est à ouvrir depuis Internet.
+
 ## Sources de certificats
 
-Elles se déclarent dans `issuers` (`server.json`), puis le serveur doit être redémarré.
+Hors Cloudflare, elles se déclarent dans `issuers` (`server.json`), puis le serveur doit être redémarré.
 
 | `type` | Usage | Réglages |
 |---|---|---|

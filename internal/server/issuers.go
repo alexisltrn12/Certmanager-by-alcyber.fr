@@ -31,7 +31,7 @@ type Issuer interface {
 func (s *Server) newIssuer(c IssuerConfig) (Issuer, error) {
 	switch c.Type {
 	case "acme":
-		return &acmeIssuer{cfg: c, srv: s}, nil
+		return &acmeIssuer{cfg: c, srv: s, dns: hookDNS{c.DNSHook}}, nil
 	case "command":
 		return &commandIssuer{cfg: c}, nil
 	case "local_ca":
@@ -133,6 +133,7 @@ func runCommand(ctx context.Context, argv, extra []string, stdin string, env ...
 type acmeIssuer struct {
 	cfg IssuerConfig
 	srv *Server
+	dns dnsProvider
 	mu  sync.Mutex
 	cli *acme.Client
 }
@@ -264,14 +265,15 @@ func (a *acmeIssuer) authorize(ctx context.Context, cli *acme.Client, url string
 			return err
 		}
 		fqdn := "_acme-challenge." + dom
-		if _, err := runCommand(ctx, a.cfg.DNSHook, []string{"present", fqdn, val}, ""); err != nil {
+		cleanup, err := a.dns.Present(ctx, fqdn, val)
+		if err != nil {
 			return err
 		}
 		defer func() {
 			// Le nettoyage doit se faire même si la demande a expiré.
 			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 			defer cancel()
-			if _, err := runCommand(c, a.cfg.DNSHook, []string{"cleanup", fqdn, val}, ""); err != nil {
+			if err := cleanup(c); err != nil {
 				a.srv.event("warn", "Enregistrement DNS %s non supprimé : %v", fqdn, err)
 			}
 		}()

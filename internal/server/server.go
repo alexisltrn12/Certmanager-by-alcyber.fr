@@ -36,6 +36,7 @@ const (
 type Server struct {
 	cfg        *Config
 	store      *Store
+	issuersMu  sync.RWMutex
 	issuers    map[string]Issuer
 	challenges sync.Map // chemin http-01 -> réponse
 	inflight   sync.Map // certificats en cours d'émission
@@ -63,6 +64,14 @@ func New(cfg *Config) (*Server, error) {
 			return nil, fmt.Errorf("source %q : %w", c.Name, err)
 		}
 		s.issuers[c.Name] = is
+	}
+	for _, m := range st.View().Issuers {
+		if s.issuers[m.Name] != nil {
+			return nil, fmt.Errorf("la source %q existe à la fois dans server.json et dans l'interface : renommez celle de server.json", m.Name)
+		}
+		if s.issuers[m.Name], err = s.buildManaged(m); err != nil {
+			return nil, fmt.Errorf("source %q : %w", m.Name, err)
+		}
 	}
 	if s.tls, err = newTLSManager(cfg); err != nil {
 		return nil, err
@@ -325,9 +334,9 @@ func (s *Server) startIssue(id string) bool {
 }
 
 func (s *Server) issue(ctx context.Context, c *Certificate) error {
-	is := s.issuers[c.Issuer]
+	is := s.issuer(c.Issuer)
 	if is == nil {
-		return fmt.Errorf("la source %q n'existe plus dans la configuration", c.Issuer)
+		return fmt.Errorf("la source %q n'existe plus", c.Issuer)
 	}
 	key, err := pki.NewKey(c.KeyType)
 	if err != nil {

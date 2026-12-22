@@ -84,6 +84,9 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/certs/{id}/renew", s.certRenew)
 	admin("POST /api/certs/{id}/settings", s.certSettings)
 	admin("DELETE /api/certs/{id}", s.certDelete)
+	admin("POST /api/cloudflare", s.cloudflareAdd)
+	admin("POST /api/cloudflare/token", s.cloudflareToken)
+	admin("POST /api/cloudflare/delete", s.cloudflareDelete)
 	admin("POST /api/tokens", s.tokenCreate)
 	admin("DELETE /api/agents/{id}", s.agentDelete)
 	admin("POST /api/deployments", s.deployCreate)
@@ -293,8 +296,9 @@ type agentView struct {
 }
 
 type issuerView struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name    string `json:"name"`
+	Type    string `json:"type"` // cloudflare : gérée depuis l'interface
+	Staging bool   `json:"staging"`
 }
 
 func (s *Server) state(http.ResponseWriter, *http.Request) (any, error) {
@@ -321,7 +325,10 @@ func (s *Server) state(http.ResponseWriter, *http.Request) (any, error) {
 	}
 	issuers := []issuerView{}
 	for _, i := range s.cfg.Issuers {
-		issuers = append(issuers, issuerView{i.Name, i.Type})
+		issuers = append(issuers, issuerView{Name: i.Name, Type: i.Type})
+	}
+	for _, m := range db.Issuers {
+		issuers = append(issuers, issuerView{m.Name, "cloudflare", m.Staging})
 	}
 	ev := slices.Clone(db.Events)
 	slices.Reverse(ev)
@@ -435,7 +442,7 @@ func (s *Server) certIssue(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	if s.issuers[in.Issuer] == nil {
+	if s.issuer(in.Issuer) == nil {
 		return nil, bad("choisissez une source de certificats")
 	}
 	c, err := in.toCert("issuer")

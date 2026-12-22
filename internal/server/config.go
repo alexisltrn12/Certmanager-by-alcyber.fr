@@ -1,0 +1,142 @@
+package server
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+)
+
+type Config struct {
+	Listen       string         `json:"listen"`
+	Hostnames    []string       `json:"hostnames"`
+	PublicURL    string         `json:"public_url"`
+	DataDir      string         `json:"data_dir"`
+	TLSCert      string         `json:"tls_cert"`
+	TLSKey       string         `json:"tls_key"`
+	HTTP01Listen string         `json:"http01_listen"`
+	Issuers      []IssuerConfig `json:"issuers"`
+	Alerts       AlertConfig    `json:"alerts"`
+}
+
+// IssuerConfig décrit une source de certificats. Elle ne se règle que dans ce
+// fichier : l'interface web ne peut donc pas faire exécuter une commande.
+type IssuerConfig struct {
+	Name string `json:"name"`
+	Type string `json:"type"` // acme | command | local_ca
+
+	// acme
+	Directory string   `json:"directory"`
+	Email     string   `json:"email"`
+	Challenge string   `json:"challenge"` // http-01 | dns-01
+	DNSHook   []string `json:"dns_hook"`
+	DNSWait   int      `json:"dns_wait_seconds"`
+	EABKid    string   `json:"eab_kid"`
+	EABHmac   string   `json:"eab_hmac"`
+	CAFile    string   `json:"ca_file"`
+
+	// command
+	Command []string `json:"command"`
+
+	// local_ca
+	CACert string `json:"ca_cert"`
+	CAKey  string `json:"ca_key"`
+	Days   int    `json:"days"`
+}
+
+type AlertConfig struct {
+	Days       []int  `json:"days"`
+	WebhookURL string `json:"webhook_url"`
+	SMTPHost   string `json:"smtp_host"`
+	SMTPPort   int    `json:"smtp_port"`
+	SMTPUser   string `json:"smtp_user"`
+	SMTPPass   string `json:"smtp_password"` // ou variable CERTMANAGER_SMTP_PASSWORD
+	MailFrom   string `json:"mail_from"`
+	MailTo     string `json:"mail_to"`
+}
+
+func LoadConfig(path string) (*Config, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c := &Config{Listen: ":8443"}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(c); err != nil {
+		return nil, fmt.Errorf("%s : %w", path, err)
+	}
+	base, err := filepath.Abs(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	abs := func(p *string) {
+		if *p != "" && !filepath.IsAbs(*p) {
+			*p = filepath.Join(base, *p)
+		}
+	}
+	if c.DataDir == "" {
+		c.DataDir = "data"
+	}
+	abs(&c.DataDir)
+	abs(&c.TLSCert)
+	abs(&c.TLSKey)
+	if len(c.Hostnames) == 0 {
+		return nil, errors.New("configuration : « hostnames » doit contenir le nom ou l'adresse IP du serveur")
+	}
+	if len(c.Alerts.Days) == 0 {
+		c.Alerts.Days = []int{30, 14, 7, 3, 1}
+	}
+	if p := os.Getenv("CERTMANAGER_SMTP_PASSWORD"); p != "" {
+		c.Alerts.SMTPPass = p
+	}
+	seen := map[string]bool{}
+	for i := range c.Issuers {
+		is := &c.Issuers[i]
+		if is.Name == "" || seen[is.Name] {
+			return nil, fmt.Errorf("configuration : la source n° %d doit avoir un nom unique", i+1)
+		}
+		seen[is.Name] = true
+		bad := ""
+		switch is.Type {
+		case "acme":
+			if is.Challenge == "" {
+				is.Challenge = "http-01"
+			}
+			if is.Directory == "" {
+				bad = "« directory » manquant"
+			} else if is.Challenge == "http-01" && c.HTTP01Listen == "" {
+				bad = "« http01_listen » (par exemple \":80\") est nécessaire pour http-01"
+			} else if is.Challenge == "dns-01" && len(is.DNSHook) == 0 {
+				bad = "« dns_hook » est nécessaire pour dns-01"
+			} else if is.Challenge != "http-01" && is.Challenge != "dns-01" {
+				bad = "« challenge » doit valoir http-01 ou dns-01"
+			}
+			abs(&is.CAFile)
+		case "command":
+			if len(is.Command) == 0 {
+				bad = "« command » manquant"
+			}
+		case "local_ca":
+			if is.CACert == "" {
+				is.CACert = filepath.Join(c.DataDir, "ca-"+fmt.Sprint(i+1)+".crt")
+			}
+			if is.CAKey == "" {
+				is.CAKey = filepath.Join(c.DataDir, "ca-"+fmt.Sprint(i+1)+".key")
+			}
+			abs(&is.CACert)
+			abs(&is.CAKey)
+			if is.Days <= 0 {
+				is.Days = 90
+			}
+		default:
+			bad = fmt.Sprintf("type %q inconnu (acme, command ou local_ca)", is.Type)
+		}
+		if bad != "" {
+			return nil, fmt.Errorf("configuration : source %q : %s", is.Name, bad)
+		}
+	}
+	return c, nil
+}

@@ -1,0 +1,12 @@
+/bin/
+# Jamais de secrets ni de données dans le dépôt
+/data/
+*.key
+*.pfx
+*.p12
+master.key
+certmanager.json
+initial-password.txt
+agent.json
+state.json
+*.log

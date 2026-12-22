@@ -1,0 +1,912 @@
+package server
+
+import (
+	"embed"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"certmanager/internal/pki"
+	"certmanager/internal/proto"
+)
+
+//go:embed web
+var webFS embed.FS
+
+type httpError struct {
+	code int
+	msg  string
+}
+
+func (e httpError) Error() string { return e.msg }
+
+func bad(format string, a ...any) error { return httpError{400, fmt.Sprintf(format, a...)} }
+
+type handler func(w http.ResponseWriter, r *http.Request) (any, error)
+
+func reply(h handler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		out, err := h(w, r)
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		if err != nil {
+			code := 400
+			var he httpError
+			if errors.As(err, &he) {
+				code = he.code
+			} else if errors.Is(err, errNotFound) {
+				code = 404
+			}
+			w.WriteHeader(code)
+			json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		if out == nil {
+			out = map[string]bool{"ok": true}
+		}
+		json.NewEncoder(w).Encode(out)
+	}
+}
+
+func readJSON(r *http.Request, v any) error {
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		return bad("requête illisible : %v", err)
+	}
+	return nil
+}
+
+func (s *Server) routes() http.Handler {
+	mux := http.NewServeMux()
+	sub, _ := fs.Sub(webFS, "web")
+	mux.Handle("GET /", http.FileServerFS(sub))
+	mux.HandleFunc("POST /api/login", reply(s.csrf(s.login)))
+
+	admin := func(pat string, h handler) { mux.HandleFunc(pat, reply(s.csrf(s.admin(h)))) }
+	admin("POST /api/logout", s.logout)
+	admin("POST /api/password", s.changePassword)
+	admin("GET /api/state", s.state)
+	admin("POST /api/certs/import", s.certImport)
+	admin("POST /api/certs/issue", s.certIssue)
+	admin("POST /api/certs/csr", s.certCSR)
+	admin("POST /api/certs/{id}/complete", s.certComplete)
+	admin("POST /api/certs/{id}/renew", s.certRenew)
+	admin("POST /api/certs/{id}/settings", s.certSettings)
+	admin("DELETE /api/certs/{id}", s.certDelete)
+	admin("POST /api/tokens", s.tokenCreate)
+	admin("DELETE /api/agents/{id}", s.agentDelete)
+	admin("POST /api/deployments", s.deployCreate)
+	admin("POST /api/deployments/{id}/redeploy", s.deployAgain)
+	admin("DELETE /api/deployments/{id}", s.deployDelete)
+	admin("POST /api/alerts/test", s.alertTest)
+
+	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
+	mux.HandleFunc("POST /agent/v1/sync", reply(s.agent(s.agentSync)))
+	mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
+	mux.HandleFunc("POST /agent/v1/deployments/{id}/report", reply(s.agent(s.agentReport)))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+// ---- Authentification ----
+
+type auth struct {
+	mu       sync.Mutex
+	sessions map[string]time.Time
+	failures map[string][]time.Time
+	slots    chan struct{} // limite le calcul simultané des empreintes de mots de passe
+}
+
+const (
+	sessionTTL  = 8 * time.Hour
+	failWindow  = 15 * time.Minute
+	maxFailures = 5
+	cookieName  = "__Host-cm"
+)
+
+func newAuth() *auth {
+	return &auth{sessions: map[string]time.Time{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2)}
+}
+
+func clientIP(r *http.Request) string { h, _, _ := net.SplitHostPort(r.RemoteAddr); return h }
+
+// allowed compte l'essai avant de le vérifier, pour qu'une rafale ne passe pas.
+func (a *auth) allowed(ip string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for k, ts := range a.failures {
+		ts = slices.DeleteFunc(ts, func(t time.Time) bool { return now.Sub(t) > failWindow })
+		if len(ts) == 0 {
+			delete(a.failures, k)
+		} else {
+			a.failures[k] = ts
+		}
+	}
+	if len(a.failures[ip]) >= maxFailures {
+		return false
+	}
+	a.failures[ip] = append(a.failures[ip], now)
+	return true
+}
+
+func (a *auth) forgive(ip string) { a.mu.Lock(); delete(a.failures, ip); a.mu.Unlock() }
+
+func (s *Server) csrf(h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if r.Method != "GET" && r.Header.Get("X-Certmanager") != "1" {
+			return nil, httpError{403, "requête refusée"}
+		}
+		return h(w, r)
+	}
+}
+
+func (s *Server) admin(h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request) (any, error) {
+		c, err := r.Cookie(cookieName)
+		if err == nil {
+			s.auth.mu.Lock()
+			exp, ok := s.auth.sessions[hashToken(c.Value)]
+			s.auth.mu.Unlock()
+			if ok && time.Now().Before(exp) {
+				return h(w, r)
+			}
+		}
+		return nil, httpError{401, "connectez-vous"}
+	}
+}
+
+func (s *Server) verifyPassword(r *http.Request, pw string) error {
+	ip := clientIP(r)
+	if !s.auth.allowed(ip) {
+		return httpError{429, "trop d'essais : réessayez dans 15 minutes"}
+	}
+	s.auth.slots <- struct{}{}
+	ok := checkPassword(s.store.View().AdminHash, pw)
+	<-s.auth.slots
+	if !ok {
+		s.event("warn", "Mot de passe refusé depuis %s", ip)
+		return httpError{403, "mot de passe incorrect"}
+	}
+	s.auth.forgive(ip)
+	return nil
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct{ Password string }
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if err := s.verifyPassword(r, in.Password); err != nil {
+		return nil, err
+	}
+	tok := newSecret()
+	s.auth.mu.Lock()
+	for k, exp := range s.auth.sessions {
+		if time.Now().After(exp) {
+			delete(s.auth.sessions, k)
+		}
+	}
+	s.auth.sessions[hashToken(tok)] = time.Now().Add(sessionTTL)
+	s.auth.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Secure: true, HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
+	s.event("info", "Connexion administrateur depuis %s", clientIP(r))
+	return nil, nil
+}
+
+func (s *Server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
+	if c, err := r.Cookie(cookieName); err == nil {
+		s.auth.mu.Lock()
+		delete(s.auth.sessions, hashToken(c.Value))
+		s.auth.mu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", Secure: true, HttpOnly: true, MaxAge: -1})
+	return nil, nil
+}
+
+func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct{ Current, Next string }
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if len([]rune(in.Next)) < 12 {
+		return nil, bad("le nouveau mot de passe doit compter au moins 12 caractères")
+	}
+	if err := s.verifyPassword(r, in.Current); err != nil {
+		return nil, err
+	}
+	h := hashPassword(in.Next)
+	if err := s.store.Update(func(d *DB) error { d.AdminHash = h; return nil }); err != nil {
+		return nil, err
+	}
+	// Les autres sessions sont fermées.
+	c, _ := r.Cookie(cookieName)
+	keep := hashToken(c.Value)
+	s.auth.mu.Lock()
+	for k := range s.auth.sessions {
+		if k != keep {
+			delete(s.auth.sessions, k)
+		}
+	}
+	s.auth.mu.Unlock()
+	os.Remove(filepath.Join(s.cfg.DataDir, initialPwFile))
+	s.event("info", "Mot de passe administrateur modifié")
+	return nil, nil
+}
+
+// ---- État pour l'interface (jamais de clé privée) ----
+
+type versionView struct {
+	ID          string    `json:"id"`
+	CreatedAt   time.Time `json:"createdAt"`
+	Fingerprint string    `json:"fingerprint"`
+	Thumbprint  string    `json:"thumbprint"`
+	NotBefore   time.Time `json:"notBefore"`
+	NotAfter    time.Time `json:"notAfter"`
+	IssuerCN    string    `json:"issuerCn"`
+	PEM         string    `json:"pem"`
+}
+
+type certView struct {
+	ID        string       `json:"id"`
+	Name      string       `json:"name"`
+	Source    string       `json:"source"`
+	Issuer    string       `json:"issuer"`
+	Domains   []string     `json:"domains"`
+	AutoRenew bool         `json:"autoRenew"`
+	RenewDays int          `json:"renewDays"`
+	RenewAt   *time.Time   `json:"renewAt"`
+	Current   *versionView `json:"current"`
+	CSR       string       `json:"csr"`
+	LastError string       `json:"lastError"`
+	Busy      bool         `json:"busy"`
+}
+
+type agentView struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	OS       string    `json:"os"`
+	Arch     string    `json:"arch"`
+	Version  string    `json:"version"`
+	Hooks    []string  `json:"hooks"`
+	LastSeen time.Time `json:"lastSeen"`
+	Online   bool      `json:"online"`
+}
+
+type issuerView struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
+func (s *Server) state(http.ResponseWriter, *http.Request) (any, error) {
+	db := s.store.View()
+	certs, agents, deps := []certView{}, []agentView{}, []*Deployment{}
+	for _, c := range db.Certificates {
+		cv := certView{ID: c.ID, Name: c.Name, Source: c.Source, Issuer: c.Issuer, Domains: c.Domains, AutoRenew: c.AutoRenew,
+			RenewDays: c.RenewDays, CSR: c.PendingCSR, LastError: c.LastError}
+		_, cv.Busy = s.inflight.Load(c.ID)
+		if v := c.Current(); v != nil {
+			cv.Current = &versionView{v.ID, v.CreatedAt, v.Fingerprint, v.Thumbprint, v.NotBefore, v.NotAfter, v.IssuerCN, v.LeafPEM + v.ChainPEM}
+			if c.Source == "issuer" && c.AutoRenew {
+				t := c.RenewAt()
+				cv.RenewAt = &t
+			}
+		}
+		certs = append(certs, cv)
+	}
+	for _, a := range db.Agents {
+		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < 5*time.Minute})
+	}
+	for _, d := range db.Deployments {
+		deps = append(deps, d)
+	}
+	issuers := []issuerView{}
+	for _, i := range s.cfg.Issuers {
+		issuers = append(issuers, issuerView{i.Name, i.Type})
+	}
+	ev := slices.Clone(db.Events)
+	slices.Reverse(ev)
+	if len(ev) > 200 {
+		ev = ev[:200]
+	}
+	return map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
+		"alerts": s.alertsConfigured(), "now": time.Now().UTC()}, nil
+}
+
+// ---- Certificats ----
+
+func decodeUpload(pemText, keyText, pfx, password string) (*pki.Material, error) {
+	if pfx != "" {
+		b, err := base64.StdEncoding.DecodeString(pfx)
+		if err != nil {
+			return nil, bad("fichier PFX mal transmis")
+		}
+		return pki.ParsePFX(b, password)
+	}
+	certs, err := pki.ParseCerts([]byte(pemText))
+	if err != nil {
+		return nil, err
+	}
+	if strings.TrimSpace(keyText) == "" {
+		keyText = pemText // clé et certificat dans le même fichier
+	}
+	key, err := pki.ParseKey([]byte(keyText))
+	if err != nil {
+		return nil, err
+	}
+	return pki.Assemble(certs, key)
+}
+
+func (s *Server) certImport(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct{ CertID, Name, Pem, Key, Pfx, Password string }
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	m, err := decodeUpload(in.Pem, in.Key, in.Pfx, in.Password)
+	if err != nil {
+		return nil, err
+	}
+	certs := append(slices.Clone(m.Chain), m.Leaf)
+	if in.CertID != "" {
+		c := s.store.View().Certificates[in.CertID]
+		if c == nil {
+			return nil, errNotFound
+		}
+		return nil, s.addVersion(c.ID, certs, m.Key, c.Domains)
+	}
+	c := &Certificate{Name: in.Name, Source: "import", Domains: sans(m.Leaf)}
+	if c.Name == "" && len(c.Domains) > 0 {
+		c.Name = c.Domains[0]
+	}
+	if err := s.createCert(c); err != nil {
+		return nil, err
+	}
+	if err := s.addVersion(c.ID, certs, m.Key, nil); err != nil {
+		s.store.Update(func(d *DB) error { delete(d.Certificates, c.ID); return nil })
+		return nil, err
+	}
+	return map[string]string{"id": c.ID}, nil
+}
+
+func (s *Server) createCert(c *Certificate) error {
+	c.Name = strings.TrimSpace(c.Name)
+	if c.Name == "" || len(c.Name) > 200 {
+		return bad("donnez un nom au certificat")
+	}
+	c.ID, c.CreatedAt = newID(), time.Now().UTC()
+	return s.store.Update(func(d *DB) error {
+		for _, x := range d.Certificates {
+			if strings.EqualFold(x.Name, c.Name) {
+				return bad("un certificat porte déjà le nom %q", c.Name)
+			}
+		}
+		d.Certificates[c.ID] = c
+		return nil
+	})
+}
+
+type certInput struct {
+	Name, Issuer, KeyType, Org, Country string
+	Domains                             []string
+	RenewDays                           int
+}
+
+func (in *certInput) toCert(source string) (*Certificate, error) {
+	doms, err := pki.CleanDomains(in.Domains)
+	if err != nil {
+		return nil, err
+	}
+	if !slices.Contains([]string{"", "rsa2048", "rsa4096", "ecdsa"}, in.KeyType) {
+		return nil, bad("type de clé inconnu")
+	}
+	if in.Country != "" && len(in.Country) != 2 {
+		return nil, bad("le pays s'écrit en deux lettres, par exemple FR")
+	}
+	if in.RenewDays < 0 || in.RenewDays > 365 {
+		return nil, bad("le délai de renouvellement doit être compris entre 0 et 365 jours")
+	}
+	if strings.TrimSpace(in.Name) == "" {
+		in.Name = doms[0]
+	}
+	return &Certificate{Name: in.Name, Source: source, Domains: doms, KeyType: in.KeyType, Org: in.Org, Country: in.Country, RenewDays: in.RenewDays}, nil
+}
+
+func (s *Server) certIssue(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in certInput
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if s.issuers[in.Issuer] == nil {
+		return nil, bad("choisissez une source de certificats")
+	}
+	c, err := in.toCert("issuer")
+	if err != nil {
+		return nil, err
+	}
+	c.Issuer, c.AutoRenew = in.Issuer, true
+	if err := s.createCert(c); err != nil {
+		return nil, err
+	}
+	s.event("info", "Demande du certificat %s auprès de %s", c.Name, c.Issuer)
+	s.startIssue(c.ID)
+	return map[string]string{"id": c.ID}, nil
+}
+
+// pendingCSR crée la clé et la CSR ; l'ancienne version reste en service.
+func (s *Server) pendingCSR(c *Certificate) (key, csr string, err error) {
+	k, err := pki.NewKey(c.KeyType)
+	if err != nil {
+		return "", "", err
+	}
+	der, err := pki.NewCSR(k, c.Domains, c.Org, c.Country)
+	if err != nil {
+		return "", "", err
+	}
+	kp, err := pki.KeyPEM(k)
+	if err != nil {
+		return "", "", err
+	}
+	return kp, pki.CSRPEM(der), nil
+}
+
+func (s *Server) certCSR(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in certInput
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	c, err := in.toCert("csr")
+	if err != nil {
+		return nil, err
+	}
+	key, csr, err := s.pendingCSR(c)
+	if err != nil {
+		return nil, err
+	}
+	c.PendingCSR = csr
+	c.PendingKey = s.store.Seal(key, "pending")
+	if err := s.createCert(c); err != nil {
+		return nil, err
+	}
+	s.event("info", "CSR créée pour %s", c.Name)
+	return map[string]string{"id": c.ID, "csr": csr}, nil
+}
+
+func (s *Server) certComplete(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct{ Pem string }
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	c := s.store.View().Certificates[r.PathValue("id")]
+	if c == nil {
+		return nil, errNotFound
+	}
+	if c.PendingKey == "" {
+		return nil, bad("aucune CSR en attente pour ce certificat")
+	}
+	kp, err := s.store.Unseal(c.PendingKey, "pending")
+	if err != nil {
+		return nil, err
+	}
+	key, err := pki.ParseKey([]byte(kp))
+	if err != nil {
+		return nil, err
+	}
+	certs, err := pki.ParseCerts([]byte(in.Pem))
+	if err != nil {
+		return nil, err
+	}
+	return nil, s.addVersion(c.ID, certs, key, c.Domains)
+}
+
+func (s *Server) certRenew(_ http.ResponseWriter, r *http.Request) (any, error) {
+	c := s.store.View().Certificates[r.PathValue("id")]
+	if c == nil {
+		return nil, errNotFound
+	}
+	switch c.Source {
+	case "issuer":
+		if !s.startIssue(c.ID) {
+			return nil, bad("une demande est déjà en cours")
+		}
+		s.event("info", "Renouvellement de %s demandé", c.Name)
+		return nil, nil
+	case "csr":
+		if c.PendingCSR != "" {
+			return map[string]string{"csr": c.PendingCSR}, nil
+		}
+		key, csr, err := s.pendingCSR(c)
+		if err != nil {
+			return nil, err
+		}
+		err = s.store.Update(func(d *DB) error {
+			x := d.Certificates[c.ID]
+			if x == nil {
+				return errNotFound
+			}
+			x.PendingKey, x.PendingCSR = s.store.Seal(key, "pending"), csr
+			return nil
+		})
+		if err == nil {
+			s.event("info", "CSR de renouvellement créée pour %s", c.Name)
+		}
+		return map[string]string{"csr": csr}, err
+	}
+	return nil, bad("ce certificat a été importé : importez sa nouvelle version")
+}
+
+func (s *Server) certSettings(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		AutoRenew bool
+		RenewDays int
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if in.RenewDays < 0 || in.RenewDays > 365 {
+		return nil, bad("le délai de renouvellement doit être compris entre 0 et 365 jours")
+	}
+	name := ""
+	err := s.store.Update(func(d *DB) error {
+		c := d.Certificates[r.PathValue("id")]
+		if c == nil {
+			return errNotFound
+		}
+		c.AutoRenew, c.RenewDays, name = in.AutoRenew && c.Source == "issuer", in.RenewDays, c.Name
+		return nil
+	})
+	if err == nil {
+		s.event("info", "Réglages de renouvellement modifiés pour %s", name)
+	}
+	return nil, err
+}
+
+func (s *Server) certDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, name := r.PathValue("id"), ""
+	err := s.store.Update(func(d *DB) error {
+		c := d.Certificates[id]
+		if c == nil {
+			return errNotFound
+		}
+		for _, x := range d.Deployments {
+			if x.CertID == id {
+				return bad("ce certificat est encore déployé : retirez d'abord ses déploiements")
+			}
+		}
+		name = c.Name
+		delete(d.Certificates, id)
+		return nil
+	})
+	if err == nil {
+		s.event("warn", "Certificat %s supprimé", name)
+	}
+	return nil, err
+}
+
+// ---- Serveurs et déploiements ----
+
+func (s *Server) tokenCreate(http.ResponseWriter, *http.Request) (any, error) {
+	tok := newSecret()
+	err := s.store.Update(func(d *DB) error {
+		d.Tokens = slices.DeleteFunc(d.Tokens, func(t Token) bool { return time.Now().After(t.ExpiresAt) })
+		d.Tokens = append(d.Tokens, Token{hashToken(tok), time.Now().UTC().Add(enrollTTL)})
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.event("info", "Code d'enrôlement créé")
+	args := "enroll --server " + s.publicURL() + " --token " + tok
+	if fp := s.tls.caFingerprint(); fp != "" {
+		args += " --ca-sha256 " + fp
+	}
+	return map[string]string{
+		"linux":   "sudo ./certagent " + args + " && sudo ./certagent install",
+		"windows": `.\certagent.exe ` + args + "\n" + `if ($?) { .\certagent.exe install }`,
+	}, nil
+}
+
+func (s *Server) agentDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
+	id, name := r.PathValue("id"), ""
+	err := s.store.Update(func(d *DB) error {
+		a := d.Agents[id]
+		if a == nil {
+			return errNotFound
+		}
+		name = a.Name
+		delete(d.Agents, id)
+		for k, x := range d.Deployments {
+			if x.AgentID == id {
+				delete(d.Deployments, k)
+			}
+		}
+		return nil
+	})
+	if err == nil {
+		s.event("warn", "Serveur %s retiré, son accès est révoqué", name)
+	}
+	return nil, err
+}
+
+var fileParams = []string{"cert_path", "key_path", "chain_path", "combined_path", "p12_path", "owner", "group", "hook", "verify"}
+
+// kinds liste les paramètres acceptés par type d'installation.
+var kinds = map[string][]string{
+	"nginx":    fileParams,
+	"apache":   fileParams,
+	"haproxy":  fileParams,
+	"files":    fileParams,
+	"iis":      {"site", "port", "host", "verify"},
+	"rdp":      {},
+	"winstore": {"hook", "verify"},
+}
+
+func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		CertID, AgentID, Kind string
+		Params                map[string]string
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	allowed, ok := kinds[in.Kind]
+	if !ok {
+		return nil, bad("type d'installation inconnu")
+	}
+	params := map[string]string{}
+	for k, v := range in.Params {
+		if v = strings.TrimSpace(v); v == "" {
+			continue
+		}
+		if !slices.Contains(allowed, k) {
+			return nil, bad("paramètre %q inconnu pour ce type", k)
+		}
+		if len(v) > 500 || strings.ContainsAny(v, "\r\n\x00") {
+			return nil, bad("paramètre %q invalide", k)
+		}
+		params[k] = v
+	}
+	has := func(ks ...string) bool {
+		return slices.ContainsFunc(ks, func(k string) bool { return params[k] != "" })
+	}
+	if in.Kind == "iis" && !has("site") {
+		return nil, bad("indiquez le nom du site IIS")
+	}
+	if allowed != nil && slices.Contains(allowed, "cert_path") {
+		if !has("cert_path", "combined_path", "p12_path") {
+			return nil, bad("indiquez au moins un fichier de certificat à écrire")
+		}
+		if has("cert_path") != has("key_path") {
+			return nil, bad("le certificat et la clé vont ensemble : indiquez les deux chemins")
+		}
+	}
+	dep := &Deployment{ID: newID(), CertID: in.CertID, AgentID: in.AgentID, Kind: in.Kind, Params: params, Generation: 1,
+		Status: "pending", UpdatedAt: time.Now().UTC()}
+	var cn, an string
+	err := s.store.Update(func(d *DB) error {
+		c, a := d.Certificates[in.CertID], d.Agents[in.AgentID]
+		if c == nil || a == nil {
+			return bad("choisissez un certificat et un serveur")
+		}
+		if slices.Contains([]string{"iis", "rdp", "winstore"}, in.Kind) && a.OS != "windows" {
+			return bad("ce type d'installation n'existe que sous Windows")
+		}
+		for _, x := range d.Deployments {
+			if x.AgentID != in.AgentID {
+				continue
+			}
+			for _, k := range []string{"cert_path", "key_path", "chain_path", "combined_path", "p12_path"} {
+				for _, k2 := range []string{"cert_path", "key_path", "chain_path", "combined_path", "p12_path"} {
+					if params[k] != "" && params[k] == x.Params[k2] {
+						return bad("un autre déploiement écrit déjà %s sur ce serveur", params[k])
+					}
+				}
+			}
+			if x.Kind == in.Kind && (in.Kind == "rdp" || in.Kind == "iis" && x.Params["site"] == params["site"] &&
+				x.Params["port"] == params["port"] && x.Params["host"] == params["host"]) {
+				return bad("ce service reçoit déjà un certificat sur ce serveur")
+			}
+		}
+		cn, an = c.Name, a.Name
+		d.Deployments[dep.ID] = dep
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s.event("info", "Déploiement de %s sur %s programmé (%s)", cn, an, in.Kind)
+	return map[string]string{"id": dep.ID}, nil
+}
+
+func (s *Server) deployAgain(_ http.ResponseWriter, r *http.Request) (any, error) {
+	return nil, s.store.Update(func(d *DB) error {
+		x := d.Deployments[r.PathValue("id")]
+		if x == nil {
+			return errNotFound
+		}
+		x.Generation++
+		x.Status, x.Message, x.UpdatedAt = "pending", "", time.Now().UTC()
+		return nil
+	})
+}
+
+func (s *Server) deployDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
+	err := s.store.Update(func(d *DB) error {
+		if d.Deployments[r.PathValue("id")] == nil {
+			return errNotFound
+		}
+		delete(d.Deployments, r.PathValue("id"))
+		return nil
+	})
+	if err == nil {
+		s.event("warn", "Déploiement retiré (les fichiers restent en place sur le serveur)")
+	}
+	return nil, err
+}
+
+func (s *Server) alertTest(http.ResponseWriter, *http.Request) (any, error) {
+	if !s.alertsConfigured() {
+		return nil, bad("aucune alerte n'est configurée dans server.json")
+	}
+	return nil, s.notify("Ceci est une alerte de test.")
+}
+
+// ---- API des agents ----
+
+type agentHandler func(a *Agent, r *http.Request) (any, error)
+
+func (s *Server) agent(h agentHandler) handler {
+	return func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		id, secret, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
+		a := s.store.View().Agents[id]
+		// Le secret est aléatoire (256 bits) : comparer les empreintes suffit.
+		if a == nil || secret == "" || a.SecretHash != hashToken(secret) {
+			return nil, httpError{401, "agent inconnu ou révoqué"}
+		}
+		return h(a, r)
+	}
+}
+
+func (s *Server) agentEnroll(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in proto.EnrollRequest
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	in.Name = strings.TrimSpace(in.Name)
+	if in.Name == "" || len(in.Name) > 200 || (in.OS != "linux" && in.OS != "windows") {
+		return nil, bad("nom ou système invalide")
+	}
+	secret := newSecret()
+	a := &Agent{ID: newID(), Name: in.Name, OS: in.OS, Arch: in.Arch, Version: in.Version, SecretHash: hashToken(secret),
+		CreatedAt: time.Now().UTC(), LastSeen: time.Now().UTC()}
+	err := s.store.Update(func(d *DB) error {
+		h := hashToken(in.Token)
+		i := slices.IndexFunc(d.Tokens, func(t Token) bool { return t.Hash == h && time.Now().Before(t.ExpiresAt) })
+		if i < 0 {
+			return httpError{403, "code d'enrôlement invalide, expiré ou déjà utilisé"}
+		}
+		for _, x := range d.Agents {
+			if strings.EqualFold(x.Name, a.Name) {
+				return httpError{409, fmt.Sprintf("un serveur nommé %q existe déjà : retirez-le, ou utilisez --name", a.Name)}
+			}
+		}
+		d.Tokens = slices.Delete(d.Tokens, i, i+1)
+		d.Agents[a.ID] = a
+		return nil
+	})
+	if err != nil {
+		log.Printf("enrôlement refusé depuis %s : %v", clientIP(r), err)
+		return nil, err
+	}
+	s.event("info", "Serveur %s ajouté (%s) depuis %s", a.Name, a.OS, clientIP(r))
+	return proto.EnrollResponse{AgentID: a.ID, Secret: secret}, nil
+}
+
+func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
+	var in proto.SyncRequest
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	back := false
+	if err := s.store.Update(func(d *DB) error {
+		x := d.Agents[a.ID]
+		if x == nil {
+			return httpError{401, "agent révoqué"}
+		}
+		back = x.OfflineAlert
+		x.LastSeen, x.Version, x.Hooks, x.OfflineAlert = time.Now().UTC(), in.Version, in.Hooks, false
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	if back {
+		s.event("info", "Le serveur %s répond de nouveau", a.Name)
+	}
+	db := s.store.View()
+	out := proto.SyncResponse{Deployments: []proto.Deployment{}}
+	for _, d := range db.Deployments {
+		c := db.Certificates[d.CertID]
+		if d.AgentID != a.ID || c == nil || c.Current() == nil {
+			continue
+		}
+		out.Deployments = append(out.Deployments, proto.Deployment{ID: d.ID, Kind: d.Kind, Params: d.Params,
+			VersionID: c.Current().ID, Generation: d.Generation})
+	}
+	return out, nil
+}
+
+func (s *Server) agentBundle(a *Agent, r *http.Request) (any, error) {
+	db := s.store.View()
+	d := db.Deployments[r.PathValue("id")]
+	if d == nil || d.AgentID != a.ID {
+		return nil, errNotFound
+	}
+	c := db.Certificates[d.CertID]
+	if c == nil || c.Current() == nil {
+		return nil, errNotFound
+	}
+	v := c.Current()
+	key, err := s.store.Unseal(v.KeyEnc, "key:"+v.ID)
+	if err != nil {
+		return nil, err
+	}
+	s.event("info", "Certificat %s remis à %s", c.Name, a.Name)
+	return proto.Bundle{VersionID: v.ID, LeafPEM: v.LeafPEM, ChainPEM: v.ChainPEM, KeyPEM: key, Fingerprint: v.Fingerprint,
+		Domains: c.Domains, Name: c.Name}, nil
+}
+
+func (s *Server) agentReport(a *Agent, r *http.Request) (any, error) {
+	var in proto.Report
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if len(in.Message) > 4000 {
+		in.Message = strings.ToValidUTF8(in.Message[:4000], "")
+	}
+	name, changed := "", false
+	err := s.store.Update(func(d *DB) error {
+		x := d.Deployments[r.PathValue("id")]
+		if x == nil || x.AgentID != a.ID {
+			return errNotFound
+		}
+		c := d.Certificates[x.CertID]
+		// Un rapport en retard ne doit pas masquer une version plus récente.
+		if c == nil || c.Current() == nil || c.Current().ID != in.VersionID || x.Generation != in.Generation {
+			return nil
+		}
+		st := "failed"
+		if in.OK {
+			st, x.AppliedID = "ok", in.VersionID
+		}
+		changed = x.Status != st || x.Message != in.Message
+		x.Status, x.Message, x.UpdatedAt = st, in.Message, time.Now().UTC()
+		name = c.Name
+		return nil
+	})
+	if err == nil && changed {
+		if in.OK {
+			s.event("info", "%s installé sur %s", name, a.Name)
+		} else {
+			s.event("error", "Échec de l'installation de %s sur %s : %s", name, a.Name, in.Message)
+		}
+	}
+	return nil, err
+}

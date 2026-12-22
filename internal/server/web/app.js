@@ -1,0 +1,430 @@
+"use strict";
+
+// ---- Outils ----
+// Tout texte passe par des nœuds texte : rien n'est interprété comme du HTML.
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "vars") for (const [n, x] of Object.entries(v)) el.style.setProperty(n, x);
+    else if (k === "value") el.value = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
+  return el;
+}
+const $app = document.getElementById("app");
+const DAY = 864e5;
+const fmtDate = (d) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
+const fmtTime = (d) => new Date(d).toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+const plural = (n, one, many) => `${n} ${n > 1 ? many : one}`;
+
+let S = null; // dernier état reçu
+let toastTimer;
+function toast(msg) {
+  const t = document.getElementById("toast");
+  t.textContent = msg;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (t.textContent = ""), 5000);
+}
+
+async function api(method, path, body) {
+  let r;
+  try {
+    r = await fetch(path, {
+      method,
+      headers: { "Content-Type": "application/json", "X-Certmanager": "1" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Le serveur ne répond pas. Vérifiez qu'il est démarré.");
+  }
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401 && path !== "/api/login") {
+    S = null;
+    renderLogin();
+  }
+  if (!r.ok) throw new Error(capital(j.error || `Erreur ${r.status}`));
+  return j;
+}
+const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+
+async function refresh() {
+  S = await api("GET", "/api/state");
+  render();
+}
+
+// ---- Fenêtres et formulaires ----
+function openDialog(title, ...content) {
+  const d = h("dialog", { "aria-label": title, onclose: () => { d.remove(); if (S) render(); } },
+    h("div", { class: "title" }, h("h2", null, title),
+      h("button", { class: "btn plain", type: "button", onclick: () => d.close() }, "Fermer")),
+    ...content);
+  document.body.append(d);
+  d.showModal();
+  return d;
+}
+
+// form(fields, label, submit) : l'erreur s'affiche dans le formulaire, la saisie est gardée.
+function form(fields, label, submit, danger) {
+  const err = h("p", { class: "notice error", role: "alert" });
+  const btn = h("button", { class: "btn " + (danger ? "danger" : "main") }, label);
+  const f = h("form", {
+    onsubmit: async (e) => {
+      e.preventDefault();
+      btn.disabled = true;
+      err.textContent = "";
+      try { await submit(new FormData(f), f); } catch (x) { err.textContent = x.message; }
+      btn.disabled = false;
+    },
+  }, fields, err, h("div", { class: "foot" }, btn));
+  return f;
+}
+const field = (label, name, attrs = {}, hint) =>
+  h("label", null, label, h("input", { name, autocomplete: "off", ...attrs }), hint && h("small", null, hint));
+const area = (label, name, attrs = {}, hint) =>
+  h("label", null, label, h("textarea", { name, spellcheck: "false", ...attrs }), hint && h("small", null, hint));
+const select = (label, name, opts, attrs = {}) =>
+  h("label", null, label, h("select", { name, ...attrs }, opts.map(([v, t]) => h("option", { value: v }, t))));
+
+function confirmDialog(title, text, label, fn) {
+  const d = openDialog(title, form(h("p", null, text), label, async () => { await fn(); d.close(); }, true));
+}
+function copyBlock(text) {
+  const btn = h("button", { class: "btn", type: "button", onclick: async () => {
+    try { await navigator.clipboard.writeText(text); toast("Copié"); }
+    catch { toast("Copie impossible : sélectionnez le texte à la main"); }
+  } }, "Copier");
+  return h("div", { class: "stack" }, h("pre", null, text), h("div", { class: "foot" }, btn));
+}
+function download(name, text) {
+  const u = URL.createObjectURL(new Blob([text], { type: "application/x-pem-file" }));
+  h("a", { href: u, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(u), 1000);
+}
+const safeName = (s) => s.replace(/[^\p{L}\p{N}._-]+/gu, "_");
+async function pickFile(input) { return input.files[0] ? input.files[0].text() : ""; }
+async function fileB64(file) {
+  const b = new Uint8Array(await file.arrayBuffer());
+  let s = "";
+  for (const x of b) s += String.fromCharCode(x);
+  return btoa(s);
+}
+
+// ---- Certificats ----
+const daysLeft = (c) => (new Date(c.current.notAfter) - new Date(S.now)) / DAY;
+function certState(c) {
+  if (!c.current) return c.busy ? ["muted", "Demande en cours"] : c.csr ? ["muted", "Attend la réponse"] : ["bad", "Échec"];
+  const d = daysLeft(c);
+  if (d <= 0) return ["bad", "Expiré"];
+  const n = Math.floor(d), txt = n < 1 ? "Moins d'un jour" : plural(n, "jour", "jours");
+  if (c.renewAt && !c.lastError) return ["good", txt];
+  return [d <= 7 ? "bad" : d <= 30 || c.lastError ? "soon" : "good", txt];
+}
+function sourceText(c) {
+  if (c.source === "issuer") return c.issuer;
+  return c.source === "csr" ? "CSR signée par une autorité externe" : "Importé";
+}
+
+function track(c, cls) {
+  if (!c.current) return h("div", { class: "track" });
+  const pct = (d) => Math.max(0, Math.min(100, (d / 90) * 100)) + "%";
+  const d = daysLeft(c), ren = c.renewAt && (new Date(c.renewAt) - new Date(S.now)) / DAY;
+  return h("div", { class: "track", "aria-hidden": "true" },
+    h("div", { class: `bar ${cls} ${d > 90 ? "over" : ""}`, vars: { "--w": pct(d) } }),
+    ren != null && ren >= 0 && ren <= 90 && h("div", { class: "mark", vars: { "--x": pct(ren) } }));
+}
+
+function pageCerts() {
+  const rows = [...S.certs].sort((a, b) => (a.current ? daysLeft(a) : -1) - (b.current ? daysLeft(b) : -1) || a.name.localeCompare(b.name));
+  const manual = rows.filter((c) => c.current && !c.renewAt && daysLeft(c) <= 30).length;
+  const failed = rows.filter((c) => c.lastError).length + S.deployments.filter((d) => d.status === "failed").length;
+  const todo = [manual && plural(manual, "certificat à renouveler à la main", "certificats à renouveler à la main"),
+    failed && plural(failed, "échec à corriger", "échecs à corriger")].filter(Boolean).join(" et ");
+  return [
+    h("div", { class: "head" },
+      h("div", null, h("h1", null, "Certificats"), rows.length > 0 && h("p", null, todo ? capital(todo) + "." : "Tout est en ordre.")),
+      h("div", { class: "actions" },
+        h("button", { class: "btn", onclick: () => dlgImport() }, "Importer"),
+        h("button", { class: "btn", onclick: dlgCSR }, "Créer une CSR"),
+        h("button", { class: "btn main", onclick: dlgIssue }, "Demander un certificat"))),
+    rows.length === 0
+      ? h("div", { class: "sheet empty" }, h("h2", null, "Aucun certificat pour l'instant"),
+          h("p", null, "Demandez-en un auprès d'une source configurée, importez un fichier PFX ou PEM que vous avez déjà, ou créez une CSR à faire signer."))
+      : h("div", null,
+          h("div", { class: "sheet" },
+            h("div", { class: "row axis" }, h("span", null, "Certificat"),
+              h("div", { class: "scale" }, [["Aujourd'hui", 0], ["30 jours", 33.33], ["60 jours", 66.67], ["90 jours", 100]].map(([t, x]) => {
+                const s = h("span", null, t); s.style.left = x + "%"; return s;
+              })),
+              h("span", { class: "when" }, "Validité restante")),
+            rows.map((c) => {
+              const [cls, txt] = certState(c);
+              return h("button", { class: "row", onclick: () => dlgCert(c.id) },
+                h("div", null, h("b", null, c.name), h("small", null, h("span", null, c.domains.join(", ")))),
+                track(c, cls), h("span", { class: "when " + cls }, txt));
+            })),
+          rows.some((c) => c.renewAt) && h("p", { class: "legend" }, h("i"), "Renouvellement automatique prévu")),
+  ];
+}
+
+const keyTypes = [["rsa2048", "RSA 2048 (compatible partout)"], ["ecdsa", "ECDSA P-256 (plus rapide)"], ["rsa4096", "RSA 4096"]];
+const domainsField = () => area("Noms de domaine", "domains", { required: true, placeholder: "www.exemple.fr\nexemple.fr" }, "Un par ligne. Le premier devient le nom principal.");
+const splitDomains = (f) => f.get("domains").split(/[\s,;]+/).filter(Boolean);
+
+function dlgIssue() {
+  if (!S.issuers.length) {
+    openDialog("Demander un certificat", h("p", null, "Aucune source n'est configurée. Ajoutez-en une dans la partie « issuers » de server.json, puis redémarrez le serveur."));
+    return;
+  }
+  const d = openDialog("Demander un certificat", form([
+    select("Source", "issuer", S.issuers.map((i) => [i.name, i.name])),
+    domainsField(),
+    h("div", { class: "two" }, field("Nom affiché", "name", {}, "Par défaut, le premier domaine."), select("Type de clé", "keyType", keyTypes)),
+  ], "Demander le certificat", async (f) => {
+    await api("POST", "/api/certs/issue", { name: f.get("name"), issuer: f.get("issuer"), domains: splitDomains(f), keyType: f.get("keyType") });
+    d.close(); toast("Demande envoyée"); await refresh();
+    setTimeout(() => S && refresh().catch(() => {}), 3000);
+  }));
+}
+
+function dlgCSR() {
+  const d = openDialog("Créer une CSR", form([
+    h("p", { class: "muted" }, "La clé privée est créée et gardée sur ce serveur. Vous transmettez la CSR à votre autorité, puis vous collez ici le certificat reçu."),
+    domainsField(),
+    h("div", { class: "two" }, field("Nom affiché", "name", {}, "Par défaut, le premier domaine."), select("Type de clé", "keyType", keyTypes),
+      field("Organisation (facultatif)", "org"), field("Pays (facultatif)", "country", { maxlength: 2, placeholder: "FR" })),
+  ], "Créer la CSR", async (f) => {
+    const r = await api("POST", "/api/certs/csr", { name: f.get("name"), domains: splitDomains(f), keyType: f.get("keyType"), org: f.get("org"), country: f.get("country") });
+    await refresh(); d.close(); dlgCert(r.id);
+  }));
+}
+
+function dlgImport(cert) {
+  const pfxPart = h("div", { class: "two" }, field("Fichier PFX ou P12", "pfx", { type: "file", accept: ".pfx,.p12" }), field("Mot de passe du fichier", "password", { type: "password", autocomplete: "new-password" }));
+  const pemPart = h("div", { class: "two" }, field("Certificat et chaîne", "pem", { type: "file", accept: ".pem,.crt,.cer" }), field("Clé privée", "key", { type: "file", accept: ".pem,.key" }, "Inutile si elle est dans le même fichier."));
+  pemPart.hidden = true;
+  const fmt = select("Format", "fmt", [["pfx", "PFX / P12"], ["pem", "PEM"]], { onchange: (e) => { pfxPart.hidden = e.target.value !== "pfx"; pemPart.hidden = !pfxPart.hidden; } });
+  const d = openDialog(cert ? `Nouvelle version de ${cert.name}` : "Importer un certificat", form([
+    cert && h("p", { class: "muted" }, "Elle sera installée automatiquement sur tous les serveurs qui utilisent ce certificat."),
+    !cert && field("Nom affiché", "name", {}, "Par défaut, le premier domaine du certificat."), fmt, pfxPart, pemPart,
+  ], "Importer", async (f, el) => {
+    const body = { certId: cert ? cert.id : "", name: f.get("name") || "" };
+    if (f.get("fmt") === "pfx") {
+      if (!el.pfx.files[0]) throw new Error("Choisissez un fichier PFX.");
+      body.pfx = await fileB64(el.pfx.files[0]);
+      body.password = f.get("password");
+    } else {
+      body.pem = await pickFile(el.pem);
+      body.key = await pickFile(el.key);
+      if (!body.pem) throw new Error("Choisissez le fichier du certificat.");
+    }
+    await api("POST", "/api/certs/import", body);
+    d.close(); toast("Certificat importé"); await refresh();
+  }));
+}
+
+function dlgCert(id) {
+  const c = S.certs.find((x) => x.id === id);
+  if (!c) return;
+  const v = c.current, deps = S.deployments.filter((x) => x.certId === id);
+  const act = (label, fn, cls = "") => h("button", { class: "btn " + cls, type: "button", onclick: async (e) => {
+    e.target.disabled = true;
+    try { await fn(); } catch (x) { toast(x.message); }
+    e.target.disabled = false;
+  } }, label);
+  const d = openDialog(c.name, h("div", { class: "stack" },
+    c.lastError && h("p", { class: "notice" }, c.lastError),
+    h("dl", null,
+      h("dt", null, "Domaines"), h("dd", null, c.domains.join(", ")),
+      h("dt", null, "Source"), h("dd", null, sourceText(c)),
+      v && [h("dt", null, "Émis par"), h("dd", null, v.issuerCn),
+        h("dt", null, "Valable"), h("dd", null, `du ${fmtDate(v.notBefore)} au ${fmtDate(v.notAfter)}`),
+        c.renewAt && [h("dt", null, "Renouvellement"), h("dd", null, `automatique, le ${fmtDate(c.renewAt)}`)],
+        h("dt", null, "Empreinte SHA-256"), h("dd", null, v.fingerprint),
+        h("dt", null, "Empreinte Windows"), h("dd", null, v.thumbprint)]),
+    c.csr && h("div", { class: "stack section" }, h("h3", null, "CSR à faire signer"), copyBlock(c.csr),
+      form(area("Certificat reçu", "pem", { required: true, placeholder: "-----BEGIN CERTIFICATE-----" }, "Collez aussi les certificats intermédiaires fournis."), "Enregistrer le certificat", async (f) => {
+        await api("POST", `/api/certs/${id}/complete`, { pem: f.get("pem") });
+        d.close(); toast("Certificat enregistré"); await refresh();
+      })),
+    c.source === "issuer" && v && h("div", { class: "section" }, form(h("div", { class: "two" },
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "auto", checked: c.autoRenew }), "Renouveler automatiquement"),
+      field("Jours avant l'expiration", "days", { type: "number", min: 0, max: 365, value: String(c.renewDays) }, "0 : au dernier tiers de la validité.")),
+    "Enregistrer les réglages", async (f) => {
+      await api("POST", `/api/certs/${id}/settings`, { autoRenew: f.has("auto"), renewDays: Number(f.get("days")) });
+      await refresh(); d.close(); toast("Réglages enregistrés");
+    })),
+    v && h("div", { class: "stack section" }, h("h3", null, "Installé sur"),
+      deps.length ? h("ul", { class: "list" }, deps.map((x) => deployItem(x, false))) : h("p", { class: "muted" }, "Aucun serveur pour l'instant.")),
+    h("div", { class: "foot" },
+      act("Supprimer", () => { d.close(); confirmDialog("Supprimer le certificat", `${c.name} et sa clé privée seront effacés de ce serveur, sans retour possible.`, "Supprimer", async () => { await api("DELETE", `/api/certs/${id}`); toast("Certificat supprimé"); await refresh(); }); }, "danger"),
+      v && act("Télécharger (PEM)", () => download(safeName(c.name) + ".pem", v.pem)),
+      c.source === "import" && act("Importer la nouvelle version", () => { d.close(); dlgImport(c); }),
+      c.source === "csr" && !c.csr && act("Créer la CSR de renouvellement", async () => { await api("POST", `/api/certs/${id}/renew`); await refresh(); d.close(); dlgCert(id); }),
+      c.source === "issuer" && act(v ? "Renouveler maintenant" : "Réessayer", async () => { await api("POST", `/api/certs/${id}/renew`); d.close(); toast("Demande envoyée"); setTimeout(() => refresh().catch(() => {}), 2000); }),
+      v && act("Installer sur un serveur", () => { d.close(); dlgDeploy(id); }, "main"))));
+}
+
+// ---- Serveurs ----
+function pageAgents() {
+  const rows = [...S.agents].sort((a, b) => a.name.localeCompare(b.name));
+  const add = h("button", { class: "btn main", onclick: dlgEnroll }, "Ajouter un serveur");
+  return [
+    h("div", { class: "head" }, h("div", null, h("h1", null, "Serveurs"), h("p", null, "Les machines Windows et Linux où l'agent installe vos certificats.")), rows.length > 0 && add),
+    h("div", { class: "sheet" }, rows.length === 0
+      ? h("div", { class: "empty" }, h("h2", null, "Aucun serveur relié"), h("p", null, "Copiez l'agent sur une machine, puis lancez la commande fournie par « Ajouter un serveur »."), add)
+      : h("ul", { class: "list" }, rows.map((a) => h("li", null,
+          h("div", { class: "grow" }, h("b", null, a.name),
+            h("p", null, `${a.os === "windows" ? "Windows" : "Linux"}, agent ${a.version}, ${plural(S.deployments.filter((d) => d.agentId === a.id).length, "certificat installé", "certificats installés")}`)),
+          h("span", { class: "state " + (a.online ? "good" : "bad") }, a.online ? "Connecté" : `Vu le ${fmtTime(a.lastSeen)}`),
+          h("button", { class: "btn danger", onclick: () => confirmDialog("Retirer le serveur", `L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, "Retirer", async () => { await api("DELETE", `/api/agents/${a.id}`); toast("Serveur retiré"); await refresh(); }) }, "Retirer"))))),
+  ];
+}
+async function dlgEnroll() {
+  try {
+    const r = await api("POST", "/api/tokens");
+    openDialog("Ajouter un serveur", h("div", { class: "stack" },
+      h("p", null, "Copiez l'agent sur la machine, ouvrez un terminal dans son dossier et lancez la commande. Le code sert une seule fois et expire dans une heure."),
+      h("h3", null, "Linux"), copyBlock(r.linux),
+      h("h3", null, "Windows, dans PowerShell en administrateur"), copyBlock(r.windows)));
+  } catch (x) { toast(x.message); }
+}
+
+// ---- Déploiements ----
+const kinds = {
+  nginx: ["Nginx", "file"], apache: ["Apache", "file"], haproxy: ["HAProxy", "file"], files: ["Fichiers (Tomcat, autre service)", "file"],
+  iis: ["IIS", "win"], rdp: ["Bureau à distance (RDP)", "win"], winstore: ["Magasin de certificats Windows", "win"],
+};
+const statusText = { pending: ["soon", "En attente"], ok: ["good", "Installé"], failed: ["bad", "Échec"] };
+
+function deployItem(d, withCert = true) {
+  const a = S.agents.find((x) => x.id === d.agentId), c = S.certs.find((x) => x.id === d.certId);
+  const [cls, txt] = statusText[d.status];
+  const p = d.params, where = p.site ? `site ${p.site}` : p.cert_path || p.combined_path || p.p12_path || "";
+  return h("li", null,
+    h("div", { class: "grow" }, h("b", null, withCert ? `${c?.name} sur ${a?.name}` : a?.name),
+      h("p", null, [kinds[d.kind][0], where].filter(Boolean).join(", ")),
+      d.message && h("p", { class: d.status === "failed" ? "notice" : "" }, d.message)),
+    h("span", { class: "state " + cls }, txt),
+    h("div", { class: "actions" },
+      h("button", { class: "btn", type: "button", onclick: async () => { try { await api("POST", `/api/deployments/${d.id}/redeploy`); toast("Réinstallation au prochain passage de l'agent"); await refresh(); } catch (x) { toast(x.message); } } }, "Réinstaller"),
+      withCert && h("button", { class: "btn danger", type: "button", onclick: () => confirmDialog("Retirer le déploiement", "L'agent n'installera plus les prochaines versions. Le certificat en place n'est pas supprimé.", "Retirer", async () => { await api("DELETE", `/api/deployments/${d.id}`); toast("Déploiement retiré"); await refresh(); }) }, "Retirer")));
+}
+function pageDeploy() {
+  const order = { failed: 0, pending: 1, ok: 2 };
+  const rows = [...S.deployments].sort((a, b) => order[a.status] - order[b.status] || a.id.localeCompare(b.id));
+  const ready = S.agents.length && S.certs.some((c) => c.current);
+  const add = h("button", { class: "btn main", disabled: !ready, onclick: () => dlgDeploy() }, "Installer un certificat");
+  return [
+    h("div", { class: "head" }, h("div", null, h("h1", null, "Déploiements"), h("p", null, "Quel certificat va sur quel serveur. Chaque nouvelle version est installée automatiquement.")), rows.length > 0 && add),
+    h("div", { class: "sheet" }, rows.length === 0
+      ? h("div", { class: "empty" }, h("h2", null, "Rien n'est encore installé"), h("p", null, ready ? "Choisissez un certificat et un serveur : l'agent s'occupe du reste." : "Il faut d'abord un certificat et un serveur relié."), add)
+      : h("ul", { class: "list" }, rows.map((d) => deployItem(d)))),
+  ];
+}
+
+function dlgDeploy(certId) {
+  const certs = S.certs.filter((c) => c.current).sort((a, b) => a.name.localeCompare(b.name));
+  if (!S.agents.length) { toast("Ajoutez d'abord un serveur"); location.hash = "#serveurs"; return; }
+  const selAgent = select("Serveur", "agentId", S.agents.map((a) => [a.id, a.name]), { onchange: () => sync(true) });
+  const selKind = select("Service", "kind", [], { onchange: () => sync(false) });
+  const box = h("div", { class: "stack" });
+  const agent = () => S.agents.find((a) => a.id === selAgent.lastChild.value);
+  function sync(kindsToo) {
+    const win = agent().os === "windows", ks = selKind.lastChild;
+    if (kindsToo) ks.replaceChildren(...Object.entries(kinds).filter(([, v]) => v[1] === "file" || win).sort((a, b) => (win ? (b[1][1] === "win") - (a[1][1] === "win") : 0)).map(([k, v]) => h("option", { value: k }, v[0])));
+    const k = ks.value, hooks = agent().hooks || [];
+    const hook = select("Action après l'installation", "hook", [["", k === "files" || k === "winstore" || win ? "Aucune" : "Rechargement habituel du service"], ...hooks.map((x) => [x, x])]);
+    const verify = field("Contrôle (facultatif)", "verify", { placeholder: "127.0.0.1:443" }, "L'agent s'y connecte pour vérifier le certificat servi. En cas d'écart, il revient à l'ancien (sauf RDP et magasin Windows).");
+    const base = { nginx: "/etc/nginx/ssl/site", apache: "/etc/ssl/site" }[k] || "";
+    const ex = (e) => ({ value: base && !win ? base + e : "", placeholder: win ? "C:\\ProgramData\\CertAgent\\certs\\site" + e : "/etc/ssl/site" + e });
+    const files = {
+      haproxy: () => [field("Fichier combiné (certificat, chaîne et clé)", "combined_path", { value: win ? "" : "/etc/haproxy/certs/site.pem" })],
+      files: () => [h("div", { class: "two" }, field("Certificat et chaîne", "cert_path", ex(".crt")), field("Clé privée", "key_path", ex(".key")),
+        field("Chaîne seule", "chain_path"), field("Fichier combiné", "combined_path"), field("Fichier PKCS#12 (Java, Tomcat)", "p12_path", {}, "Son mot de passe est dans agent.json, sur le serveur."))],
+    };
+    if (k === "iis") box.replaceChildren(h("div", { class: "two" }, field("Site IIS", "site", { required: true, value: "Default Web Site" }), field("Port", "port", { type: "number", min: 1, max: 65535, value: "443" }), field("Nom d'hôte (SNI, facultatif)", "host")), verify);
+    else if (k === "rdp") box.replaceChildren(h("p", { class: "muted" }, "Aucun réglage : l'agent change le certificat du Bureau à distance."));
+    else if (k === "winstore") box.replaceChildren(hook, verify);
+    else {
+      const paths = files[k] ? files[k]() : [h("div", { class: "two" }, field("Certificat et chaîne", "cert_path", ex(".crt")), field("Clé privée", "key_path", ex(".key")))];
+      const owner = win ? [] : [h("div", { class: "two" }, field("Propriétaire (facultatif)", "owner"), field("Groupe (facultatif)", "group", {}, "Ce groupe pourra lire la clé."))];
+      box.replaceChildren(...paths, ...owner, hook, verify);
+    }
+  }
+  const d = openDialog("Installer un certificat", form([
+    h("div", { class: "two" }, select("Certificat", "certId", certs.map((c) => [c.id, c.name])), selAgent), selKind, box,
+  ], "Installer", async (f) => {
+    const params = {};
+    for (const [k, v] of f) if (!["certId", "agentId", "kind"].includes(k) && v) params[k] = v;
+    await api("POST", "/api/deployments", { certId: f.get("certId"), agentId: f.get("agentId"), kind: f.get("kind"), params });
+    d.close(); location.hash = "#deploiements"; toast("Installation au prochain passage de l'agent (moins d'une minute)"); await refresh();
+  }));
+  if (certId) d.querySelector("[name=certId]").value = certId;
+  sync(true);
+}
+
+// ---- Journal et réglages ----
+function pageLog() {
+  const cls = { info: "", warn: "soon", error: "bad" };
+  return [
+    h("div", { class: "head" }, h("div", null, h("h1", null, "Journal"), h("p", null, "Les 200 derniers événements. L'historique complet est dans audit.log."))),
+    h("div", { class: "sheet" }, h("ul", { class: "list log" }, S.events.map((e) => h("li", null, h("time", { datetime: e.at }, fmtTime(e.at)), h("span", { class: "grow " + cls[e.level] }, e.message))))),
+  ];
+}
+function pageSettings() {
+  const pw = form([
+    field("Mot de passe actuel", "current", { type: "password", required: true, autocomplete: "current-password" }),
+    field("Nouveau mot de passe", "next", { type: "password", required: true, minlength: 12, autocomplete: "new-password" }, "12 caractères au minimum."),
+    field("Nouveau mot de passe, encore une fois", "again", { type: "password", required: true, autocomplete: "new-password" }),
+  ], "Changer le mot de passe", async (f, el) => {
+    if (f.get("next") !== f.get("again")) throw new Error("Les deux nouveaux mots de passe sont différents.");
+    await api("POST", "/api/password", { current: f.get("current"), next: f.get("next") });
+    el.reset(); toast("Mot de passe changé");
+  });
+  const types = { acme: "ACME", command: "commande externe", local_ca: "autorité interne" };
+  return [
+    h("div", { class: "head" }, h("h1", null, "Réglages")),
+    h("div", { class: "sheet" }, h("div", { class: "empty" }, h("h2", null, "Sources de certificats"),
+      S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null, h("b", null, i.name), h("span", { class: "muted" }, types[i.type])))) : null,
+      h("p", null, "Elles se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page."),
+      h("h2", null, "Alertes"),
+      h("p", null, S.alerts ? "Les échecs et les expirations proches vous sont signalés." : "Aucune alerte configurée. Renseignez « alerts » dans server.json (webhook ou e-mail)."),
+      S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast("Alerte de test envoyée"); } catch (x) { toast(x.message); } } }, "Envoyer une alerte de test"),
+      h("h2", null, "Mot de passe"), pw)),
+  ];
+}
+
+// ---- Cadre ----
+const pages = { certificats: ["Certificats", pageCerts], serveurs: ["Serveurs", pageAgents], deploiements: ["Déploiements", pageDeploy], journal: ["Journal", pageLog], reglages: ["Réglages", pageSettings] };
+let shown = "";
+function render() {
+  if (!S) return;
+  const key = pages[location.hash.slice(1)] ? location.hash.slice(1) : "certificats";
+  const nav = h("header", { class: "top" }, h("div", null,
+    h("nav", { "aria-label": "Pages" }, Object.entries(pages).map(([k, [t]]) => h("a", { href: "#" + k, "aria-current": k === key && "page" }, t))),
+    h("button", { class: "btn plain", onclick: async () => { try { await api("POST", "/api/logout"); } catch { /* session déjà fermée */ } S = null; renderLogin(); } }, "Se déconnecter")));
+  const x = document.querySelector("nav")?.scrollLeft || 0;
+  $app.replaceChildren(nav, h("main", null, pages[key][1]()));
+  document.querySelector("nav").scrollLeft = x;
+  if (shown && shown !== key) window.scrollTo(0, 0);
+  shown = key;
+}
+function renderLogin() {
+  document.querySelectorAll("dialog").forEach((d) => d.remove());
+  $app.replaceChildren(h("div", { class: "login" }, form([
+    h("h1", null, "Certificats"),
+    field("Mot de passe administrateur", "password", { type: "password", required: true, autofocus: true, autocomplete: "current-password" }, "Au premier démarrage, il est dans initial-password.txt, sur le serveur."),
+  ], "Se connecter", async (f) => { await api("POST", "/api/login", { password: f.get("password") }); await refresh(); })));
+  $app.querySelector("input").focus();
+}
+window.addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach((d) => d.close()); render(); });
+// Actualisation discrète : jamais pendant une saisie.
+setInterval(async () => {
+  if (!S || document.hidden || document.querySelector("dialog") || $app.contains(document.activeElement) && document.activeElement.matches("input, button")) return;
+  try { S = await api("GET", "/api/state"); if (!document.querySelector("dialog")) render(); } catch { /* prochain essai dans 10 s */ }
+}, 10000);
+
+refresh().catch((e) => { if (!document.querySelector(".login")) { renderLogin(); toast(e.message); } });

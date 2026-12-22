@@ -1,0 +1,83 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+
+	"certmanager/internal/agent"
+	"certmanager/internal/proto"
+	"certmanager/internal/service"
+)
+
+const usage = `Usage : certagent <commande>
+
+  enroll      relie cette machine au serveur central (code donné par l'interface)
+  install     installe et démarre le service système
+  run         exécute l'agent ; --once pour un seul passage
+  uninstall   retire le service
+  version     affiche la version
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	cmd := os.Args[1]
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	dir := fs.String("dir", agent.DefaultDir(), "dossier de l'agent")
+	srv := fs.String("server", "", "adresse du serveur, par exemple https://certs.exemple.fr:8443")
+	token := fs.String("token", "", "code d'enrôlement")
+	name := fs.String("name", "", "nom affiché (par défaut, le nom de la machine)")
+	fp := fs.String("ca-sha256", "", "empreinte de l'autorité du serveur")
+	force := fs.Bool("force", false, "remplacer un enrôlement existant")
+	once := fs.Bool("once", false, "un seul passage")
+	fs.Parse(os.Args[2:])
+
+	if err := run(cmd, *dir, *srv, *token, *name, *fp, *force, *once); err != nil {
+		log.Fatal("Erreur : ", err)
+	}
+}
+
+func run(cmd, dir, srv, token, name, fp string, force, once bool) error {
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	svc := service.Service{Name: "certagent", WinName: "CertAgent", Description: "Certmanager - agent",
+		Args: []string{"run", "--dir", dir}, PrivateDirs: []string{dir}, LogFile: filepath.Join(dir, "agent.log")}
+	switch cmd {
+	case "enroll":
+		if srv == "" || token == "" {
+			return errors.New("--server et --token sont obligatoires")
+		}
+		return agent.Enroll(dir, srv, token, name, fp, force)
+	case "install":
+		if _, err := agent.Load(dir); err != nil {
+			return err
+		}
+		return svc.Install()
+	case "uninstall":
+		return svc.Uninstall()
+	case "version":
+		fmt.Println(proto.AgentVersion)
+		return nil
+	case "run":
+		c, err := agent.Load(dir)
+		if err != nil {
+			return err
+		}
+		if once {
+			return c.Run(context.Background(), true)
+		}
+		return svc.Run(func(ctx context.Context) error { return c.Run(ctx, false) })
+	}
+	fmt.Fprint(os.Stderr, usage)
+	os.Exit(2)
+	return nil
+}

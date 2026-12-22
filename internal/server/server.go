@@ -1,0 +1,478 @@
+// Package server est le serveur central : inventaire, renouvellement, alertes et API.
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/smtp"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"certmanager/internal/pki"
+)
+
+const (
+	keepVersions  = 5
+	keepEvents    = 1000
+	offlineAfter  = time.Hour
+	issueTimeout  = 10 * time.Minute
+	enrollTTL     = time.Hour
+	initialPwFile = "initial-password.txt"
+)
+
+type Server struct {
+	cfg        *Config
+	store      *Store
+	issuers    map[string]Issuer
+	challenges sync.Map // chemin http-01 -> réponse
+	inflight   sync.Map // certificats en cours d'émission
+	notifyCh   chan string
+	audit      *os.File
+	auth       *auth
+	tls        *tlsManager
+	wg         sync.WaitGroup
+	ctx        context.Context
+}
+
+func New(cfg *Config) (*Server, error) {
+	st, err := OpenStore(cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	s := &Server{cfg: cfg, store: st, issuers: map[string]Issuer{}, notifyCh: make(chan string, 100),
+		auth: newAuth(), ctx: context.Background()}
+	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
+		return nil, err
+	}
+	for _, c := range cfg.Issuers {
+		is, err := s.newIssuer(c)
+		if err != nil {
+			return nil, fmt.Errorf("source %q : %w", c.Name, err)
+		}
+		s.issuers[c.Name] = is
+	}
+	if s.tls, err = newTLSManager(cfg); err != nil {
+		return nil, err
+	}
+	if st.View().AdminHash == "" {
+		if err := s.ResetPassword(); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+// ResetPassword crée un mot de passe administrateur et l'écrit dans le dossier de données.
+func (s *Server) ResetPassword() error {
+	pw := newSecret()[:20]
+	if err := s.store.Update(func(d *DB) error { d.AdminHash = hashPassword(pw); return nil }); err != nil {
+		return err
+	}
+	path := filepath.Join(s.cfg.DataDir, initialPwFile)
+	if err := WriteFileAtomic(path, []byte(pw+"\n"), 0o600); err != nil {
+		return err
+	}
+	log.Printf("Mot de passe administrateur écrit dans %s", path)
+	return nil
+}
+
+func (s *Server) Run(ctx context.Context) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.ctx = ctx
+	s.wg.Add(2)
+	go func() { defer s.wg.Done(); s.notifier(ctx) }()
+	go func() { defer s.wg.Done(); s.scheduler(ctx) }()
+
+	errc := make(chan error, 2)
+	main := &http.Server{Addr: s.cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second,
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: s.tls.get}}
+	servers := []*http.Server{main}
+	go func() { errc <- main.ListenAndServeTLS("", "") }()
+	if s.cfg.HTTP01Listen != "" {
+		h := &http.Server{Addr: s.cfg.HTTP01Listen, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second,
+			WriteTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if v, ok := s.challenges.Load(r.URL.Path); ok {
+					w.Write([]byte(v.(string)))
+					return
+				}
+				http.NotFound(w, r)
+			})}
+		servers = append(servers, h)
+		go func() { errc <- h.ListenAndServe() }()
+	}
+	log.Printf("Interface disponible sur %s", s.publicURL())
+	var err error
+	select {
+	case <-ctx.Done():
+	case err = <-errc:
+	}
+	cancel()
+	sctx, c2 := context.WithTimeout(context.Background(), 10*time.Second)
+	defer c2()
+	for _, h := range servers {
+		h.Shutdown(sctx)
+	}
+	s.wg.Wait()
+	return err
+}
+
+func (s *Server) publicURL() string {
+	if s.cfg.PublicURL != "" {
+		return strings.TrimRight(s.cfg.PublicURL, "/")
+	}
+	_, port, _ := net.SplitHostPort(s.cfg.Listen)
+	return "https://" + net.JoinHostPort(s.cfg.Hostnames[0], port)
+}
+
+// ---- Journal et alertes ----
+
+func (s *Server) event(level, format string, a ...any) {
+	msg := fmt.Sprintf(format, a...)
+	e := Event{At: time.Now().UTC(), Level: level, Message: msg}
+	log.Printf("[%s] %s", level, msg)
+	line, _ := json.Marshal(e)
+	s.audit.Write(append(line, '\n'))
+	if err := s.store.Update(func(d *DB) error {
+		d.Events = append(d.Events, e)
+		if n := len(d.Events); n > keepEvents {
+			d.Events = d.Events[n-keepEvents:]
+		}
+		return nil
+	}); err != nil {
+		log.Printf("journal : %v", err)
+	}
+	if level == "error" {
+		select {
+		case s.notifyCh <- msg:
+		default:
+			log.Print("file d'alertes pleine, alerte non envoyée")
+		}
+	}
+}
+
+func (s *Server) notifier(ctx context.Context) {
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case m := <-s.notifyCh:
+			if err := s.notify(m); err != nil {
+				// Niveau « warn » : un envoi en échec ne doit pas s'alerter lui-même.
+				s.event("warn", "Alerte non envoyée : %v", err)
+			}
+		}
+	}
+}
+
+func (s *Server) alertsConfigured() bool {
+	return s.cfg.Alerts.WebhookURL != "" || s.cfg.Alerts.SMTPHost != ""
+}
+
+func (s *Server) notify(msg string) error {
+	a := s.cfg.Alerts
+	var errs []error
+	if a.WebhookURL != "" {
+		b, _ := json.Marshal(map[string]string{"text": "Certificats : " + msg})
+		cli := &http.Client{Timeout: 15 * time.Second}
+		resp, err := cli.Post(a.WebhookURL, "application/json", bytes.NewReader(b))
+		if err != nil {
+			errs = append(errs, errors.New("webhook injoignable")) // l'URL peut contenir un secret
+		} else {
+			resp.Body.Close()
+			if resp.StatusCode >= 300 {
+				errs = append(errs, fmt.Errorf("le webhook a répondu %d", resp.StatusCode))
+			}
+		}
+	}
+	if a.SMTPHost != "" {
+		port := a.SMTPPort
+		if port == 0 {
+			port = 587
+		}
+		var auth smtp.Auth
+		if a.SMTPUser != "" {
+			auth = smtp.PlainAuth("", a.SMTPUser, a.SMTPPass, a.SMTPHost)
+		}
+		body := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: Alerte certificats\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n\r\n%s\r\n",
+			a.MailFrom, a.MailTo, time.Now().Format(time.RFC1123Z), msg, s.publicURL())
+		var to []string
+		for _, t := range strings.Split(a.MailTo, ",") {
+			to = append(to, strings.TrimSpace(t))
+		}
+		if err := smtp.SendMail(net.JoinHostPort(a.SMTPHost, fmt.Sprint(port)), auth, a.MailFrom, to, []byte(body)); err != nil {
+			errs = append(errs, fmt.Errorf("e-mail : %w", err))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// ---- Renouvellement ----
+
+func (s *Server) scheduler(ctx context.Context) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		s.tick(time.Now())
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+func (s *Server) tick(now time.Time) {
+	db := s.store.View()
+	for id, c := range db.Certificates {
+		first := c.Current() == nil
+		if c.Source == "issuer" && (c.AutoRenew || first) && !now.Before(c.NextTry) && (first || now.After(c.RenewAt())) {
+			s.startIssue(id)
+		}
+		s.checkExpiry(c, now)
+	}
+	for _, a := range db.Agents {
+		if off := now.Sub(a.LastSeen) > offlineAfter; off && !a.OfflineAlert {
+			s.store.Update(func(d *DB) error {
+				if x := d.Agents[a.ID]; x != nil {
+					x.OfflineAlert = true
+				}
+				return nil
+			})
+			s.event("error", "Le serveur %s ne répond plus depuis plus d'une heure", a.Name)
+		}
+	}
+}
+
+func (s *Server) checkExpiry(c *Certificate, now time.Time) {
+	v := c.Current()
+	if v == nil || (c.Source == "issuer" && c.AutoRenew && c.LastError == "") {
+		return
+	}
+	left := v.NotAfter.Sub(now)
+	hit := 0 // plus petit seuil franchi
+	for _, d := range s.cfg.Alerts.Days {
+		if d > 0 && left <= time.Duration(d)*24*time.Hour && (hit == 0 || d < hit) {
+			hit = d
+		}
+	}
+	if left <= 0 {
+		hit = -1
+	}
+	if hit == 0 || hit == c.AlertedDays {
+		return
+	}
+	s.store.Update(func(d *DB) error {
+		if x := d.Certificates[c.ID]; x != nil {
+			x.AlertedDays = hit
+		}
+		return nil
+	})
+	if left <= 0 {
+		s.event("error", "Le certificat %s a expiré le %s", c.Name, v.NotAfter.Format("02/01/2006"))
+	} else {
+		s.event("error", "Le certificat %s expire le %s (%d jours restants)", c.Name, v.NotAfter.Format("02/01/2006"), int(left.Hours()/24))
+	}
+}
+
+// startIssue lance l'émission en arrière-plan ; un seul essai à la fois par certificat.
+func (s *Server) startIssue(id string) bool {
+	if _, busy := s.inflight.LoadOrStore(id, true); busy {
+		return false
+	}
+	s.wg.Add(1)
+	go func() {
+		defer s.wg.Done()
+		defer s.inflight.Delete(id)
+		c := s.store.View().Certificates[id]
+		if c == nil {
+			return
+		}
+		ctx, cancel := context.WithTimeout(s.ctx, issueTimeout)
+		defer cancel()
+		err := s.issue(ctx, c)
+		if err == nil || s.ctx.Err() != nil {
+			return
+		}
+		var next time.Time
+		s.store.Update(func(d *DB) error {
+			if x := d.Certificates[id]; x != nil {
+				x.LastError = err.Error()
+				x.Failures++
+				// 1 h, 2 h, 4 h… jusqu'à 24 h : respecte les quotas des autorités.
+				x.NextTry = time.Now().UTC().Add(min(time.Hour<<min(x.Failures-1, 5), 24*time.Hour))
+				next = x.NextTry
+			}
+			return nil
+		})
+		s.event("error", "Échec de l'émission de %s : %v. Prochain essai le %s", c.Name, err, next.Local().Format("02/01 à 15:04"))
+	}()
+	return true
+}
+
+func (s *Server) issue(ctx context.Context, c *Certificate) error {
+	is := s.issuers[c.Issuer]
+	if is == nil {
+		return fmt.Errorf("la source %q n'existe plus dans la configuration", c.Issuer)
+	}
+	key, err := pki.NewKey(c.KeyType)
+	if err != nil {
+		return err
+	}
+	csr, err := pki.NewCSR(key, c.Domains, c.Org, c.Country)
+	if err != nil {
+		return err
+	}
+	certs, err := is.Issue(ctx, key, csr, c.Domains)
+	if err != nil {
+		return err
+	}
+	return s.addVersion(c.ID, certs, key, c.Domains)
+}
+
+// addVersion contrôle le certificat puis en fait la version courante :
+// les agents l'installeront à leur prochain passage.
+func (s *Server) addVersion(id string, certs []*x509.Certificate, key crypto.Signer, must []string) error {
+	m, err := pki.Assemble(certs, key)
+	if err != nil {
+		return err
+	}
+	if time.Now().After(m.Leaf.NotAfter) {
+		return fmt.Errorf("ce certificat a expiré le %s", m.Leaf.NotAfter.Format("02/01/2006"))
+	}
+	if err := pki.Covers(m.Leaf, must); err != nil {
+		return err
+	}
+	kp, err := pki.KeyPEM(key)
+	if err != nil {
+		return err
+	}
+	v := Version{ID: newID(), CreatedAt: time.Now().UTC(), LeafPEM: pki.CertPEM(m.Leaf), ChainPEM: pki.CertPEM(m.Chain...),
+		Fingerprint: pki.SHA256(m.Leaf), Thumbprint: pki.SHA1(m.Leaf), NotBefore: m.Leaf.NotBefore, NotAfter: m.Leaf.NotAfter,
+		IssuerCN: m.Leaf.Issuer.CommonName, SANs: sans(m.Leaf)}
+	if v.IssuerCN == "" {
+		v.IssuerCN = m.Leaf.Issuer.String()
+	}
+	v.KeyEnc = s.store.Seal(kp, "key:"+v.ID)
+	name, count := "", 0
+	err = s.store.Update(func(d *DB) error {
+		c := d.Certificates[id]
+		if c == nil {
+			return errNotFound
+		}
+		if cur := c.Current(); cur != nil && cur.Fingerprint == v.Fingerprint {
+			return errors.New("ce certificat est déjà la version en service")
+		}
+		c.Versions = append(c.Versions, v)
+		if n := len(c.Versions); n > keepVersions {
+			c.Versions = c.Versions[n-keepVersions:]
+		}
+		c.Domains = v.SANs
+		if len(must) > 0 {
+			c.Domains = must
+		}
+		c.LastError, c.Failures, c.NextTry, c.AlertedDays = "", 0, time.Time{}, 0
+		c.PendingKey, c.PendingCSR = "", ""
+		for _, dep := range d.Deployments {
+			if dep.CertID == id {
+				dep.Status, dep.Message = "pending", ""
+				count++
+			}
+		}
+		name = c.Name
+		return nil
+	})
+	if err == nil {
+		s.event("info", "Nouvelle version de %s, valable jusqu'au %s (%d déploiement(s) à faire)", name, v.NotAfter.Format("02/01/2006"), count)
+	}
+	return err
+}
+
+func sans(c *x509.Certificate) []string {
+	out := slices.Clone(c.DNSNames)
+	for _, ip := range c.IPAddresses {
+		out = append(out, ip.String())
+	}
+	if len(out) == 0 && c.Subject.CommonName != "" {
+		out = []string{c.Subject.CommonName}
+	}
+	return out
+}
+
+// ---- Certificat du serveur lui-même ----
+
+type tlsManager struct {
+	cfg    *Config
+	mu     sync.Mutex
+	ca     *localCA
+	cert   *tls.Certificate
+	loaded time.Time
+}
+
+func newTLSManager(cfg *Config) (*tlsManager, error) {
+	t := &tlsManager{cfg: cfg}
+	if cfg.TLSCert == "" {
+		var err error
+		if t.ca, err = newLocalCA(IssuerConfig{Name: "Certmanager - connexion des agents", Days: 90,
+			CACert: filepath.Join(cfg.DataDir, "server-ca.crt"), CAKey: filepath.Join(cfg.DataDir, "server-ca.key")}); err != nil {
+			return nil, err
+		}
+	}
+	_, err := t.get(nil)
+	return t, err
+}
+
+// caFingerprint est vide quand un certificat fourni par l'utilisateur est utilisé.
+func (t *tlsManager) caFingerprint() string {
+	if t.ca == nil {
+		return ""
+	}
+	return pki.SHA256(t.ca.cert)
+}
+
+func (t *tlsManager) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.ca == nil {
+		if t.cert == nil || time.Since(t.loaded) > time.Minute {
+			c, err := tls.LoadX509KeyPair(t.cfg.TLSCert, t.cfg.TLSKey)
+			if err != nil {
+				if t.cert != nil {
+					log.Printf("certificat du serveur illisible, l'ancien reste en service : %v", err)
+					t.loaded = time.Now()
+					return t.cert, nil
+				}
+				return nil, err
+			}
+			t.cert, t.loaded = &c, time.Now()
+		}
+		return t.cert, nil
+	}
+	if t.cert == nil || time.Until(t.cert.Leaf.NotAfter) < 30*24*time.Hour {
+		key, err := pki.NewKey("ecdsa")
+		if err != nil {
+			return nil, err
+		}
+		names := append(slices.Clone(t.cfg.Hostnames), "localhost", "127.0.0.1")
+		leaf, err := pki.Sign(t.ca.cert, t.ca.key, key.Public(), names, t.ca.days)
+		if err != nil {
+			return nil, err
+		}
+		t.cert = &tls.Certificate{Certificate: [][]byte{leaf.Raw, t.ca.cert.Raw}, PrivateKey: key, Leaf: leaf}
+	}
+	return t.cert, nil
+}

@@ -1,0 +1,291 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+
+	"certmanager/internal/pki"
+
+	"golang.org/x/crypto/acme"
+)
+
+// Issuer obtient un certificat pour une clé et des domaines.
+// Pour ajouter une source : implémenter cette interface et la déclarer dans newIssuer.
+type Issuer interface {
+	Issue(ctx context.Context, key crypto.Signer, csrDER []byte, domains []string) ([]*x509.Certificate, error)
+}
+
+func (s *Server) newIssuer(c IssuerConfig) (Issuer, error) {
+	switch c.Type {
+	case "acme":
+		return &acmeIssuer{cfg: c, srv: s}, nil
+	case "command":
+		return &commandIssuer{cfg: c}, nil
+	case "local_ca":
+		return newLocalCA(c)
+	}
+	return nil, fmt.Errorf("type de source inconnu : %s", c.Type)
+}
+
+// ---- Autorité locale ----
+
+type localCA struct {
+	cert *x509.Certificate
+	key  crypto.Signer
+	days int
+}
+
+func newLocalCA(c IssuerConfig) (*localCA, error) {
+	certB, err1 := os.ReadFile(c.CACert)
+	keyB, err2 := os.ReadFile(c.CAKey)
+	if errors.Is(err1, os.ErrNotExist) && errors.Is(err2, os.ErrNotExist) {
+		cert, key, err := pki.NewCA(c.Name)
+		if err != nil {
+			return nil, err
+		}
+		kp, err := pki.KeyPEM(key)
+		if err != nil {
+			return nil, err
+		}
+		if err := WriteFileAtomic(c.CAKey, []byte(kp), 0o600); err != nil {
+			return nil, err
+		}
+		if err := WriteFileAtomic(c.CACert, []byte(pki.CertPEM(cert)), 0o644); err != nil {
+			return nil, err
+		}
+		return &localCA{cert, key, c.Days}, nil
+	}
+	if err := errors.Join(err1, err2); err != nil {
+		return nil, err
+	}
+	certs, err := pki.ParseCerts(certB)
+	if err != nil {
+		return nil, err
+	}
+	key, err := pki.ParseKey(keyB)
+	if err != nil {
+		return nil, err
+	}
+	if !certs[0].IsCA {
+		return nil, fmt.Errorf("%s n'est pas un certificat d'autorité", c.CACert)
+	}
+	if _, err := pki.Assemble(certs[:1], key); err != nil {
+		return nil, err
+	}
+	return &localCA{certs[0], key, c.Days}, nil
+}
+
+func (l *localCA) Issue(_ context.Context, key crypto.Signer, _ []byte, domains []string) ([]*x509.Certificate, error) {
+	c, err := pki.Sign(l.cert, l.key, key.Public(), domains, l.days)
+	if err != nil {
+		return nil, err
+	}
+	return []*x509.Certificate{c, l.cert}, nil
+}
+
+// ---- Commande externe (AD CS, Vault, API d'un fournisseur…) ----
+// La CSR arrive en PEM sur l'entrée standard, le certificat et sa chaîne sont
+// attendus en PEM sur la sortie standard.
+
+type commandIssuer struct{ cfg IssuerConfig }
+
+func (c *commandIssuer) Issue(ctx context.Context, _ crypto.Signer, csr []byte, domains []string) ([]*x509.Certificate, error) {
+	out, err := runCommand(ctx, c.cfg.Command, nil, pki.CSRPEM(csr), "CERT_DOMAINS="+strings.Join(domains, ","))
+	if err != nil {
+		return nil, err
+	}
+	return pki.ParseCerts(out)
+}
+
+func runCommand(ctx context.Context, argv, extra []string, stdin string, env ...string) ([]byte, error) {
+	args := append(append([]string{}, argv[1:]...), extra...)
+	cmd := exec.CommandContext(ctx, argv[0], args...)
+	cmd.WaitDelay = 5 * time.Second
+	cmd.Stdin = strings.NewReader(stdin)
+	cmd.Env = append(os.Environ(), env...)
+	var out, serr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &serr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(serr.String())
+		if len(msg) > 800 {
+			msg = msg[len(msg)-800:]
+		}
+		return nil, fmt.Errorf("la commande %s a échoué (%v) : %s", argv[0], err, msg)
+	}
+	return out.Bytes(), nil
+}
+
+// ---- ACME (Let's Encrypt, ZeroSSL, step-ca…) ----
+
+type acmeIssuer struct {
+	cfg IssuerConfig
+	srv *Server
+	mu  sync.Mutex
+	cli *acme.Client
+}
+
+func (a *acmeIssuer) client(ctx context.Context) (*acme.Client, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.cli != nil {
+		return a.cli, nil
+	}
+	label := "acme:" + a.cfg.Name
+	var key crypto.Signer
+	if enc := a.srv.store.View().ACMEKeys[a.cfg.Name]; enc != "" {
+		p, err := a.srv.store.Unseal(enc, label)
+		if err != nil {
+			return nil, err
+		}
+		if key, err = pki.ParseKey([]byte(p)); err != nil {
+			return nil, err
+		}
+	} else {
+		var err error
+		if key, err = pki.NewKey("ecdsa"); err != nil {
+			return nil, err
+		}
+		p, err := pki.KeyPEM(key)
+		if err != nil {
+			return nil, err
+		}
+		if err := a.srv.store.Update(func(d *DB) error {
+			d.ACMEKeys[a.cfg.Name] = a.srv.store.Seal(p, label)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
+	cli := &acme.Client{Key: key.(*ecdsa.PrivateKey), DirectoryURL: a.cfg.Directory, UserAgent: "certmanager"}
+	if a.cfg.CAFile != "" {
+		b, err := os.ReadFile(a.cfg.CAFile)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(b) {
+			return nil, fmt.Errorf("aucun certificat dans %s", a.cfg.CAFile)
+		}
+		cli.HTTPClient = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
+			Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{RootCAs: pool}}}
+	}
+	acct := &acme.Account{}
+	if a.cfg.Email != "" {
+		acct.Contact = []string{"mailto:" + a.cfg.Email}
+	}
+	if a.cfg.EABKid != "" {
+		h, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(a.cfg.EABHmac, "="))
+		if err != nil {
+			return nil, errors.New("eab_hmac doit être encodé en base64url")
+		}
+		acct.ExternalAccountBinding = &acme.ExternalAccountBinding{KID: a.cfg.EABKid, Key: h}
+	}
+	if _, err := cli.Register(ctx, acct, acme.AcceptTOS); err != nil && !errors.Is(err, acme.ErrAccountAlreadyExists) {
+		return nil, fmt.Errorf("compte ACME : %w", err)
+	}
+	a.cli = cli
+	return cli, nil
+}
+
+func (a *acmeIssuer) Issue(ctx context.Context, _ crypto.Signer, csr []byte, domains []string) ([]*x509.Certificate, error) {
+	cli, err := a.client(ctx)
+	if err != nil {
+		return nil, err
+	}
+	order, err := cli.AuthorizeOrder(ctx, acme.DomainIDs(domains...))
+	if err != nil {
+		return nil, fmt.Errorf("commande ACME : %w", err)
+	}
+	for _, u := range order.AuthzURLs {
+		if err := a.authorize(ctx, cli, u); err != nil {
+			return nil, err
+		}
+	}
+	if order, err = cli.WaitOrder(ctx, order.URI); err != nil {
+		return nil, fmt.Errorf("commande ACME : %w", err)
+	}
+	ders, _, err := cli.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
+	if err != nil {
+		return nil, fmt.Errorf("émission ACME : %w", err)
+	}
+	var out []*x509.Certificate
+	for _, d := range ders {
+		c, err := x509.ParseCertificate(d)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (a *acmeIssuer) authorize(ctx context.Context, cli *acme.Client, url string) error {
+	z, err := cli.GetAuthorization(ctx, url)
+	if err != nil {
+		return err
+	}
+	if z.Status == acme.StatusValid {
+		return nil
+	}
+	var ch *acme.Challenge
+	for _, c := range z.Challenges {
+		if c.Type == a.cfg.Challenge {
+			ch = c
+		}
+	}
+	dom := z.Identifier.Value
+	if ch == nil {
+		return fmt.Errorf("%s : l'autorité ne propose pas la validation %s (un domaine générique exige dns-01)", dom, a.cfg.Challenge)
+	}
+	if ch.Type == "http-01" {
+		resp, err := cli.HTTP01ChallengeResponse(ch.Token)
+		if err != nil {
+			return err
+		}
+		path := cli.HTTP01ChallengePath(ch.Token)
+		a.srv.challenges.Store(path, resp)
+		defer a.srv.challenges.Delete(path)
+	} else {
+		val, err := cli.DNS01ChallengeRecord(ch.Token)
+		if err != nil {
+			return err
+		}
+		fqdn := "_acme-challenge." + dom
+		if _, err := runCommand(ctx, a.cfg.DNSHook, []string{"present", fqdn, val}, ""); err != nil {
+			return err
+		}
+		defer func() {
+			// Le nettoyage doit se faire même si la demande a expiré.
+			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+			defer cancel()
+			if _, err := runCommand(c, a.cfg.DNSHook, []string{"cleanup", fqdn, val}, ""); err != nil {
+				a.srv.event("warn", "Enregistrement DNS %s non supprimé : %v", fqdn, err)
+			}
+		}()
+		select {
+		case <-time.After(time.Duration(a.cfg.DNSWait) * time.Second):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if _, err := cli.Accept(ctx, ch); err != nil {
+		return fmt.Errorf("%s : %w", dom, err)
+	}
+	if _, err := cli.WaitAuthorization(ctx, z.URI); err != nil {
+		return fmt.Errorf("validation de %s refusée : %w", dom, err)
+	}
+	return nil
+}

@@ -1,0 +1,419 @@
+// Package agent installe les certificats sur un serveur et rend compte du résultat.
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+
+	"certmanager/internal/pki"
+	"certmanager/internal/proto"
+	"certmanager/internal/service"
+)
+
+// Hook est une action définie sur la machine elle-même. Le serveur central ne
+// peut qu'en citer le nom : il ne peut pas envoyer de commande.
+type Hook struct {
+	Test   []string `json:"test,omitempty"`
+	Reload []string `json:"reload"`
+}
+
+type Config struct {
+	Server       string          `json:"server"`
+	AgentID      string          `json:"agent_id"`
+	Secret       string          `json:"secret"`
+	CAPEM        string          `json:"ca_pem,omitempty"`
+	IntervalSec  int             `json:"interval_seconds"`
+	AllowedPaths []string        `json:"allowed_paths"`
+	P12Password  string          `json:"p12_password"`
+	Hooks        map[string]Hook `json:"hooks"`
+
+	dir string
+}
+
+func DefaultDir() string {
+	if runtime.GOOS == "windows" {
+		return filepath.Join(os.Getenv("ProgramData"), "CertAgent")
+	}
+	return "/etc/certagent"
+}
+
+func defaultPaths() []string {
+	if runtime.GOOS == "windows" {
+		return []string{filepath.Join(DefaultDir(), "certs"), `C:\nginx\conf`, `C:\Apache24\conf`}
+	}
+	return []string{"/etc/certagent/certs", "/etc/ssl", "/etc/pki/tls", "/etc/nginx", "/etc/apache2", "/etc/httpd", "/etc/haproxy", "/etc/tomcat"}
+}
+
+func Load(dir string) (*Config, error) {
+	b, err := os.ReadFile(filepath.Join(dir, "agent.json"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, errors.New("agent non enrôlé : lancez d'abord « certagent enroll »")
+	}
+	if err != nil {
+		return nil, err
+	}
+	c := &Config{dir: dir}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err := d.Decode(c); err != nil {
+		return nil, fmt.Errorf("agent.json : %w", err)
+	}
+	if c.IntervalSec < 5 {
+		c.IntervalSec = 60
+	}
+	return c, nil
+}
+
+func saveJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeAtomic(path, append(b, '\n'), 0o600)
+}
+
+func (c *Config) httpClient() (*http.Client, error) {
+	tc := &tls.Config{MinVersion: tls.VersionTLS12}
+	if c.CAPEM != "" {
+		tc.RootCAs = x509.NewCertPool()
+		if !tc.RootCAs.AppendCertsFromPEM([]byte(c.CAPEM)) {
+			return nil, errors.New("agent.json : ca_pem illisible")
+		}
+	}
+	return &http.Client{Timeout: 60 * time.Second,
+		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tc, IdleConnTimeout: 30 * time.Second},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirection refusée") }}, nil
+}
+
+func call(ctx context.Context, cli *http.Client, c *Config, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.Server+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if c.AgentID != "" {
+		req.Header.Set("Authorization", "Bearer "+c.AgentID+"."+c.Secret)
+	}
+	resp, err := cli.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != 200 {
+		var e struct{ Error string }
+		if json.Unmarshal(b, &e) == nil && e.Error != "" {
+			return errors.New(e.Error)
+		}
+		return fmt.Errorf("le serveur a répondu %s", resp.Status)
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(b, out)
+}
+
+// fetchCA récupère l'autorité du serveur et exige l'empreinte donnée à l'enrôlement.
+func fetchCA(server, want string) (string, error) {
+	want = strings.ToLower(strings.ReplaceAll(want, ":", ""))
+	u, err := url.Parse(server)
+	if err != nil {
+		return "", err
+	}
+	addr := u.Host
+	if u.Port() == "" {
+		addr = net.JoinHostPort(u.Hostname(), "443")
+	}
+	found := ""
+	// La vérification standard est remplacée par celle, plus stricte, de l'empreinte.
+	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 15 * time.Second}, "tcp", addr, &tls.Config{
+		ServerName: u.Hostname(), InsecureSkipVerify: true, MinVersion: tls.VersionTLS12,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			for _, c := range cs.PeerCertificates {
+				if s := sha256.Sum256(c.Raw); hex.EncodeToString(s[:]) != want || !c.IsCA {
+					continue
+				}
+				pool := x509.NewCertPool()
+				pool.AddCert(c)
+				if _, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: pool, DNSName: u.Hostname()}); err != nil {
+					return err
+				}
+				found = pki.CertPEM(c)
+				return nil
+			}
+			return errors.New("l'empreinte ne correspond pas : ce n'est pas le serveur attendu")
+		}})
+	if err != nil {
+		return "", err
+	}
+	conn.Close()
+	return found, nil
+}
+
+func Enroll(dir, server, token, name, fingerprint string, force bool) error {
+	server = strings.TrimRight(server, "/")
+	if !strings.HasPrefix(server, "https://") {
+		return errors.New("--server doit commencer par https://")
+	}
+	path := filepath.Join(dir, "agent.json")
+	if _, err := os.Stat(path); err == nil && !force {
+		return fmt.Errorf("cet agent est déjà enrôlé (%s) ; ajoutez --force pour recommencer", path)
+	}
+	c := &Config{Server: server, IntervalSec: 60, AllowedPaths: defaultPaths(), Hooks: map[string]Hook{}, dir: dir}
+	if old, err := Load(dir); err == nil { // garde les réglages locaux
+		c.AllowedPaths, c.Hooks, c.P12Password, c.IntervalSec = old.AllowedPaths, old.Hooks, old.P12Password, old.IntervalSec
+	}
+	if c.P12Password == "" {
+		b := make([]byte, 18)
+		rand.Read(b)
+		c.P12Password = base64.RawURLEncoding.EncodeToString(b)
+	}
+	if fingerprint != "" {
+		var err error
+		if c.CAPEM, err = fetchCA(server, fingerprint); err != nil {
+			return err
+		}
+	}
+	if name == "" {
+		h, err := os.Hostname()
+		if err != nil {
+			return err
+		}
+		name = h
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "certs"), 0o700); err != nil {
+		return err
+	}
+	if err := service.ProtectDir(dir); err != nil {
+		return err
+	}
+	cli, err := c.httpClient()
+	if err != nil {
+		return err
+	}
+	var resp proto.EnrollResponse
+	if err := call(context.Background(), cli, c, "POST", "/agent/v1/enroll", proto.EnrollRequest{Token: token, Name: name,
+		OS: runtime.GOOS, Arch: runtime.GOARCH, Version: proto.AgentVersion}, &resp); err != nil {
+		return err
+	}
+	c.AgentID, c.Secret = resp.AgentID, resp.Secret
+	os.Remove(filepath.Join(dir, "state.json"))
+	if err := saveJSON(path, c); err != nil {
+		return err
+	}
+	fmt.Printf("Serveur %q enrôlé. Réglages : %s\n", name, path)
+	return nil
+}
+
+// ---- Boucle principale ----
+
+type applied struct {
+	VersionID  string       `json:"versionId"`
+	Generation int          `json:"generation"`
+	At         time.Time    `json:"at"`
+	Report     proto.Report `json:"report"`
+	Sent       bool         `json:"sent"`
+}
+
+const retryAfter = time.Hour
+
+func (c *Config) Run(ctx context.Context, once bool) error {
+	cli, err := c.httpClient()
+	if err != nil {
+		return err
+	}
+	log.Printf("Agent %s démarré, serveur %s", proto.AgentVersion, c.Server)
+	for {
+		err := c.pass(ctx, cli)
+		if once {
+			return err
+		}
+		if err != nil && ctx.Err() == nil {
+			log.Printf("Synchronisation impossible : %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(time.Duration(c.IntervalSec) * time.Second):
+		}
+	}
+}
+
+func (c *Config) pass(ctx context.Context, cli *http.Client) error {
+	var hooks []string
+	for n := range c.Hooks {
+		hooks = append(hooks, n)
+	}
+	slices.Sort(hooks)
+	var sync proto.SyncResponse
+	if err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks}, &sync); err != nil {
+		return err
+	}
+	statePath := filepath.Join(c.dir, "state.json")
+	state := map[string]applied{}
+	if b, err := os.ReadFile(statePath); err == nil {
+		if json.Unmarshal(b, &state) != nil {
+			state = map[string]applied{} // état illisible : on réinstalle
+		}
+	}
+	keep := map[string]applied{}
+	var errs []error
+	for _, d := range sync.Deployments {
+		st, known := state[d.ID]
+		same := known && st.VersionID == d.VersionID && st.Generation == d.Generation
+		if !same || (!st.Report.OK && time.Since(st.At) > retryAfter) {
+			var b proto.Bundle
+			if err := call(ctx, cli, c, "GET", "/agent/v1/deployments/"+url.PathEscape(d.ID)+"/bundle", nil, &b); err != nil {
+				errs = append(errs, err)
+				if known {
+					keep[d.ID] = st
+				}
+				continue
+			}
+			msg, err := c.apply(ctx, d, &b)
+			rep := proto.Report{VersionID: b.VersionID, Generation: d.Generation, OK: err == nil, Message: msg}
+			if err != nil {
+				rep.Message = err.Error()
+				log.Printf("Échec pour %s (%s) : %v", b.Name, d.Kind, err)
+			} else {
+				log.Printf("%s installé (%s) : %s", b.Name, d.Kind, msg)
+			}
+			st = applied{VersionID: b.VersionID, Generation: d.Generation, At: time.Now(), Report: rep}
+		}
+		if !st.Sent {
+			if err := call(ctx, cli, c, "POST", "/agent/v1/deployments/"+url.PathEscape(d.ID)+"/report", st.Report, nil); err != nil {
+				errs = append(errs, err) // renvoyé au prochain passage
+			} else {
+				st.Sent = true
+			}
+		}
+		keep[d.ID] = st
+		// Enregistré à chaque étape : un arrêt brutal ne fait rien réinstaller.
+		if err := saveJSON(statePath, mergeState(state, keep)); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := saveJSON(statePath, keep); err != nil {
+		errs = append(errs, err)
+	}
+	return errors.Join(errs...)
+}
+
+func mergeState(old, cur map[string]applied) map[string]applied {
+	out := map[string]applied{}
+	for k, v := range old {
+		out[k] = v
+	}
+	for k, v := range cur {
+		out[k] = v
+	}
+	return out
+}
+
+func (c *Config) apply(ctx context.Context, d proto.Deployment, b *proto.Bundle) (string, error) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
+	defer cancel()
+	certs, err := pki.ParseCerts([]byte(b.LeafPEM + b.ChainPEM))
+	if err != nil {
+		return "", err
+	}
+	key, err := pki.ParseKey([]byte(b.KeyPEM))
+	if err != nil {
+		return "", err
+	}
+	m, err := pki.Assemble(certs, key)
+	if err != nil {
+		return "", err
+	}
+	switch d.Kind {
+	case "nginx", "apache", "haproxy", "files":
+		return c.applyFiles(ctx, d, b, m)
+	case "iis", "rdp", "winstore":
+		return c.applyWindows(ctx, d, b, m)
+	}
+	return "", fmt.Errorf("type %q non géré par cette version de l'agent (%s) : mettez l'agent à jour", d.Kind, proto.AgentVersion)
+}
+
+// verifyTLS se connecte au service et compare le certificat réellement servi.
+func verifyTLS(ctx context.Context, addr, want, name string) error {
+	if strings.HasPrefix(name, "*.") {
+		name = "x" + name[1:]
+	}
+	if net.ParseIP(name) != nil {
+		name = ""
+	}
+	want = strings.ToLower(want)
+	// Pendant un rechargement, l'ancien processus peut encore répondre :
+	// on exige plusieurs réponses correctes de suite.
+	var last error
+	good := 0
+	for range 12 {
+		got, err := servedFingerprint(ctx, addr, name)
+		switch {
+		case err != nil:
+			good, last = 0, fmt.Errorf("connexion à %s impossible : %w", addr, err)
+		case got != want:
+			good, last = 0, fmt.Errorf("%s présente encore un autre certificat (empreinte %s…)", addr, got[:16])
+		default:
+			good++
+		}
+		if good == 3 {
+			return nil
+		}
+		wait := time.Second
+		if good > 0 {
+			wait = 150 * time.Millisecond
+		}
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	if last == nil {
+		last = fmt.Errorf("réponses instables de %s", addr)
+	}
+	return last
+}
+
+func servedFingerprint(ctx context.Context, addr, name string) (string, error) {
+	// Seule l'empreinte compte ici ; aucune donnée n'est échangée.
+	d := &tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: &tls.Config{ServerName: name, InsecureSkipVerify: true}}
+	conn, err := d.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		return "", err
+	}
+	defer conn.Close()
+	return pki.SHA256(conn.(*tls.Conn).ConnectionState().PeerCertificates[0]), nil
+}

@@ -1,0 +1,8 @@
+# golang.org/x/crypto v0.19.0
+## explicit; go 1.18
+golang.org/x/crypto/acme
+golang.org/x/crypto/pbkdf2
+# software.sslmate.com/src/go-pkcs12 v0.2.0
+## explicit
+software.sslmate.com/src/go-pkcs12
+software.sslmate.com/src/go-pkcs12/internal/rc2

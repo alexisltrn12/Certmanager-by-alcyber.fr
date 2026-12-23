@@ -7,7 +7,7 @@
 
 Un serveur central gère vos certificats TLS. Un agent, sur chaque machine Windows ou Linux, les installe et les remplace.
 
-*Self-hosted TLS certificate manager: a central server plus Windows/Linux agents. The interface and documentation are in French.*
+*Self-hosted TLS certificate manager: a central server plus Windows/Linux agents. The interface is available in English, French, Spanish, Italian, Portuguese and German; the documentation is in French.*
 
 ```
  Sources                    certserver                       certagent
@@ -167,6 +167,14 @@ journal avec le nom du compte. Hors PFX, la clé n'est pas chiffrée dans le fic
 Un mot de passe PFX par défaut se définit dans « Réglages », ou en cochant la case à l'export. Chaque export PFX propose
 ensuite ce mot de passe ou un autre. Il est chiffré et n'est plus affiché. Il ne change ni les fichiers déjà exportés,
 ni les fichiers PKCS#12 écrits par les agents (`p12_password`).
+
+## Langue de l'interface
+
+Français, anglais, espagnol, italien, portugais ou allemand. L'interface suit la langue du navigateur ; changez-la sur la
+page de connexion ou dans « Réglages », puis « Langue ». Le choix est gardé dans le navigateur.
+
+Le journal et les erreurs du serveur sont traduits à l'affichage. Restent en français : les e-mails et le webhook d'alerte,
+`audit.log`, la ligne de commande et cette documentation.
 
 ## Thème clair ou sombre
 

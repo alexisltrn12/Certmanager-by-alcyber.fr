@@ -112,8 +112,9 @@ a.btn { display: inline-flex; align-items: center; text-decoration: none; }
 .section { border-top: 1px solid var(--rule); padding-top: 1rem; }
 .section .list > li { padding-inline: 0; }
 
-.login { min-height: 100dvh; display: grid; place-items: center; padding: 1.25rem; }
+.login { min-height: 100dvh; display: grid; place-content: center; justify-items: center; gap: 1rem; padding: 1.25rem; grid-template-columns: minmax(0, 24rem); }
 .login form { width: min(24rem, 100%); background: var(--sheet); border: 1px solid var(--rule); padding: 2rem; }
+.login select.lang { width: auto; }
 .login .logo { height: 2.75rem; }
 #toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: .6rem 1.1rem; border-radius: 4px; max-width: calc(100vw - 2rem); }
 #toast:empty { display: none; }

@@ -70,7 +70,12 @@ func readJSON(r *http.Request, v any) error {
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(webFS, "web")
-	mux.Handle("GET /", http.FileServerFS(sub))
+	static := http.FileServerFS(sub)
+	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+		// Après une mise à jour, le navigateur ne doit pas mélanger d'anciens et de nouveaux fichiers.
+		w.Header().Set("Cache-Control", "no-cache")
+		static.ServeHTTP(w, r)
+	})
 	mux.HandleFunc("POST /api/login", reply(s.csrf(s.login)))
 	mux.HandleFunc("GET /api/login", reply(s.loginOptions))
 

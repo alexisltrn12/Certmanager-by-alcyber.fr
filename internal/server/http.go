@@ -72,6 +72,7 @@ func (s *Server) routes() http.Handler {
 	sub, _ := fs.Sub(webFS, "web")
 	mux.Handle("GET /", http.FileServerFS(sub))
 	mux.HandleFunc("POST /api/login", reply(s.csrf(s.login)))
+	mux.HandleFunc("GET /api/login", reply(s.loginOptions))
 
 	admin := func(pat string, h handler) { mux.HandleFunc(pat, reply(s.csrf(s.admin(h)))) }
 	admin("POST /api/logout", s.logout)
@@ -92,7 +93,12 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/deployments", s.deployCreate)
 	admin("POST /api/deployments/{id}/redeploy", s.deployAgain)
 	admin("DELETE /api/deployments/{id}", s.deployDelete)
+	admin("POST /api/certs/{id}/export", s.certExport)
 	admin("POST /api/alerts/test", s.alertTest)
+	admin("POST /api/mail", s.mailSave)
+	admin("DELETE /api/mail", s.mailDelete)
+	admin("POST /api/ldap", s.ldapSave)
+	admin("DELETE /api/ldap", s.ldapDelete)
 
 	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
 	mux.HandleFunc("POST /agent/v1/sync", reply(s.agent(s.agentSync)))
@@ -111,9 +117,15 @@ func (s *Server) routes() http.Handler {
 
 // ---- Authentification ----
 
+// session.login est vide pour le compte administrateur local.
+type session struct {
+	exp   time.Time
+	login string
+}
+
 type auth struct {
 	mu       sync.Mutex
-	sessions map[string]time.Time
+	sessions map[string]session
 	failures map[string][]time.Time
 	slots    chan struct{} // limite le calcul simultané des empreintes de mots de passe
 }
@@ -126,7 +138,7 @@ const (
 )
 
 func newAuth() *auth {
-	return &auth{sessions: map[string]time.Time{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2)}
+	return &auth{sessions: map[string]session{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2)}
 }
 
 func clientIP(r *http.Request) string { h, _, _ := net.SplitHostPort(r.RemoteAddr); return h }
@@ -151,6 +163,15 @@ func (a *auth) allowed(ip string) bool {
 	return true
 }
 
+// refund annule le dernier essai : une panne de l'annuaire n'est pas un mot de passe faux.
+func (a *auth) refund(ip string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if n := len(a.failures[ip]); n > 0 {
+		a.failures[ip] = a.failures[ip][:n-1]
+	}
+}
+
 func (a *auth) forgive(ip string) { a.mu.Lock(); delete(a.failures, ip); a.mu.Unlock() }
 
 func (s *Server) csrf(h handler) handler {
@@ -164,17 +185,80 @@ func (s *Server) csrf(h handler) handler {
 
 func (s *Server) admin(h handler) handler {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
-		c, err := r.Cookie(cookieName)
-		if err == nil {
-			s.auth.mu.Lock()
-			exp, ok := s.auth.sessions[hashToken(c.Value)]
-			s.auth.mu.Unlock()
-			if ok && time.Now().Before(exp) {
-				return h(w, r)
-			}
+		if _, ok := s.session(r); ok {
+			return h(w, r)
 		}
 		return nil, httpError{401, "connectez-vous"}
 	}
+}
+
+func (s *Server) session(r *http.Request) (session, bool) {
+	c, err := r.Cookie(cookieName)
+	if err != nil {
+		return session{}, false
+	}
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	x, ok := s.auth.sessions[hashToken(c.Value)]
+	return x, ok && time.Now().Before(x.exp)
+}
+
+// who nomme l'auteur d'une action dans le journal.
+func (s *Server) who(r *http.Request) string {
+	if x, _ := s.session(r); x.login != "" {
+		return x.login
+	}
+	return "l'administrateur local"
+}
+
+// confirm redemande le mot de passe du compte connecté avant une action sensible.
+func (s *Server) confirm(r *http.Request, pw string) error {
+	x, ok := s.session(r)
+	if !ok {
+		return httpError{401, "connectez-vous"}
+	}
+	if x.login == "" {
+		return s.verifyPassword(r, pw)
+	}
+	_, err := s.verifyLDAP(r, x.login, pw)
+	return err
+}
+
+func (s *Server) verifyLDAP(r *http.Request, login, pw string) (string, error) {
+	ip := clientIP(r)
+	if !s.auth.allowed(ip) {
+		return "", httpError{429, "trop d'essais : réessayez dans 15 minutes"}
+	}
+	name, err := s.ldapVerify(login, pw)
+	if err == nil {
+		s.auth.forgive(ip)
+		return name, nil
+	}
+	if errors.Is(err, errRefused) {
+		if len(login) > 100 {
+			login = login[:100]
+		}
+		s.event("warn", "Connexion refusée pour %q depuis %s", login, ip)
+		return "", err
+	}
+	s.auth.refund(ip)
+	log.Printf("annuaire : %v", err)
+	return "", httpError{502, "l'annuaire ne répond pas correctement. Connectez-vous avec le compte administrateur local, puis vérifiez les réglages"}
+}
+
+func (s *Server) dropLDAPSessions() {
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	for k, x := range s.auth.sessions {
+		if x.login != "" {
+			delete(s.auth.sessions, k)
+		}
+	}
+}
+
+// loginOptions dit à la page de connexion s'il faut demander un identifiant.
+func (s *Server) loginOptions(http.ResponseWriter, *http.Request) (any, error) {
+	return map[string]bool{"ldap": s.store.View().LDAP != nil}, nil
 }
 
 func (s *Server) verifyPassword(r *http.Request, pw string) error {
@@ -194,25 +278,34 @@ func (s *Server) verifyPassword(r *http.Request, pw string) error {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct{ Password string }
+	var in struct{ Login, Password string }
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	if err := s.verifyPassword(r, in.Password); err != nil {
+	name, err := "", error(nil)
+	if strings.TrimSpace(in.Login) != "" {
+		name, err = s.verifyLDAP(r, in.Login, in.Password)
+	} else {
+		err = s.verifyPassword(r, in.Password)
+	}
+	if err != nil {
 		return nil, err
 	}
 	tok := newSecret()
 	s.auth.mu.Lock()
-	for k, exp := range s.auth.sessions {
-		if time.Now().After(exp) {
+	for k, x := range s.auth.sessions {
+		if time.Now().After(x.exp) {
 			delete(s.auth.sessions, k)
 		}
 	}
-	s.auth.sessions[hashToken(tok)] = time.Now().Add(sessionTTL)
+	s.auth.sessions[hashToken(tok)] = session{time.Now().Add(sessionTTL), name}
 	s.auth.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
-	s.event("info", "Connexion administrateur depuis %s", clientIP(r))
+	if name == "" {
+		name = "l'administrateur local"
+	}
+	s.event("info", "Connexion de %s depuis %s", name, clientIP(r))
 	return nil, nil
 }
 
@@ -301,7 +394,8 @@ type issuerView struct {
 	Staging bool   `json:"staging"`
 }
 
-func (s *Server) state(http.ResponseWriter, *http.Request) (any, error) {
+func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
+	me, _ := s.session(r)
 	db := s.store.View()
 	certs, agents, deps := []certView{}, []agentView{}, []*Deployment{}
 	for _, c := range db.Certificates {
@@ -336,7 +430,8 @@ func (s *Server) state(http.ResponseWriter, *http.Request) (any, error) {
 		ev = ev[:200]
 	}
 	return map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
-		"alerts": s.alertsConfigured(), "now": time.Now().UTC()}, nil
+		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
+		"mail": s.mailView(), "ldap": s.ldapView(), "login": me.login, "now": time.Now().UTC()}, nil
 }
 
 // ---- Certificats ----
@@ -771,9 +866,9 @@ func (s *Server) deployDelete(_ http.ResponseWriter, r *http.Request) (any, erro
 
 func (s *Server) alertTest(http.ResponseWriter, *http.Request) (any, error) {
 	if !s.alertsConfigured() {
-		return nil, bad("aucune alerte n'est configurée dans server.json")
+		return nil, bad("aucune alerte n'est configurée")
 	}
-	return nil, s.notify("Ceci est une alerte de test.")
+	return nil, s.notify(alert{msg: "Ceci est une alerte de test."})
 }
 
 // ---- API des agents ----
@@ -910,7 +1005,7 @@ func (s *Server) agentReport(a *Agent, r *http.Request) (any, error) {
 	})
 	if err == nil && changed {
 		if in.OK {
-			s.event("info", "%s installé sur %s", name, a.Name)
+			s.success("%s installé sur %s", name, a.Name)
 		} else {
 			s.event("error", "Échec de l'installation de %s sur %s : %s", name, a.Name, in.Message)
 		}

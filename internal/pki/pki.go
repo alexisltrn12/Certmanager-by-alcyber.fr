@@ -165,9 +165,14 @@ func ParsePFX(data []byte, password string) (*Material, error) {
 	return Assemble(append([]*x509.Certificate{leaf}, cas...), s)
 }
 
-// EncodePFX produit un PKCS#12 lisible par toutes les versions de Windows et de Java.
+// EncodeModernPFX chiffre en AES-256 : Windows Server 2019, Windows 10 (1709), Java 8u301, OpenSSL 1.1 ou plus récents.
+func EncodeModernPFX(m *Material, password string) ([]byte, error) {
+	return pkcs12.Modern2023.Encode(m.Key, m.Leaf, m.Chain, password)
+}
+
+// EncodePFX produit un PKCS#12 lisible par toutes les versions de Windows et de Java, avec un chiffrement ancien.
 func EncodePFX(m *Material, password string) ([]byte, error) {
-	return pkcs12.Encode(rand.Reader, m.Key, m.Leaf, m.Chain, password)
+	return pkcs12.LegacyDES.Encode(m.Key, m.Leaf, m.Chain, password)
 }
 
 func NewKey(kind string) (crypto.Signer, error) {

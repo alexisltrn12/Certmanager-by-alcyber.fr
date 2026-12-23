@@ -1,0 +1,285 @@
+package server
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-ldap/ldap/v3"
+)
+
+// LDAPSettings relie l'interface à un annuaire. Seuls les membres de GroupDN peuvent entrer.
+type LDAPSettings struct {
+	Kind     string `json:"kind"` // ad | ldap
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Security string `json:"security"` // ldaps | starttls | none
+	BaseDN   string `json:"baseDn"`
+	BindUser string `json:"bindUser"`
+	PassEnc  string `json:"passEnc"`
+	GroupDN  string `json:"groupDn"`
+	CA       string `json:"ca"`
+}
+
+const (
+	ldapLabel   = "ldap"
+	ldapTimeout = 10 * time.Second
+	// Règle d'Active Directory qui suit les groupes imbriqués.
+	adInChain = "1.2.840.113556.1.4.1941"
+)
+
+// errRefused couvre tous les refus : le détail aiderait à deviner les comptes.
+var errRefused = httpError{403, "identifiant ou mot de passe incorrect, ou compte non autorisé"}
+
+func (l *LDAPSettings) connect(pass string) (*ldap.Conn, error) {
+	tc, err := tlsConfig(l.Host, l.CA)
+	if err != nil {
+		return nil, err
+	}
+	scheme := "ldap"
+	if l.Security == "ldaps" {
+		scheme = "ldaps"
+	}
+	c, err := ldap.DialURL(scheme+"://"+net.JoinHostPort(l.Host, fmt.Sprint(l.Port)),
+		ldap.DialWithDialer(&net.Dialer{Timeout: ldapTimeout}), ldap.DialWithTLSConfig(tc))
+	if err != nil {
+		return nil, fmt.Errorf("annuaire injoignable : %w", tlsHint(err))
+	}
+	c.SetTimeout(ldapTimeout)
+	if l.Security == "starttls" {
+		if err := c.StartTLS(tc); err != nil {
+			c.Close()
+			return nil, fmt.Errorf("STARTTLS refusé par l'annuaire : %w", tlsHint(err))
+		}
+	}
+	if l.BindUser == "" {
+		err = c.UnauthenticatedBind("")
+	} else {
+		err = c.Bind(l.BindUser, pass)
+	}
+	if err != nil {
+		c.Close()
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultInvalidCredentials) {
+			return nil, errors.New("le compte de lecture est refusé par l'annuaire : vérifiez son nom et son mot de passe")
+		}
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultStrongAuthRequired) {
+			return nil, errors.New("l'annuaire exige une connexion chiffrée : choisissez LDAPS ou STARTTLS")
+		}
+		return nil, fmt.Errorf("connexion à l'annuaire refusée : %w", err)
+	}
+	return c, nil
+}
+
+func search(c *ldap.Conn, base string, scope int, filter string, attrs ...string) ([]*ldap.Entry, error) {
+	r, err := c.Search(ldap.NewSearchRequest(base, scope, ldap.NeverDerefAliases, 2, int(ldapTimeout.Seconds()), false, filter, attrs, nil))
+	if err != nil {
+		if ldap.IsErrorWithCode(err, ldap.LDAPResultSizeLimitExceeded) && r != nil {
+			return r.Entries, nil // déjà plus d'un résultat : l'appelant refuse
+		}
+		return nil, err
+	}
+	return r.Entries, nil
+}
+
+// findGroup accepte un nom simple ou un DN complet et renvoie le DN.
+func (l *LDAPSettings) findGroup(c *ldap.Conn, name string) (string, error) {
+	var es []*ldap.Entry
+	var err error
+	if _, e := ldap.ParseDN(name); e == nil && strings.Contains(name, "=") {
+		es, err = search(c, name, ldap.ScopeBaseObject, "(objectClass=*)", "cn")
+	} else {
+		n := ldap.EscapeFilter(name)
+		f := "(&(|(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)(objectClass=posixGroup))(cn=" + n + "))"
+		if l.Kind == "ad" {
+			f = "(&(objectCategory=group)(|(cn=" + n + ")(sAMAccountName=" + n + ")))"
+		}
+		es, err = search(c, l.BaseDN, ldap.ScopeWholeSubtree, f, "cn")
+	}
+	if ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+		return "", bad("la base de recherche ou le groupe n'existe pas dans l'annuaire")
+	}
+	if err != nil {
+		return "", fmt.Errorf("recherche du groupe impossible : %w", err)
+	}
+	if len(es) == 0 {
+		return "", bad("groupe %q introuvable sous %s", name, l.BaseDN)
+	}
+	if len(es) > 1 {
+		return "", bad("plusieurs groupes portent le nom %q : indiquez son DN complet", name)
+	}
+	return es[0].DN, nil
+}
+
+// verify contrôle l'appartenance au groupe, puis le mot de passe.
+func (l *LDAPSettings) verify(bindPass, login, pass string) (string, error) {
+	login = strings.TrimSpace(login)
+	if l.Kind == "ad" {
+		if i := strings.LastIndex(login, `\`); i >= 0 {
+			login = login[i+1:] // DOMAINE\nom
+		}
+	}
+	// Un mot de passe vide serait une connexion anonyme, acceptée par beaucoup d'annuaires.
+	if login == "" || pass == "" || len(login) > 256 {
+		return "", errRefused
+	}
+	c, err := l.connect(bindPass)
+	if err != nil {
+		return "", err
+	}
+	defer c.Close()
+	n, attr := ldap.EscapeFilter(login), "uid"
+	f := "(&(|(objectClass=person)(objectClass=posixAccount))(uid=" + n + "))"
+	if l.Kind == "ad" {
+		attr = "sAMAccountName"
+		f = "(&(objectCategory=person)(objectClass=user)(|(sAMAccountName=" + n + ")(userPrincipalName=" + n + ")))"
+	}
+	es, err := search(c, l.BaseDN, ldap.ScopeWholeSubtree, f, attr)
+	if err != nil {
+		return "", fmt.Errorf("recherche dans l'annuaire impossible : %w", err)
+	}
+	if len(es) != 1 || es[0].DN == "" {
+		return "", errRefused
+	}
+	dn, name := es[0].DN, es[0].GetAttributeValue(attr)
+	if name == "" {
+		name = login
+	}
+	base, f := l.GroupDN, "(|(member="+ldap.EscapeFilter(dn)+")(uniqueMember="+ldap.EscapeFilter(dn)+")(memberUid="+ldap.EscapeFilter(name)+"))"
+	if l.Kind == "ad" {
+		base, f = dn, "(memberOf:"+adInChain+":="+ldap.EscapeFilter(l.GroupDN)+")"
+	}
+	if es, err = search(c, base, ldap.ScopeBaseObject, f, "cn"); err != nil {
+		return "", fmt.Errorf("lecture du groupe impossible : %w", err)
+	}
+	if len(es) != 1 {
+		return "", errRefused
+	}
+	if err := c.Bind(dn, pass); err != nil {
+		var le *ldap.Error
+		if errors.As(err, &le) && le.ResultCode != ldap.ErrorNetwork {
+			return "", errRefused // mot de passe faux, expiré, compte désactivé ou verrouillé
+		}
+		return "", fmt.Errorf("annuaire injoignable : %w", err)
+	}
+	return name, nil
+}
+
+func (s *Server) ldapVerify(login, pass string) (string, error) {
+	l := s.store.View().LDAP
+	if l == nil {
+		return "", errRefused
+	}
+	bp := ""
+	if l.PassEnc != "" {
+		var err error
+		if bp, err = s.store.Unseal(l.PassEnc, ldapLabel); err != nil {
+			return "", err
+		}
+	}
+	return l.verify(bp, login, pass)
+}
+
+// ---- Réglage dans l'interface ----
+
+type ldapView struct {
+	Kind     string `json:"kind"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Security string `json:"security"`
+	BaseDN   string `json:"baseDn"`
+	BindUser string `json:"bindUser"`
+	GroupDN  string `json:"groupDn"`
+	CA       string `json:"ca"`
+}
+
+func (s *Server) ldapView() *ldapView {
+	l := s.store.View().LDAP
+	if l == nil {
+		return nil
+	}
+	return &ldapView{l.Kind, l.Host, l.Port, l.Security, l.BaseDN, l.BindUser, l.GroupDN, l.CA}
+}
+
+// ldapSave n'enregistre le réglage qu'après une connexion réussie et la lecture du groupe.
+func (s *Server) ldapSave(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Kind, Host, Security, BaseDN, BindUser, BindPassword, Group, CA, Confirm string
+		Port                                                                     int
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	l := &LDAPSettings{Kind: in.Kind, Host: strings.TrimSpace(in.Host), Port: in.Port, Security: in.Security,
+		BaseDN: strings.TrimSpace(in.BaseDN), BindUser: strings.TrimSpace(in.BindUser)}
+	if l.Kind != "ad" && l.Kind != "ldap" {
+		return nil, bad("choisissez un type d'annuaire")
+	}
+	if !validHost(l.Host) {
+		return nil, bad("indiquez le nom du serveur d'annuaire, sans « ldap:// » ni port")
+	}
+	if l.Port < 1 || l.Port > 65535 {
+		return nil, bad("le port doit être compris entre 1 et 65535")
+	}
+	if l.Security != "ldaps" && l.Security != "starttls" && l.Security != "none" {
+		return nil, bad("choisissez un type de chiffrement")
+	}
+	if _, err := ldap.ParseDN(l.BaseDN); err != nil || l.BaseDN == "" {
+		return nil, bad("la base de recherche s'écrit comme DC=exemple,DC=fr")
+	}
+	if l.BindUser == "" && l.Kind == "ad" {
+		return nil, bad("Active Directory demande un compte de lecture")
+	}
+	in.Group = strings.TrimSpace(in.Group)
+	if in.Group == "" {
+		return nil, bad("indiquez le groupe autorisé : sans lui, tout l'annuaire aurait accès à vos clés privées")
+	}
+	var err error
+	if l.CA, err = cleanCA(in.CA); err != nil {
+		return nil, err
+	}
+	// Ce réglage décide qui administre Certmanager : une session laissée ouverte ne suffit pas.
+	if err := s.confirm(r, in.Confirm); err != nil {
+		return nil, err
+	}
+	pass := in.BindPassword
+	if l.BindUser != "" {
+		if pass == "" {
+			old := s.store.View().LDAP
+			if old == nil || old.PassEnc == "" || old.Host != l.Host || old.Port != l.Port || old.BindUser != l.BindUser || old.Security != l.Security || old.CA != l.CA {
+				return nil, bad("saisissez le mot de passe du compte de lecture")
+			}
+			if pass, err = s.store.Unseal(old.PassEnc, ldapLabel); err != nil {
+				return nil, err
+			}
+		}
+		l.PassEnc = s.store.Seal(pass, ldapLabel)
+	}
+	c, err := l.connect(pass)
+	if err != nil {
+		return nil, err
+	}
+	defer c.Close()
+	if l.GroupDN, err = l.findGroup(c, in.Group); err != nil {
+		return nil, err
+	}
+	who := s.who(r)
+	if err := s.store.Update(func(d *DB) error { d.LDAP = l; return nil }); err != nil {
+		return nil, err
+	}
+	s.dropLDAPSessions()
+	s.event("warn", "Annuaire %s relié par %s, accès réservé à %s", l.Host, who, l.GroupDN)
+	return map[string]string{"group": l.GroupDN}, nil
+}
+
+func (s *Server) ldapDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
+	who := s.who(r)
+	if err := s.store.Update(func(d *DB) error { d.LDAP = nil; return nil }); err != nil {
+		return nil, err
+	}
+	s.dropLDAPSessions()
+	s.event("warn", "Connexion par annuaire désactivée par %s", who)
+	return nil, nil
+}

@@ -16,6 +16,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--ground); color: var(--ink); font: 1rem/1.5 "Atkinson", system-ui, sans-serif; }
 h1, h2, h3, p { margin: 0; }
 h1 { font-size: 1.75rem; line-height: 1.2; letter-spacing: -.01em; }
@@ -90,6 +91,8 @@ input:not([type=checkbox]), select, textarea { width: 100%; font-weight: 400; ba
 input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--action); }
 textarea { min-height: 7rem; resize: vertical; font-size: .9rem; }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; align-items: start; }
+summary { cursor: pointer; font-weight: 600; }
+details[open] summary { margin-bottom: .6rem; }
 .foot { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: flex-end; }
 .error:empty { display: none; }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem 1.25rem; margin: 0; }

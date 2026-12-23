@@ -90,6 +90,37 @@ Sans source, vous pouvez importer un PFX ou un PEM, ou créer une CSR à faire s
 Le renouvellement se fait au dernier tiers de la validité, sauf réglage contraire. Après un échec : nouvel essai après
 1 h, 2 h, 4 h… puis toutes les 24 h.
 
+## Notifications par e-mail
+
+« Réglages », puis « Configurer l'e-mail (SMTP) ». Un message de test part d'abord : le réglage n'est enregistré que
+s'il est accepté. Le mot de passe est chiffré. Vous êtes prévenu des échecs, des expirations proches et des serveurs
+qui ne répondent plus et, si vous cochez la case, des renouvellements et installations réussis.
+
+Un réglage fait dans l'interface remplace celui de `alerts` dans `server.json`, sauf `webhook_url`, qui reste actif.
+
+## Connexion par annuaire (Active Directory, LDAP)
+
+1. Dans l'annuaire, créez un groupe réservé aux administrateurs de Certmanager et un compte de lecture ordinaire.
+2. Dans « Réglages », cliquez sur « Relier un annuaire ». Utilisez LDAPS (636) ou STARTTLS (389), avec le nom inscrit
+   dans le certificat du contrôleur de domaine. S'il vient d'une autorité interne, collez le certificat de celle-ci.
+3. Les membres du groupe se connectent avec leur identifiant habituel. Avec Active Directory, les groupes imbriqués
+   sont suivis, mais pas le groupe principal des comptes (« Utilisateurs du domaine »).
+
+Chaque membre a tous les droits, export des clés privées compris. Un membre retiré du groupe garde sa session ouverte
+8 heures au plus. Le compte administrateur local reste utilisable, même si l'annuaire est en panne : laissez
+l'identifiant vide.
+
+## Exporter un certificat
+
+Ouvrez le certificat, puis « Exporter » : PFX, ZIP (certificat, chaîne et clé séparés), PEM en un seul fichier, ou
+certificat sans clé. Votre mot de passe est redemandé dès que la clé privée est incluse, et l'export est noté dans le
+journal avec le nom du compte. Hors PFX, la clé n'est pas chiffrée dans le fichier : effacez-le après usage.
+
+## Mettre à jour le serveur
+
+Sauvegardez le dossier de données, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
+configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour.
+
 ## Réglages de l'agent
 
 `/etc/certagent/agent.json` ou `C:\ProgramData\CertAgent\agent.json`. Redémarrez le service après une modification.
@@ -127,20 +158,23 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
 | Apache, HAProxy | environnement de test seulement |
 | IIS, Bureau à distance | pas encore testé en conditions réelles |
 | Nginx dans Docker | pas encore testé |
-| Alertes par e-mail | pas encore testé en conditions réelles |
+| Alertes par e-mail | environnement de test seulement (STARTTLS, TLS) |
+| Active Directory | environnement de test seulement (contrôleur de domaine Samba, LDAPS) |
+| OpenLDAP | environnement de test seulement |
+| Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
 
 ## Limites actuelles
 
-- Un seul compte administrateur, sans double authentification ni connexion par annuaire.
+- Un seul compte administrateur local, sans double authentification. Tous les comptes ont les mêmes droits.
 - Un seul serveur central, sans haute disponibilité. S'il s'arrête, les certificats installés continuent de fonctionner.
 - Une machine retirée garde les certificats déjà installés : révoquez-les auprès de l'autorité si elle est compromise.
 - Les anciens certificats ne sont pas supprimés du magasin Windows.
 
 ## Compiler
 
-Go 1.24 ou plus récent. Les dépendances sont incluses dans `vendor/`.
+Go 1.26 ou plus récent. Les dépendances sont incluses dans `vendor/`.
 
 ```sh
 go test ./...

@@ -122,6 +122,8 @@ type DB struct {
 	Events       []Event                 `json:"events"`
 	ACMEKeys     map[string]string       `json:"acmeKeys"`
 	Issuers      []ManagedIssuer         `json:"issuers"`
+	Mail         *MailSettings           `json:"mail,omitempty"`
+	LDAP         *LDAPSettings           `json:"ldap,omitempty"`
 }
 
 // Store garde l'état dans un fichier JSON, réécrit de façon atomique.

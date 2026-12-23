@@ -98,8 +98,8 @@ function copyBlock(text) {
   } }, "Copier");
   return h("div", { class: "stack" }, h("pre", null, text), h("div", { class: "foot" }, btn));
 }
-function download(name, text) {
-  const u = URL.createObjectURL(new Blob([text], { type: "application/x-pem-file" }));
+function download(name, data, type = "application/x-pem-file") {
+  const u = URL.createObjectURL(new Blob([data], { type }));
   h("a", { href: u, download: name }).click();
   setTimeout(() => URL.revokeObjectURL(u), 1000);
 }
@@ -111,6 +111,8 @@ async function fileB64(file) {
   for (const x of b) s += String.fromCharCode(x);
   return btoa(s);
 }
+
+const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 // ---- Certificats ----
 const daysLeft = (c) => (new Date(c.current.notAfter) - new Date(S.now)) / DAY;
@@ -260,11 +262,48 @@ function dlgCert(id) {
       deps.length ? h("ul", { class: "list" }, deps.map((x) => deployItem(x, false))) : h("p", { class: "muted" }, "Aucun serveur pour l'instant.")),
     h("div", { class: "foot" },
       act("Supprimer", () => { d.close(); confirmDialog("Supprimer le certificat", `${c.name} et sa clé privée seront effacés de ce serveur, sans retour possible.`, "Supprimer", async () => { await api("DELETE", `/api/certs/${id}`); toast("Certificat supprimé"); await refresh(); }); }, "danger"),
-      v && act("Télécharger (PEM)", () => download(safeName(c.name) + ".pem", v.pem)),
+      v && act("Exporter", () => { d.close(); dlgExport(c); }),
       c.source === "import" && act("Importer la nouvelle version", () => { d.close(); dlgImport(c); }),
       c.source === "csr" && !c.csr && act("Créer la CSR de renouvellement", async () => { await api("POST", `/api/certs/${id}/renew`); await refresh(); d.close(); dlgCert(id); }),
       c.source === "issuer" && act(v ? "Renouveler maintenant" : "Réessayer", async () => { await api("POST", `/api/certs/${id}/renew`); d.close(); toast("Demande envoyée"); setTimeout(() => refresh().catch(() => {}), 2000); }),
       v && act("Installer sur un serveur", () => { d.close(); dlgDeploy(id); }, "main"))));
+}
+
+const confirmField = () => field(S.login ? `Votre mot de passe (${S.login})` : "Votre mot de passe administrateur", "confirm", { type: "password", required: true, autocomplete: "current-password" }, "Redemandé par sécurité.");
+const exportFormats = [["pfx", "PFX, avec la clé privée (Windows, Java)"], ["pfx-legacy", "PFX pour anciens systèmes, avec la clé privée"],
+  ["zip", "ZIP : certificat, chaîne et clé privée séparés"], ["pem", "PEM : tout dans un seul fichier, avec la clé privée"], ["public", "Certificat et chaîne seulement, sans clé privée"]];
+const exportHints = {
+  pfx: "Chiffré en AES-256. Lisible par Windows Server 2019, Windows 10 et plus récents.",
+  "pfx-legacy": "Pour Windows Server 2016 et plus anciens. Son chiffrement est ancien : effacez le fichier après l'import.",
+  zip: "Pour Nginx, Apache et la plupart des équipements. La clé privée n'est pas chiffrée dans ce fichier : effacez-le après usage.",
+  pem: "Pour HAProxy, par exemple. La clé privée n'est pas chiffrée dans ce fichier : effacez-le après usage.",
+  public: "Ce fichier peut être partagé sans risque.",
+};
+function dlgExport(c) {
+  const hint = h("p", { class: "muted" });
+  const pfx = h("div", { class: "two" }, field("Mot de passe du fichier PFX", "password", { type: "password", autocomplete: "new-password" }, "8 caractères au minimum. Il sera demandé à l'import."),
+    field("Encore une fois", "again", { type: "password", autocomplete: "new-password" }));
+  const mine = h("div", null, confirmField());
+  const fmt = select("Format", "format", exportFormats, { onchange: () => sync() });
+  function sync() {
+    const v = fmt.lastChild.value, isPfx = v.startsWith("pfx");
+    hint.textContent = exportHints[v];
+    pfx.hidden = !isPfx;
+    mine.hidden = v === "public";
+    pfx.querySelectorAll("input").forEach((i) => { i.required = isPfx; });
+    mine.querySelector("input").required = v !== "public";
+  }
+  const d = openDialog(`Exporter ${c.name}`, form([fmt, hint, pfx, mine], "Télécharger", async (f) => {
+    const format = f.get("format"), name = safeName(c.name);
+    if (format === "public") download(name + ".crt", c.current.pem);
+    else {
+      if (format.startsWith("pfx") && f.get("password") !== f.get("again")) throw new Error("Les deux mots de passe du fichier sont différents.");
+      const x = await api("POST", `/api/certs/${c.id}/export`, { format, password: f.get("password"), confirm: f.get("confirm") });
+      download(name + x.ext, fromB64(x.data), "application/octet-stream");
+    }
+    d.close(); toast("Certificat exporté"); await refresh();
+  }));
+  sync();
 }
 
 // ---- Serveurs ----
@@ -389,6 +428,76 @@ function dlgToken(name) {
   }));
 }
 
+// ---- E-mail et annuaire ----
+const caField = (v) => h("details", { open: !!v }, h("summary", null, "Autorité interne (facultatif)"),
+  area("Certificat de l'autorité", "ca", { value: v || "", placeholder: "-----BEGIN CERTIFICATE-----" }, "À coller si le certificat de ce serveur vient d'une autorité interne, par exemple AD CS."));
+// Change le port habituel avec le chiffrement, sauf si un autre port a été saisi.
+function linkPort(sec, port, ports) {
+  const s = sec.querySelector("select"), p = port.querySelector("input");
+  s.addEventListener("change", () => { if (Object.values(ports).includes(Number(p.value))) p.value = ports[s.value]; });
+}
+
+function dlgMail() {
+  const m = S.mail || { port: 587, security: "starttls", successes: false };
+  const sec = select("Chiffrement", "security", [["starttls", "STARTTLS (port 587)"], ["tls", "TLS direct (port 465)"], ["none", "Aucun (relais interne, port 25)"]]);
+  sec.querySelector("select").value = m.security === "auto" ? "starttls" : m.security;
+  const port = field("Port", "port", { type: "number", min: 1, max: 65535, required: true, value: String(m.port) });
+  linkPort(sec, port, { starttls: 587, tls: 465, none: 25 });
+  const d = openDialog("Notifications par e-mail", form([
+    field("Serveur SMTP", "host", { required: true, value: m.host || "", placeholder: "smtp.exemple.fr" }),
+    h("div", { class: "two" }, sec, port),
+    h("div", { class: "two" }, field("Identifiant", "user", { value: m.user || "" }, "Vide si le serveur n'en demande pas."),
+      field("Mot de passe", "password", { type: "password", autocomplete: "new-password" }, m.hasPassword ? "Laissez vide pour garder l'actuel." : "Il est chiffré ici et ne sera plus affiché.")),
+    h("div", { class: "two" }, field("Expéditeur", "from", { required: true, value: m.from || "", placeholder: "certificats@exemple.fr" }),
+      field("Destinataires", "to", { required: true, value: m.to || "" }, "Séparez plusieurs adresses par des virgules.")),
+    field("Rappels avant l'expiration, en jours", "days", { required: true, value: S.alertDays.join(", ") }, "Pour les certificats qui ne se renouvellent pas tout seuls."),
+    h("label", { class: "check" }, h("input", { type: "checkbox", name: "successes", checked: m.successes }), "Prévenir aussi quand un certificat est renouvelé ou installé"),
+    caField(m.ca),
+  ], "Envoyer un test et enregistrer", async (f) => {
+    const days = f.get("days").split(/[\s,;]+/).filter(Boolean).map(Number);
+    if (days.some((x) => !Number.isInteger(x))) throw new Error("Écrivez les rappels en jours, par exemple 30, 14, 7.");
+    await api("POST", "/api/mail", { host: f.get("host"), port: Number(f.get("port")), security: f.get("security"), user: f.get("user"), password: f.get("password"),
+      from: f.get("from"), to: f.get("to"), ca: f.get("ca"), successes: f.has("successes"), days });
+    await refresh(); d.close(); toast("Réglages enregistrés, un e-mail de test est parti");
+  }));
+}
+
+function dlgLDAP() {
+  const l = S.ldap || { kind: "ad", port: 636, security: "ldaps" };
+  const kind = select("Type d'annuaire", "kind", [["ad", "Active Directory"], ["ldap", "OpenLDAP ou autre"]], { onchange: () => sync() });
+  kind.querySelector("select").value = l.kind;
+  const sec = select("Chiffrement", "security", [["ldaps", "LDAPS (port 636)"], ["starttls", "STARTTLS (port 389)"], ["none", "Aucun (déconseillé)"]], { onchange: () => sync() });
+  sec.querySelector("select").value = l.security;
+  const port = field("Port", "port", { type: "number", min: 1, max: 65535, required: true, value: String(l.port) });
+  linkPort(sec, port, { ldaps: 636, starttls: 389, none: 389 });
+  const bind = field("Compte de lecture", "bindUser", { value: l.bindUser || "" }, " ");
+  const warn = h("p", { class: "notice" }, "Sans chiffrement, les mots de passe de l'annuaire circulent en clair sur le réseau.");
+  function sync() {
+    const ad = kind.querySelector("select").value === "ad";
+    bind.querySelector("input").required = ad;
+    bind.querySelector("input").placeholder = ad ? "lecture@exemple.local" : "cn=lecture,dc=exemple,dc=fr";
+    bind.querySelector("small").textContent = ad ? "Un compte ordinaire suffit, sans droit d'administration." : "DN complet. Vide si l'annuaire se lit sans compte.";
+    warn.hidden = sec.querySelector("select").value !== "none";
+  }
+  sync();
+  const d = openDialog("Connexion par annuaire (LDAP)", form([
+    h("p", { class: "muted" }, "Les membres du groupe choisi se connectent avec leur compte habituel et ont tous les droits ici. Le compte administrateur local reste utilisable."),
+    h("div", { class: "two" }, kind, field("Serveur", "host", { required: true, value: l.host || "", placeholder: "dc1.exemple.local" }, "Le nom inscrit dans son certificat."), sec, port),
+    warn,
+    field("Base de recherche", "baseDn", { required: true, value: l.baseDn || "", placeholder: "DC=exemple,DC=local" }),
+    h("div", { class: "two" }, bind,
+      field("Mot de passe du compte de lecture", "bindPassword", { type: "password", autocomplete: "new-password" }, S.ldap && l.bindUser ? "Laissez vide pour garder l'actuel." : "Il est chiffré ici et ne sera plus affiché.")),
+    field("Groupe autorisé", "group", { required: true, value: l.groupDn || "", placeholder: "Admins-Certificats" }, "Son nom ou son DN complet. Réservez-lui un groupe dédié : ses membres peuvent exporter vos clés privées."),
+    caField(l.ca), confirmField(),
+  ], "Vérifier et enregistrer", async (f) => {
+    const o = Object.fromEntries(f);
+    const wasLDAP = !!S.login;
+    const r = await api("POST", "/api/ldap", { ...o, port: Number(o.port) });
+    d.close(); toast("Annuaire relié, groupe trouvé : " + r.group);
+    if (wasLDAP) { S = null; renderLogin(); } else await refresh();
+  }));
+}
+
 // ---- Journal et réglages ----
 function pageLog() {
   const cls = { info: "", warn: "soon", error: "bad" };
@@ -418,10 +527,24 @@ function pageSettings() {
           h("button", { class: "btn danger", onclick: () => confirmDialog("Supprimer la source", `${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, "Supprimer", async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast("Source supprimée"); await refresh(); }) }, "Supprimer"))))) : null,
       h("button", { class: "btn main", onclick: dlgCloudflare }, "Ajouter Cloudflare"),
       h("p", null, "Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page."),
-      h("h2", null, "Alertes"),
-      h("p", null, S.alerts ? "Les échecs et les expirations proches vous sont signalés." : "Aucune alerte configurée. Renseignez « alerts » dans server.json (webhook ou e-mail)."),
-      S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast("Alerte de test envoyée"); } catch (x) { toast(x.message); } } }, "Envoyer une alerte de test"),
-      h("h2", null, "Mot de passe"), pw)),
+      h("h2", null, "Notifications"),
+      h("p", null, S.mail ? `Les échecs et les expirations proches sont envoyés à ${S.mail.to}${S.mail.successes ? ", ainsi que les renouvellements et installations réussis" : ""}.` : "Recevez un e-mail en cas d'échec ou d'expiration proche."),
+      S.mail?.fromFile && h("p", null, "Ce réglage vient de server.json. S'il est modifié ici, c'est celui d'ici qui compte."),
+      S.webhook && h("p", null, "Les alertes partent aussi vers le webhook de server.json."),
+      h("div", { class: "actions" },
+        h("button", { class: S.mail ? "btn" : "btn main", onclick: dlgMail }, S.mail ? "Modifier" : "Configurer l'e-mail (SMTP)"),
+        S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast("Alerte de test envoyée"); } catch (x) { toast(x.message); } } }, "Envoyer une alerte de test"),
+        S.mail && h("button", { class: "btn danger", onclick: () => confirmDialog("Désactiver l'e-mail", "Vous ne recevrez plus de notification par e-mail. Le réglage et son mot de passe seront effacés.", "Désactiver", async () => { await api("DELETE", "/api/mail"); toast("E-mail désactivé"); await refresh(); }) }, "Désactiver")),
+      h("h2", null, "Connexion par annuaire (LDAP)"),
+      h("p", null, S.ldap ? `Relié à ${S.ldap.host}. Accès réservé au groupe ${S.ldap.groupDn}.` : "Connectez-vous à Certmanager avec un compte Active Directory ou LDAP."),
+      h("div", { class: "actions" },
+        h("button", { class: S.ldap ? "btn" : "btn main", onclick: dlgLDAP }, S.ldap ? "Modifier" : "Relier un annuaire"),
+        S.ldap && h("button", { class: "btn danger", onclick: () => confirmDialog("Désactiver l'annuaire", "Les comptes de l'annuaire seront déconnectés. Il faudra le mot de passe administrateur local pour revenir.", "Désactiver", async () => {
+          const wasLDAP = !!S.login;
+          await api("DELETE", "/api/ldap"); toast("Annuaire désactivé");
+          if (wasLDAP) { S = null; renderLogin(); } else await refresh();
+        }) }, "Désactiver")),
+      h("h2", null, "Mot de passe administrateur local"), pw)),
   ];
 }
 
@@ -440,12 +563,17 @@ function render() {
   if (shown && shown !== key) window.scrollTo(0, 0);
   shown = key;
 }
-function renderLogin() {
+async function renderLogin() {
   document.querySelectorAll("dialog").forEach((d) => d.remove());
+  $app.replaceChildren(h("div", { class: "login" }));
+  const o = await api("GET", "/api/login").catch(() => ({}));
+  if (S) return;
+  const local = "Au premier démarrage, il est dans initial-password.txt, sur le serveur.";
   $app.replaceChildren(h("div", { class: "login" }, form([
     h("h1", null, "Certificats"),
-    field("Mot de passe administrateur", "password", { type: "password", required: true, autofocus: true, autocomplete: "current-password" }, "Au premier démarrage, il est dans initial-password.txt, sur le serveur."),
-  ], "Se connecter", async (f) => { await api("POST", "/api/login", { password: f.get("password") }); await refresh(); })));
+    o.ldap && field("Identifiant", "login", { autocomplete: "username" }, "Celui de l'annuaire. Laissez vide pour le compte administrateur local."),
+    field(o.ldap ? "Mot de passe" : "Mot de passe administrateur", "password", { type: "password", required: true, autocomplete: "current-password" }, !o.ldap && local),
+  ], "Se connecter", async (f) => { await api("POST", "/api/login", { login: f.get("login") || "", password: f.get("password") }); await refresh(); })));
   $app.querySelector("input").focus();
 }
 window.addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach((d) => d.close()); render(); });

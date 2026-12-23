@@ -13,7 +13,6 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/smtp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -40,7 +39,7 @@ type Server struct {
 	issuers    map[string]Issuer
 	challenges sync.Map // chemin http-01 -> réponse
 	inflight   sync.Map // certificats en cours d'émission
-	notifyCh   chan string
+	notifyCh   chan alert
 	audit      *os.File
 	auth       *auth
 	tls        *tlsManager
@@ -53,7 +52,7 @@ func New(cfg *Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, store: st, issuers: map[string]Issuer{}, notifyCh: make(chan string, 100),
+	s := &Server{cfg: cfg, store: st, issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
 		auth: newAuth(), ctx: context.Background()}
 	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
 		return nil, err
@@ -166,11 +165,23 @@ func (s *Server) event(level, format string, a ...any) {
 		log.Printf("journal : %v", err)
 	}
 	if level == "error" {
-		select {
-		case s.notifyCh <- msg:
-		default:
-			log.Print("file d'alertes pleine, alerte non envoyée")
-		}
+		s.queue(alert{msg: msg})
+	}
+}
+
+// success journalise une bonne nouvelle, et l'envoie par e-mail si c'est demandé.
+func (s *Server) success(format string, a ...any) {
+	s.event("info", format, a...)
+	if m := s.store.View().Mail; m != nil && !m.Off && m.Successes {
+		s.queue(alert{fmt.Sprintf(format, a...), true})
+	}
+}
+
+func (s *Server) queue(a alert) {
+	select {
+	case s.notifyCh <- a:
+	default:
+		log.Print("file d'alertes pleine, alerte non envoyée")
 	}
 }
 
@@ -189,14 +200,14 @@ func (s *Server) notifier(ctx context.Context) {
 }
 
 func (s *Server) alertsConfigured() bool {
-	return s.cfg.Alerts.WebhookURL != "" || s.cfg.Alerts.SMTPHost != ""
+	return s.cfg.Alerts.WebhookURL != "" || s.mailOn()
 }
 
-func (s *Server) notify(msg string) error {
+func (s *Server) notify(n alert) error {
 	a := s.cfg.Alerts
 	var errs []error
-	if a.WebhookURL != "" {
-		b, _ := json.Marshal(map[string]string{"text": "Certificats : " + msg})
+	if a.WebhookURL != "" && !n.good {
+		b, _ := json.Marshal(map[string]string{"text": "Certificats : " + n.msg})
 		cli := &http.Client{Timeout: 15 * time.Second}
 		resp, err := cli.Post(a.WebhookURL, "application/json", bytes.NewReader(b))
 		if err != nil {
@@ -208,24 +219,16 @@ func (s *Server) notify(msg string) error {
 			}
 		}
 	}
-	if a.SMTPHost != "" {
-		port := a.SMTPPort
-		if port == 0 {
-			port = 587
+	m, pass, err := s.mailConf()
+	if err == nil && m != nil {
+		subject := "Alerte certificats"
+		if n.good {
+			subject = "Certificat à jour"
 		}
-		var auth smtp.Auth
-		if a.SMTPUser != "" {
-			auth = smtp.PlainAuth("", a.SMTPUser, a.SMTPPass, a.SMTPHost)
-		}
-		body := fmt.Sprintf("From: %s\r\nTo: %s\r\nSubject: Alerte certificats\r\nDate: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n%s\r\n\r\n%s\r\n",
-			a.MailFrom, a.MailTo, time.Now().Format(time.RFC1123Z), msg, s.publicURL())
-		var to []string
-		for _, t := range strings.Split(a.MailTo, ",") {
-			to = append(to, strings.TrimSpace(t))
-		}
-		if err := smtp.SendMail(net.JoinHostPort(a.SMTPHost, fmt.Sprint(port)), auth, a.MailFrom, to, []byte(body)); err != nil {
-			errs = append(errs, fmt.Errorf("e-mail : %w", err))
-		}
+		err = s.sendMail(m, pass, subject, n.msg)
+	}
+	if err != nil {
+		errs = append(errs, fmt.Errorf("e-mail : %w", err))
 	}
 	return errors.Join(errs...)
 }
@@ -274,7 +277,7 @@ func (s *Server) checkExpiry(c *Certificate, now time.Time) {
 	}
 	left := v.NotAfter.Sub(now)
 	hit := 0 // plus petit seuil franchi
-	for _, d := range s.cfg.Alerts.Days {
+	for _, d := range s.alertDays() {
 		if d > 0 && left <= time.Duration(d)*24*time.Hour && (hit == 0 || d < hit) {
 			hit = d
 		}
@@ -406,7 +409,7 @@ func (s *Server) addVersion(id string, certs []*x509.Certificate, key crypto.Sig
 		return nil
 	})
 	if err == nil {
-		s.event("info", "Nouvelle version de %s, valable jusqu'au %s (%d déploiement(s) à faire)", name, v.NotAfter.Format("02/01/2006"), count)
+		s.success("Nouvelle version de %s, valable jusqu'au %s (%d déploiement(s) à faire)", name, v.NotAfter.Format("02/01/2006"), count)
 	}
 	return err
 }

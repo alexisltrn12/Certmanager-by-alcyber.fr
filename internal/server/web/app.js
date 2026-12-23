@@ -14,6 +14,18 @@ function h(tag, props, ...kids) {
   el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
   return el;
 }
+// Logo tracé dans la page, pour suivre les couleurs du thème clair ou sombre. Même dessin que icon.svg.
+function logo() {
+  const svg = (tag, props, ...kids) => {
+    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [k, v] of Object.entries(props)) el.setAttribute(k, v);
+    el.append(...kids);
+    return el;
+  };
+  return svg("svg", { class: "logo", viewBox: "16 16 210 224", "aria-hidden": "true" },
+    svg("path", { class: "ring", d: "M194.49 42.89A108 108 0 1 0 213.11 194.49L187.89 174.79A76 76 0 1 1 174.79 68.11ZM202.25 24.84L159.15 80.01L221.92 92.25Z" }),
+    svg("path", { class: "key", d: "M128 88a24 24 0 0 1 12 44.8L147 168H109L116 132.8A24 24 0 0 1 128 88Z" }));
+}
 const $app = document.getElementById("app");
 const DAY = 864e5;
 const fmtDate = (d) => new Date(d).toLocaleDateString("fr-FR", { day: "numeric", month: "long", year: "numeric" });
@@ -672,6 +684,7 @@ function render() {
   if (!S) return;
   const key = pages[location.hash.slice(1)] ? location.hash.slice(1) : "certificats";
   const nav = h("header", { class: "top" }, h("div", null,
+    h("a", { class: "brand", href: "#certificats", "aria-label": "Certmanager, accueil" }, logo(), h("span", null, "Certmanager")),
     h("nav", { "aria-label": "Pages" }, Object.entries(pages).map(([k, [t]]) => h("a", { href: "#" + k, "aria-current": k === key && "page" }, t))),
     h("button", { class: "btn plain", onclick: async () => { try { await api("POST", "/api/logout"); } catch { /* session déjà fermée */ } S = null; renderLogin(); } }, "Se déconnecter")));
   const x = document.querySelector("nav")?.scrollLeft || 0;
@@ -687,7 +700,7 @@ async function renderLogin() {
   if (S) return;
   const local = "Au premier démarrage, il est dans initial-password.txt, sur le serveur.";
   $app.replaceChildren(h("div", { class: "login" }, form([
-    h("h1", null, "Certificats"),
+    h("h1", { class: "brand" }, logo(), "Certmanager"),
     o.ldap && field("Identifiant", "login", { autocomplete: "username" }, "Celui de l'annuaire. Laissez vide pour le compte administrateur local."),
     field(o.ldap ? "Mot de passe" : "Mot de passe administrateur", "password", { type: "password", required: true, autocomplete: "current-password" }, !o.ldap && local),
   ], "Se connecter", async (f) => { await api("POST", "/api/login", { login: f.get("login") || "", password: f.get("password") }); await refresh(); })));

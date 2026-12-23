@@ -1,4 +1,9 @@
-# Certmanager by alcyber.fr
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo-sombre.svg">
+    <img src="docs/logo-clair.svg" alt="Certmanager by alcyber.fr" width="420">
+  </picture>
+</h1>
 
 Un serveur central gère vos certificats TLS. Un agent, sur chaque machine Windows ou Linux, les installe et les remplace.
 

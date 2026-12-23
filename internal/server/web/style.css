@@ -29,6 +29,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 .top { background: var(--sheet); border-bottom: 1px solid var(--rule); }
 .top > div { max-width: 72rem; margin: auto; padding: 0 1.25rem; display: flex; align-items: center; gap: 1.5rem; }
+.brand { display: flex; align-items: center; gap: .6rem; color: var(--ink); font-weight: 600; text-decoration: none; }
+.logo { height: 1.75rem; width: auto; flex: none; }
+.logo .ring { fill: var(--action); } .logo .key { fill: var(--ink); }
 nav { display: flex; gap: 1.25rem; overflow-x: auto; flex: 1; }
 nav a { padding: .9rem 0 .75rem; color: var(--muted); text-decoration: none; border-bottom: 3px solid transparent; white-space: nowrap; }
 nav a:hover { color: var(--ink); }
@@ -103,6 +106,7 @@ pre { margin: 0; padding: .8rem; background: var(--ground); border: 1px solid va
 
 .login { min-height: 100dvh; display: grid; place-items: center; padding: 1.25rem; }
 .login form { width: min(24rem, 100%); background: var(--sheet); border: 1px solid var(--rule); padding: 2rem; }
+.login .logo { height: 2.75rem; }
 #toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: .6rem 1.1rem; border-radius: 4px; max-width: calc(100vw - 2rem); }
 #toast:empty { display: none; }
 
@@ -121,6 +125,7 @@ pre { margin: 0; padding: .8rem; background: var(--ground); border: 1px solid va
   .axis > :nth-child(1), .axis > :nth-child(3) { display: none; }
   .axis > :nth-child(2) { grid-row: 1; }
   .top > div { gap: .75rem; padding-inline: 1rem; }
+  .top .brand span { display: none; }
   .log time { flex-basis: 100%; }
   dl { grid-template-columns: 1fr; gap: 0; } dd { margin-bottom: .6rem; }
 }

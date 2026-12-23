@@ -27,6 +27,7 @@ const (
 	keepVersions  = 5
 	keepEvents    = 1000
 	offlineAfter  = time.Hour
+	onlineFor     = 5 * time.Minute
 	issueTimeout  = 10 * time.Minute
 	enrollTTL     = time.Hour
 	initialPwFile = "initial-password.txt"
@@ -35,6 +36,7 @@ const (
 type Server struct {
 	cfg        *Config
 	store      *Store
+	disco      *discoveryStore
 	issuersMu  sync.RWMutex
 	issuers    map[string]Issuer
 	challenges sync.Map // chemin http-01 -> réponse
@@ -52,7 +54,7 @@ func New(cfg *Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, store: st, issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
+	s := &Server{cfg: cfg, store: st, disco: openDiscovery(cfg.DataDir), issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
 		auth: newAuth(), ctx: context.Background()}
 	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
 		return nil, err
@@ -256,6 +258,9 @@ func (s *Server) tick(now time.Time) {
 			s.startIssue(id)
 		}
 		s.checkExpiry(c, now)
+	}
+	if s.networkDue(now) {
+		s.startNetworkScan()
 	}
 	for _, a := range db.Agents {
 		if off := now.Sub(a.LastSeen) > offlineAfter; off && !a.OfflineAlert {

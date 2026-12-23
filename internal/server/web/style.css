@@ -106,6 +106,14 @@ pre { margin: 0; padding: .8rem; background: var(--ground); border: 1px solid va
 #toast { position: fixed; left: 50%; bottom: 1.5rem; transform: translateX(-50%); background: var(--ink); color: var(--ground); padding: .6rem 1.1rem; border-radius: 4px; max-width: calc(100vw - 2rem); }
 #toast:empty { display: none; }
 
+.found { margin-top: 2rem; }
+.found .head { margin-bottom: .75rem; }
+.found .row:first-child { border-top: 0; }
+.found .none { padding: 1rem 1.25rem; color: var(--muted); }
+.notes { margin-top: .6rem; font-size: .95rem; color: var(--muted); }
+.notes ul { margin: 0; padding-left: 1.25rem; overflow-wrap: anywhere; }
+.filter { max-width: 24rem; }
+
 @media (max-width: 46rem) {
   main { padding-top: 1.5rem; }
   .row { grid-template-columns: minmax(0, 1fr) auto; gap: .5rem 1rem; padding-inline: 1rem; }

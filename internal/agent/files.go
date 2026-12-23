@@ -48,16 +48,26 @@ func replaceFile(path string, data []byte, mode os.FileMode, own func(*os.File) 
 }
 
 func run(ctx context.Context, argv []string, env ...string) (string, error) {
+	out, err := runFull(ctx, argv, env...)
+	return tail(out), err
+}
+
+func tail(out string) string {
+	if len(out) > 1500 {
+		out = strings.ToValidUTF8(out[len(out)-1500:], "")
+	}
+	return out
+}
+
+// runFull rend toute la sortie ; run n'en garde que la fin, pour les messages.
+func runFull(ctx context.Context, argv []string, env ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = append(os.Environ(), env...)
 	cmd.WaitDelay = 5 * time.Second
 	b, err := cmd.CombinedOutput()
 	out := strings.TrimSpace(strings.ToValidUTF8(string(b), "?"))
-	if len(out) > 1500 {
-		out = strings.ToValidUTF8(out[len(out)-1500:], "")
-	}
 	if err != nil {
-		return out, fmt.Errorf("%s : %v : %s", strings.Join(argv, " "), err, out)
+		return out, fmt.Errorf("%s : %v : %s", strings.Join(argv, " "), err, tail(out))
 	}
 	return out, nil
 }

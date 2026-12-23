@@ -1,7 +1,7 @@
 // Package proto décrit les messages échangés entre l'agent et le serveur.
 package proto
 
-const AgentVersion = "1.1.0"
+const AgentVersion = "1.2.0"
 
 type EnrollRequest struct {
 	Token   string `json:"token"`
@@ -23,6 +23,31 @@ type SyncRequest struct {
 
 type SyncResponse struct {
 	Deployments []Deployment `json:"deployments"`
+	Discover    int          `json:"discover"` // l'agent relance l'analyse quand ce numéro change
+}
+
+const (
+	MaxFound  = 500
+	MaxPlaces = 30
+)
+
+// Discovery liste les certificats présents sur la machine. Aucune clé privée n'est transmise.
+type Discovery struct {
+	Request int         `json:"request"`
+	Certs   []FoundCert `json:"certs"`
+	Notes   []string    `json:"notes"`
+}
+
+type FoundCert struct {
+	DER    []byte  `json:"der"`
+	Places []Place `json:"places"`
+}
+
+// Place dit où le certificat a été vu.
+type Place struct {
+	Kind   string `json:"kind"` // file | port | store
+	Where  string `json:"where"`
+	Detail string `json:"detail,omitempty"` // programme qui écoute sur le port
 }
 
 // Deployment est l'état voulu : tel certificat, installé de telle façon.

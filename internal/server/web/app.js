@@ -51,9 +51,11 @@ async function api(method, path, body) {
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 async function refresh() {
-  S = await api("GET", "/api/state");
+  S = await api("GET", statePath());
   render();
 }
+const onDiscovery = () => location.hash === "#discovery";
+const statePath = () => "/api/state" + (onDiscovery() ? "?discovery" : "");
 
 // ---- Fenêtres et formulaires ----
 function openDialog(title, ...content) {
@@ -331,6 +333,97 @@ async function dlgEnroll() {
   } catch (x) { toast(x.message); }
 }
 
+// ---- SSL Discovery ----
+let foundFilter = "all";
+const foundDays = (c) => (new Date(c.notAfter) - new Date(S.now)) / DAY;
+const foundFilters = { all: ["Tous", () => true], out: ["Non gérés par Certmanager", (c) => !c.certId && !c.own],
+  soon: ["Expirés ou à moins de 30 jours", (c) => foundDays(c) <= 30] };
+function foundState(c) {
+  const d = foundDays(c), n = Math.floor(d);
+  return d <= 0 ? ["bad", "Expiré"] : [d <= 7 ? "bad" : d <= 30 ? "soon" : "good", n < 1 ? "Moins d'un jour" : plural(n, "jour", "jours")];
+}
+const foundOrigin = (c) => (c.selfSigned ? "Autosigné" : c.issuerCn);
+const foundManaged = (c) => (c.own ? "propre à Certmanager" : !c.certId ? "non géré" : c.outdated ? "ancienne version d'un certificat géré" : "géré par Certmanager");
+const stores = { My: "Magasin Windows « Personnel »", WebHosting: "Magasin Windows « Hébergement Web »", "Remote Desktop": "Magasin Windows « Bureau à distance »" };
+const placeText = (p) => (p.kind === "store" ? stores[p.where] || p.where : p.where) + (p.detail ? ` (${p.detail})` : "");
+
+function dlgFound(c) {
+  const mine = S.certs.find((x) => x.id === c.certId);
+  const d = openDialog(c.name, h("div", { class: "stack" },
+    c.outdated && h("p", { class: "notice" }, "Une version plus récente existe dans Certmanager. Vérifiez que le service a bien été rechargé."),
+    h("dl", null,
+      h("dt", null, "Domaines"), h("dd", null, c.domains.join(", ") || "Aucun"),
+      h("dt", null, "Émis par"), h("dd", null, c.selfSigned ? `${c.issuerCn} (autosigné)` : c.issuerCn),
+      h("dt", null, "Valable"), h("dd", null, `du ${fmtDate(c.notBefore)} au ${fmtDate(c.notAfter)}`),
+      h("dt", null, "Gestion"), h("dd", null, capital(foundManaged(c))),
+      h("dt", null, "Empreinte SHA-256"), h("dd", null, c.fingerprint)),
+    h("div", { class: "stack section" }, h("h3", null, "Trouvé à ces emplacements"),
+      h("ul", { class: "list" }, c.places.map((p) => h("li", null, h("span", { class: "grow" }, placeText(p)))))),
+    mine && h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { d.close(); dlgCert(mine.id); } }, "Ouvrir le certificat"))));
+}
+function foundRows(list) {
+  return [...list].sort((a, b) => foundDays(a) - foundDays(b) || a.name.localeCompare(b.name)).map((c) => {
+    const [cls, txt] = foundState(c);
+    // Un port ouvert en dit plus qu'un fichier : c'est ce que voient les visiteurs.
+    const ps = [...c.places].sort((a, b) => (b.kind === "port") - (a.kind === "port"));
+    return h("button", { class: "row", onclick: () => dlgFound(c) },
+      h("div", null, h("b", null, c.name), h("small", null, h("span", null, `${foundOrigin(c)}, ${foundManaged(c)}`))),
+      h("div", null, h("span", null, placeText(ps[0])), ps.length > 1 && h("small", null, h("span", null, `et ${plural(ps.length - 1, "autre emplacement", "autres emplacements")}`))),
+      h("span", { class: "when " + cls }, txt));
+  });
+}
+function foundSection(title, src, emptyText, action) {
+  const list = src.certs.filter(foundFilters[foundFilter][1]);
+  const when = src.pending ? "Analyse en cours…" : src.at ? `Analysé le ${fmtTime(src.at)}` : "";
+  return h("section", { class: "found" },
+    h("div", { class: "head" }, h("div", null, h("h2", null, title), when && h("p", null, when)), action),
+    h("div", { class: "sheet" }, list.length ? foundRows(list)
+      : h("p", { class: "none" }, emptyText || (src.certs.length ? "Aucun certificat ne correspond à ce filtre." : src.at ? "Aucun certificat trouvé." : "Le résultat arrive d'ici quelques minutes."))),
+    src.notes?.length > 0 && h("details", { class: "notes" }, h("summary", null, plural(src.notes.length, "remarque", "remarques")),
+      h("ul", null, src.notes.map((n) => h("li", null, n)))));
+}
+function pageDiscovery() {
+  const D = S.discovery;
+  const head = (...actions) => h("div", { class: "head" }, h("div", null, h("h1", null, "SSL Discovery"),
+    h("p", null, "Tous les certificats présents sur vos serveurs, même ceux que Certmanager ne gère pas.")), h("div", { class: "actions" }, actions));
+  if (!D) return [head(), h("p", { class: "muted" }, "Chargement…")];
+  const agent = (x) => S.agents.find((a) => a.id === x.agent);
+  const agents = D.agents.filter(agent).sort((a, b) => agent(a).name.localeCompare(agent(b).name));
+  const all = [...agents, D.network];
+  const uniq = [...new Map(all.flatMap((x) => x.certs).map((c) => [c.fingerprint, c])).values()];
+  const count = (k) => uniq.filter(foundFilters[k][1]).length;
+  const filter = h("select", { "aria-label": "Afficher", onchange: (e) => { foundFilter = e.target.value; render(); } },
+    Object.entries(foundFilters).map(([k, [t]]) => h("option", { value: k }, `${t} (${count(k)})`)));
+  filter.value = foundFilter;
+  const busy = all.some((x) => x.pending);
+  return [
+    head(h("button", { class: "btn", onclick: dlgNetwork }, D.scan ? "Régler l'analyse du réseau" : "Analyser le réseau"),
+      h("button", { class: "btn main", disabled: busy || !D.scan && !agents.some((x) => x.supported), onclick: async () => {
+        try { await api("POST", "/api/discovery/run"); toast("Analyse demandée, résultat d'ici quelques minutes"); await refresh(); } catch (x) { toast(x.message); }
+      } }, busy ? "Analyse en cours…" : "Tout analyser")),
+    uniq.length > 0 && h("div", { class: "filter" }, filter),
+    !agents.length && !D.scan && h("div", { class: "sheet empty" }, h("h2", null, "Rien à analyser pour l'instant"),
+      h("p", null, "Reliez une machine dans « Serveurs » : l'agent y cherche les certificats. Pour les machines sans agent, utilisez « Analyser le réseau ».")),
+    agents.map((x) => {
+      const a = agent(x);
+      const old = !x.supported && `L'agent ${a.version} ne sait pas encore analyser cette machine. Mettez-le à jour en version 1.2.0 ou plus récente.`;
+      return foundSection(a.name, x, old || (!x.at && !a.online && "Cette machine n'est pas connectée."));
+    }),
+    D.scan && foundSection("Réseau", D.network),
+  ];
+}
+function dlgNetwork() {
+  const n = S.discovery.scan;
+  const d = openDialog("Analyser le réseau", form([
+    h("p", { class: "muted" }, "Pour les machines sans agent. Ce serveur se connecte à chaque adresse et lit le certificat présenté, sans rien modifier. L'analyse est refaite chaque jour."),
+    area("Adresses", "targets", { value: n ? n.targets.join("\n") : "", placeholder: "192.168.1.0/24\nwww.exemple.fr\n192.168.1.10:8443" }, "Une par ligne : nom, adresse IP ou plage. N'indiquez que des machines qui vous appartiennent. Videz ce champ pour arrêter l'analyse."),
+    field("Ports", "ports", { value: n ? n.ports.join(", ") : "443, 8443, 636, 3389" }, "10 au plus. Un port écrit après une adresse remplace cette liste."),
+  ], "Enregistrer et analyser", async (f) => {
+    await api("POST", "/api/discovery/network", { targets: f.get("targets"), ports: f.get("ports") });
+    await refresh(); d.close(); toast(f.get("targets").trim() ? "Analyse du réseau lancée" : "Analyse du réseau arrêtée");
+  }));
+}
+
 // ---- Déploiements ----
 const kinds = {
   nginx: ["Nginx", "file"], apache: ["Apache", "file"], haproxy: ["HAProxy", "file"], files: ["Fichiers (Tomcat, autre service)", "file"],
@@ -549,7 +642,7 @@ function pageSettings() {
 }
 
 // ---- Cadre ----
-const pages = { certificats: ["Certificats", pageCerts], serveurs: ["Serveurs", pageAgents], deploiements: ["Déploiements", pageDeploy], journal: ["Journal", pageLog], reglages: ["Réglages", pageSettings] };
+const pages = { certificats: ["Certificats", pageCerts], serveurs: ["Serveurs", pageAgents], discovery: ["SSL Discovery", pageDiscovery], deploiements: ["Déploiements", pageDeploy], journal: ["Journal", pageLog], reglages: ["Réglages", pageSettings] };
 let shown = "";
 function render() {
   if (!S) return;
@@ -576,11 +669,11 @@ async function renderLogin() {
   ], "Se connecter", async (f) => { await api("POST", "/api/login", { login: f.get("login") || "", password: f.get("password") }); await refresh(); })));
   $app.querySelector("input").focus();
 }
-window.addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach((d) => d.close()); render(); });
+window.addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach((d) => d.close()); render(); if (S && onDiscovery()) refresh().catch((e) => toast(e.message)); });
 // Actualisation discrète : jamais pendant une saisie.
 setInterval(async () => {
-  if (!S || document.hidden || document.querySelector("dialog") || $app.contains(document.activeElement) && document.activeElement.matches("input, button")) return;
-  try { S = await api("GET", "/api/state"); if (!document.querySelector("dialog")) render(); } catch { /* prochain essai dans 10 s */ }
+  if (!S || document.hidden || document.querySelector("dialog") || $app.contains(document.activeElement) && document.activeElement.matches("input, select, button")) return;
+  try { S = await api("GET", statePath()); if (!document.querySelector("dialog")) render(); } catch { /* prochain essai dans 10 s */ }
 }, 10000);
 
 refresh().catch((e) => { if (!document.querySelector(".login")) { renderLogin(); toast(e.message); } });

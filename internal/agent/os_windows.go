@@ -38,16 +38,21 @@ func builtinHook(kind string) (Hook, error) {
 // powershell exécute windows.ps1. Les valeurs passent par des variables
 // d'environnement, jamais dans le texte du script.
 func powershell(ctx context.Context, action string, env ...string) (string, error) {
+	out, err := powershellFull(ctx, action, env...)
+	return tail(out), err
+}
+
+func powershellFull(ctx context.Context, action string, env ...string) (string, error) {
 	u := utf16.Encode([]rune("$ProgressPreference='SilentlyContinue'\n" + psScript))
 	b := make([]byte, 2*len(u))
 	for i, c := range u {
 		binary.LittleEndian.PutUint16(b[2*i:], c)
 	}
 	exe := filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
-	out, err := run(ctx, []string{exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand",
+	out, err := runFull(ctx, []string{exe, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-OutputFormat", "Text", "-EncodedCommand",
 		base64.StdEncoding.EncodeToString(b)}, append(env, "CM_ACTION="+action)...)
 	if err != nil {
-		return "", fmt.Errorf("PowerShell (%s) : %s", action, out)
+		return "", fmt.Errorf("PowerShell (%s) : %s", action, tail(out))
 	}
 	return strings.TrimSpace(out), nil
 }

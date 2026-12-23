@@ -47,7 +47,12 @@ type Config struct {
 	P12Password  string          `json:"p12_password"`
 	Hooks        map[string]Hook `json:"hooks"`
 
-	dir string
+	// Dossiers à analyser en plus pour l'onglet SSL Discovery, en lecture seule.
+	DiscoveryPaths []string `json:"discovery_paths,omitempty"`
+
+	dir         string
+	scanRequest int
+	nextScan    time.Time
 }
 
 func DefaultDir() string {
@@ -192,7 +197,7 @@ func Enroll(dir, server, token, name, fingerprint string, force bool) error {
 	}
 	c := &Config{Server: server, IntervalSec: 60, AllowedPaths: defaultPaths(), Hooks: map[string]Hook{}, dir: dir}
 	if old, err := Load(dir); err == nil { // garde les réglages locaux
-		c.AllowedPaths, c.Hooks, c.P12Password, c.IntervalSec = old.AllowedPaths, old.Hooks, old.P12Password, old.IntervalSec
+		c.AllowedPaths, c.Hooks, c.P12Password, c.IntervalSec, c.DiscoveryPaths = old.AllowedPaths, old.Hooks, old.P12Password, old.IntervalSec, old.DiscoveryPaths
 	}
 	if c.P12Password == "" {
 		b := make([]byte, 18)
@@ -326,6 +331,10 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 	}
 	if err := saveJSON(statePath, keep); err != nil {
 		errs = append(errs, err)
+	}
+	// En dernier : l'analyse ne retarde jamais une installation.
+	if err := c.discovery(ctx, cli, sync.Discover); err != nil {
+		errs = append(errs, fmt.Errorf("SSL Discovery : %w", err))
 	}
 	return errors.Join(errs...)
 }

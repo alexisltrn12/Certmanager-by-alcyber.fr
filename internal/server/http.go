@@ -99,11 +99,14 @@ func (s *Server) routes() http.Handler {
 	admin("DELETE /api/mail", s.mailDelete)
 	admin("POST /api/ldap", s.ldapSave)
 	admin("DELETE /api/ldap", s.ldapDelete)
+	admin("POST /api/discovery/run", s.discoveryRun)
+	admin("POST /api/discovery/network", s.discoveryNetwork)
 
 	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
 	mux.HandleFunc("POST /agent/v1/sync", reply(s.agent(s.agentSync)))
 	mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
 	mux.HandleFunc("POST /agent/v1/deployments/{id}/report", reply(s.agent(s.agentReport)))
+	mux.HandleFunc("POST /agent/v1/discovery", reply(s.agent(s.agentDiscovery)))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
@@ -412,7 +415,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		certs = append(certs, cv)
 	}
 	for _, a := range db.Agents {
-		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < 5*time.Minute})
+		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor})
 	}
 	for _, d := range db.Deployments {
 		deps = append(deps, d)
@@ -429,9 +432,13 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if len(ev) > 200 {
 		ev = ev[:200]
 	}
-	return map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
+	out := map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
 		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
-		"mail": s.mailView(), "ldap": s.ldapView(), "login": me.login, "now": time.Now().UTC()}, nil
+		"mail": s.mailView(), "ldap": s.ldapView(), "login": me.login, "now": time.Now().UTC()}
+	if r.URL.Query().Has("discovery") { // liste parfois longue : seulement quand l'onglet est ouvert
+		out["discovery"] = s.discoveryView(db)
+	}
+	return out, nil
 }
 
 // ---- Certificats ----
@@ -743,6 +750,9 @@ func (s *Server) agentDelete(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil
 	})
 	if err == nil {
+		if err := s.disco.update(func(d *discoveryData) { delete(d.Agents, id); delete(d.Requests, id) }); err != nil {
+			log.Printf("inventaire de %s non effacé : %v", name, err)
+		}
 		s.event("warn", "Serveur %s retiré, son accès est révoqué", name)
 	}
 	return nil, err
@@ -943,7 +953,7 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		s.event("info", "Le serveur %s répond de nouveau", a.Name)
 	}
 	db := s.store.View()
-	out := proto.SyncResponse{Deployments: []proto.Deployment{}}
+	out := proto.SyncResponse{Deployments: []proto.Deployment{}, Discover: s.disco.request(a.ID)}
 	for _, d := range db.Deployments {
 		c := db.Certificates[d.CertID]
 		if d.AgentID != a.ID || c == nil || c.Current() == nil {

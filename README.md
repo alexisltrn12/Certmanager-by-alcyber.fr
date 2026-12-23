@@ -60,6 +60,23 @@ Le champ « Contrôle » (par exemple `127.0.0.1:443`) fait vérifier le certifi
 l'agent remet l'ancien et vous alerte, puis réessaie toutes les heures. Ce retour arrière couvre les fichiers et IIS,
 pas le Bureau à distance ni les actions locales du magasin Windows.
 
+## SSL Discovery : retrouver les certificats existants
+
+L'onglet « SSL Discovery » liste les certificats déjà présents sur vos serveurs, gérés par Certmanager ou non, avec leur
+émetteur, leur expiration et leur emplacement. Rien n'est modifié et aucune clé privée n'est transmise.
+
+- **Machines avec un agent (1.2.0 ou plus récent)** : l'agent lit les dossiers habituels, les magasins Windows et les
+  ports TLS ouverts, au démarrage, deux fois par jour et sur demande.
+- **Machines sans agent** : « Analyser le réseau » interroge les adresses ou les plages que vous indiquez, chaque jour et
+  sur demande. N'indiquez que des machines qui vous appartiennent.
+
+Pour analyser d'autres dossiers, ajoutez-les dans `discovery_paths` (`agent.json`), puis redémarrez l'agent.
+
+Ne sont pas vus : les fichiers PFX et Java, protégés par un mot de passe, les services qui passent en TLS après un échange
+en clair (SMTP avec STARTTLS, PostgreSQL…), sauf le Bureau à distance, et les fichiers à l'intérieur des conteneurs Docker.
+Depuis le réseau, un serveur qui héberge plusieurs sites ne montre que son certificat par défaut : indiquez alors chaque
+nom de site.
+
 ## Let's Encrypt avec Cloudflare
 
 1. Dans Cloudflare, créez un jeton API avec le modèle « Edit zone DNS », limité aux domaines voulus.
@@ -119,13 +136,16 @@ journal avec le nom du compte. Hors PFX, la clé n'est pas chiffrée dans le fic
 ## Mettre à jour le serveur
 
 Sauvegardez le dossier de données, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
-configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour.
+configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour, mais l'onglet
+« SSL Discovery » demande des agents 1.2.0. Pour mettre un agent à jour, lancez `sudo ./certagent install` (sous Windows,
+`certagent.exe install`) depuis la nouvelle archive. Il reste relié au serveur.
 
 ## Réglages de l'agent
 
 `/etc/certagent/agent.json` ou `C:\ProgramData\CertAgent\agent.json`. Redémarrez le service après une modification.
 
 - `allowed_paths` : seuls dossiers où l'agent accepte d'écrire.
+- `discovery_paths` : dossiers à analyser en plus pour « SSL Discovery », en lecture seule.
 - `hooks` : actions locales. Le serveur central ne peut que citer leur nom, jamais envoyer une commande.
 - `p12_password` : mot de passe des fichiers PKCS#12, à reporter dans la configuration de Tomcat.
 
@@ -160,6 +180,8 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
 | Nginx dans Docker | pas encore testé |
 | Alertes par e-mail | environnement de test seulement (STARTTLS, TLS) |
 | Active Directory | environnement de test seulement (contrôleur de domaine Samba, LDAPS) |
+| SSL Discovery sous Linux et sur le réseau | environnement de test seulement (Nginx) |
+| SSL Discovery sous Windows | pas encore testé sur une vraie machine |
 | OpenLDAP | environnement de test seulement |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 

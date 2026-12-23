@@ -61,5 +61,20 @@ switch ($env:CM_ACTION) {
         $ts | Set-CimInstance -Property @{ SSLCertificateSHA1Hash = $thumb }
         "PREVIOUS=$previous"
     }
+    'discover' {
+        # Lecture seule. Seuls les certificats qui ont leur cle privee servent a quelque chose ici.
+        foreach ($name in 'My', 'WebHosting', 'Remote Desktop') {
+            Get-ChildItem "Cert:\LocalMachine\$name" -ErrorAction SilentlyContinue | Where-Object { $_.HasPrivateKey } | ForEach-Object {
+                [Console]::Out.WriteLine("CERT`t$name`t" + [Convert]::ToBase64String($_.RawData))
+            }
+        }
+        $procs = @{}
+        Get-Process | ForEach-Object { $procs[[int]$_.Id] = $_.ProcessName }
+        # Au-dela de 49151 : ports RPC dynamiques, sans certificat.
+        Get-NetTCPConnection -State Listen | Where-Object { $_.LocalPort -lt 49152 } | ForEach-Object {
+            $address = ($_.LocalAddress -split '%')[0]
+            [Console]::Out.WriteLine("PORT`t$address`t$($_.LocalPort)`t" + $procs[[int]$_.OwningProcess])
+        }
+    }
     default { throw 'Action inconnue' }
 }

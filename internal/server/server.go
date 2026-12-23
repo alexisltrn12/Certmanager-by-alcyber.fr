@@ -54,7 +54,7 @@ func New(cfg *Config) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{cfg: cfg, store: st, disco: openDiscovery(cfg.DataDir), issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
+	s := &Server{cfg: cfg, store: st, disco: openDiscovery(st.conn), issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
 		auth: newAuth(), ctx: context.Background()}
 	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
 		return nil, err
@@ -99,7 +99,11 @@ func (s *Server) ResetPassword() error {
 	return nil
 }
 
+// Close libère la base. À n'appeler que si Run ne l'a pas été.
+func (s *Server) Close() error { return s.store.Close() }
+
 func (s *Server) Run(ctx context.Context) error {
+	defer s.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.ctx = ctx

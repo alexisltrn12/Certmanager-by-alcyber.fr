@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
+	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -108,6 +109,7 @@ type Deployment struct {
 }
 
 type Event struct {
+	Seq     int64     `json:"seq,omitempty"` // numéro de ligne dans la base
 	At      time.Time `json:"at"`
 	Level   string    `json:"level"` // info | warn | error
 	Message string    `json:"message"`
@@ -128,12 +130,14 @@ type DB struct {
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }
 
-// Store garde l'état dans un fichier JSON, réécrit de façon atomique.
+// Store garde l'état dans une base SQLite, avec une copie en mémoire pour la lecture.
 // Chaque modification part d'une copie : en cas d'erreur, rien ne change.
 type Store struct {
 	mu   sync.RWMutex
 	path string
+	conn *sql.DB
 	raw  []byte
+	rows rowSet
 	db   *DB
 	aead cipher.AEAD
 }
@@ -164,30 +168,51 @@ func OpenStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{path: filepath.Join(dir, "certmanager.json")}
-	raw, err := os.ReadFile(s.path)
-	fresh := errors.Is(err, os.ErrNotExist)
-	if fresh {
-		raw = []byte("{}")
-	} else if err != nil {
+	s := &Store{path: filepath.Join(dir, dbFile)}
+	var err error
+	if s.conn, err = openDatabase(s.path); err != nil {
 		return nil, err
 	}
+	if err := s.load(dir); err != nil {
+		s.conn.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Store) load(dir string) error {
+	if err := s.prepare(dir); err != nil {
+		return err
+	}
+	err := inTx(s.conn, func(tx *sql.Tx) (err error) {
+		s.rows, err = loadRows(tx, storeTables...)
+		return err
+	})
+	if err == nil {
+		s.raw, err = s.rows.raw()
+	}
+	if err == nil {
+		s.db, err = decodeDB(s.raw)
+	}
+	if err != nil {
+		return fmt.Errorf("base %s illisible : %w", s.path, err)
+	}
+	return nil
+}
+
+func (s *Store) Close() error { return s.conn.Close() }
+
+func (s *Store) loadKey(dir string, fresh bool) error {
 	key, err := masterKey(dir, fresh)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	if s.aead, err = cipher.NewGCM(block); err != nil {
-		return nil, err
-	}
-	s.raw = raw
-	if s.db, err = decodeDB(raw); err != nil {
-		return nil, fmt.Errorf("base %s illisible : %w", s.path, err)
-	}
-	return s, nil
+	s.aead, err = cipher.NewGCM(block)
+	return err
 }
 
 func masterKey(dir string, fresh bool) ([]byte, error) {
@@ -233,18 +258,23 @@ func (s *Store) Update(fn func(*DB) error) error {
 	if err := fn(next); err != nil {
 		return err
 	}
+	numberEvents(next)
 	raw, err := json.Marshal(next)
 	if err != nil {
 		return err
 	}
-	if err := WriteFileAtomic(s.path, raw, 0o600); err != nil {
+	rows, err := next.rows()
+	if err != nil {
 		return err
+	}
+	if err := inTx(s.conn, func(tx *sql.Tx) error { return saveRows(tx, s.rows, rows) }); err != nil {
+		return fmt.Errorf("enregistrement impossible dans la base : %w", err)
 	}
 	// On relit pour que l'instantané ne partage rien avec ce que fn a gardé.
 	if next, err = decodeDB(raw); err != nil {
 		return err
 	}
-	s.raw, s.db = raw, next
+	s.raw, s.rows, s.db = raw, rows, next
 	return nil
 }
 

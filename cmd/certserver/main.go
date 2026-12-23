@@ -79,6 +79,7 @@ func run(cmd, cfgPath string) error {
 			if err != nil {
 				return err
 			}
+			defer s.Close()
 			if cmd == "reset-totp" {
 				if err := s.ResetTOTP(); err != nil {
 					return err

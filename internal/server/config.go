@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type Config struct {
@@ -88,8 +89,19 @@ func LoadConfig(path string) (*Config, error) {
 	abs(&c.DataDir)
 	abs(&c.TLSCert)
 	abs(&c.TLSKey)
+	list := func(env string, dest *[]string) {
+		if v := strings.FieldsFunc(os.Getenv(env), func(r rune) bool { return r == ',' || r == ' ' }); len(v) > 0 {
+			*dest = v
+		}
+	}
+	// Pour Docker : les réglages courants se font sans écrire de server.json.
+	list("CERTMANAGER_HOSTNAMES", &c.Hostnames)
+	list("CERTMANAGER_TRUSTED_PROXIES", &c.TrustedProxies)
+	if v := os.Getenv("CERTMANAGER_PUBLIC_URL"); v != "" {
+		c.PublicURL = v
+	}
 	if len(c.Hostnames) == 0 {
-		return nil, errors.New("configuration : « hostnames » doit contenir le nom ou l'adresse IP du serveur")
+		return nil, errors.New("configuration : « hostnames » (ou la variable CERTMANAGER_HOSTNAMES) doit contenir le nom ou l'adresse IP du serveur")
 	}
 	for _, p := range c.TrustedProxies {
 		x, err := netip.ParsePrefix(p)

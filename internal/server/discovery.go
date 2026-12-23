@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,8 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -24,13 +23,12 @@ import (
 )
 
 const (
-	maxScanAddrs  = 4096 // adresses × ports
-	maxScanPorts  = 10
-	scanWorkers   = 64
-	scanTimeout   = 10 * time.Minute
-	networkEvery  = 24 * time.Hour
-	maxScanNotes  = 20
-	discoveryFile = "discovery.json"
+	maxScanAddrs = 4096 // adresses × ports
+	maxScanPorts = 10
+	scanWorkers  = 64
+	scanTimeout  = 10 * time.Minute
+	networkEvery = 24 * time.Hour
+	maxScanNotes = 20
 )
 
 // foundCert est un certificat vu sur une machine ou sur le réseau, géré ici ou non.
@@ -64,31 +62,72 @@ type discoveryData struct {
 	Scan     *networkTargets             `json:"scan"`
 }
 
-// discoveryStore vit dans son propre fichier : ces listes peuvent être longues, et la
-// base principale est réécrite à chaque passage d'un agent.
+// discoveryStore a sa propre table et son propre verrou : ces listes peuvent être longues.
 type discoveryStore struct {
 	mu      sync.Mutex
-	path    string
+	conn    *sql.DB
+	rows    rowSet
 	data    discoveryData
 	running bool // analyse du réseau en cours
 }
 
-func openDiscovery(dir string) *discoveryStore {
-	d := &discoveryStore{path: filepath.Join(dir, discoveryFile)}
-	b, err := os.ReadFile(d.path)
+const discoAgent = "agent:" // préfixe des lignes qui portent le rapport d'un agent
+
+func (d *discoveryData) rows() (rowSet, error) {
+	out := rowSet{}
+	errs := []error{out.put("discovery", "requests", d.Requests)}
+	if d.Network != nil {
+		errs = append(errs, out.put("discovery", "network", d.Network))
+	}
+	if d.Scan != nil {
+		errs = append(errs, out.put("discovery", "scan", d.Scan))
+	}
+	for id, r := range d.Agents {
+		errs = append(errs, out.put("discovery", discoAgent+id, r))
+	}
+	return out, errors.Join(errs...)
+}
+
+func (d *discoveryData) load(rows rowSet) error {
+	d.Requests, d.Agents = map[string]int{}, map[string]*discoveryReport{}
+	var errs []error
+	for k, v := range rows {
+		var dest any
+		switch id, agent := strings.CutPrefix(k.id, discoAgent); {
+		case agent:
+			r := &discoveryReport{}
+			d.Agents[id], dest = r, r
+		case k.id == "requests":
+			dest = &d.Requests
+		case k.id == "network":
+			dest = &d.Network
+		case k.id == "scan":
+			dest = &d.Scan
+		default:
+			continue
+		}
+		errs = append(errs, json.Unmarshal([]byte(v), dest))
+	}
+	if d.Requests == nil {
+		d.Requests = map[string]int{}
+	}
+	return errors.Join(errs...)
+}
+
+func openDiscovery(conn *sql.DB) *discoveryStore {
+	d := &discoveryStore{conn: conn}
+	err := inTx(conn, func(tx *sql.Tx) (err error) {
+		d.rows, err = loadRows(tx, "discovery")
+		return err
+	})
 	if err == nil {
-		err = json.Unmarshal(b, &d.data)
+		err = d.data.load(d.rows)
 	}
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err != nil {
 		// Tout se retrouve en relançant l'analyse : cela ne doit pas empêcher le démarrage.
-		log.Printf("%s illisible, l'inventaire repart de zéro : %v", d.path, err)
+		log.Printf("Inventaire SSL Discovery illisible, il repart de zéro : %v", err)
 		d.data = discoveryData{}
-	}
-	if d.data.Requests == nil {
-		d.data.Requests = map[string]int{}
-	}
-	if d.data.Agents == nil {
-		d.data.Agents = map[string]*discoveryReport{}
+		d.data.load(nil)
 	}
 	return d
 }
@@ -97,11 +136,15 @@ func (d *discoveryStore) update(fn func(*discoveryData)) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	fn(&d.data)
-	b, err := json.Marshal(d.data)
+	rows, err := d.data.rows()
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(d.path, b, 0o600)
+	if err := inTx(d.conn, func(tx *sql.Tx) error { return saveRows(tx, d.rows, rows) }); err != nil {
+		return err
+	}
+	d.rows = rows
+	return nil
 }
 
 // request est le numéro attendu dans le prochain rapport de cet agent ; il vaut au moins 1.

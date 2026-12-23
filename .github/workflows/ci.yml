@@ -12,39 +12,61 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: stable, cache: false }
+        with: { go-version: stable }
       - run: go vet ./...
       - run: GOOS=windows go vet ./...
       - run: go test ./...
       - run: ./build.sh
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t certmanager:test .
+      - name: Démarrer l'image et attendre qu'elle réponde
+        run: |
+          sed -i 's#image: ghcr.io/.*#image: certmanager:test#' compose.yaml
+          echo CERTMANAGER_HOSTNAMES=localhost > .env
+          docker compose up -d --wait --wait-timeout 90 || { docker compose logs; exit 1; }
+          docker compose exec -T certmanager test -s /data/initial-password.txt
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: test
+    needs: [test, docker]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
-        with: { go-version: stable, cache: false }
+        with: { go-version: stable }
       - run: ./build.sh
       - name: Publier les binaires
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for d in linux-amd64 linux-arm64 windows-amd64; do
-            cp -r README.md examples "bin/$d/"
+            cp -r README.md compose.yaml examples "bin/$d/"
             [ ! -f LICENSE ] || cp LICENSE "bin/$d/"
-            mkdir -p "bin/$d/licences"
-            cp vendor/golang.org/x/crypto/LICENSE "bin/$d/licences/golang-x-crypto.txt"
-            cp vendor/software.sslmate.com/src/go-pkcs12/LICENSE "bin/$d/licences/go-pkcs12.txt"
-            for l in github.com/go-ldap/ldap/v3 github.com/go-asn1-ber/asn1-ber github.com/Azure/go-ntlmssp github.com/google/uuid rsc.io/qr; do
-              cp "vendor/$l/LICENSE" "bin/$d/licences/$(echo "$l" | tr / -).txt"
-            done
-            cp internal/server/web/font-LICENSE.txt "bin/$d/licences/police.txt"
+            ./licences.sh "bin/$d/licences"
             (cd bin && zip -r "../certmanager-$d.zip" "$d")
           done
           sha256sum certmanager-*.zip > SHA256SUMS
           # La version a pu être créée depuis le site de GitHub : on y ajoute alors les fichiers.
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes
           gh release upload "$GITHUB_REF_NAME" certmanager-*.zip SHA256SUMS --clobber
+  image:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [test, docker]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publier l'image Docker (x86-64 et ARM64)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr A-Z a-z)/certmanager"
+          docker buildx create --use
+          docker buildx build --platform linux/amd64,linux/arm64 -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" --push .

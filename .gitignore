@@ -1,13 +1,16 @@
 /bin/
+/vendor/
 /internal/server/agents/*
 !/internal/server/agents/LISEZMOI.txt
 # Jamais de secrets ni de données dans le dépôt
 /data/
+.env
 *.key
 *.pfx
 *.p12
 master.key
-certmanager.json
+certmanager.json*
+certmanager.db*
 initial-password.txt
 agent.json
 state.json

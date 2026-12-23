@@ -115,7 +115,7 @@ func serverTexts(t *testing.T) map[string]bool {
 		}
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "config.go" {
+		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" { // messages de démarrage, en console
 			continue
 		}
 		tree, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)

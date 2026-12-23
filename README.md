@@ -20,6 +20,9 @@ L'agent appelle le serveur en HTTPS. Aucun port n'est à ouvrir sur les machines
 > **Projet jeune, sans audit de sécurité externe.** Essayez-le d'abord sur une machine de test, gardez l'interface sur
 > votre réseau interne et lisez « Ce qui a été testé » avant de l'utiliser en production.
 
+Deux façons d'installer le serveur : directement sur la machine (partie 1) ou [avec Docker](#installer-le-serveur-avec-docker).
+Les agents, eux, s'installent toujours directement sur les machines à équiper.
+
 Téléchargez l'archive de votre système dans les [Releases](../../releases). Elle contient les deux programmes et les
 exemples de configuration. Pour les compiler vous-même, voir « Compiler ».
 
@@ -41,6 +44,52 @@ autorité que toutes vos machines reconnaissent déjà.
 
 Sous Windows : même principe, avec `C:\ProgramData\CertManager\server.json` et `certserver.exe install` dans un
 PowerShell administrateur. Choisissez par exemple `"data_dir": "C:/ProgramData/CertManagerData"`.
+
+### Installer le serveur avec Docker
+
+Il faut Docker avec Compose. Dans un dossier vide, placez [`compose.yaml`](compose.yaml), puis :
+
+```sh
+echo "CERTMANAGER_HOSTNAMES=certs.exemple.fr" > .env     # le nom ou l'IP que les agents utiliseront
+docker compose up -d
+docker compose exec certmanager cat /data/initial-password.txt
+```
+
+Ouvrez `https://votre-serveur:8443` et changez le mot de passe dans « Réglages ».
+
+| Variable | Usage |
+|---|---|
+| `CERTMANAGER_HOSTNAMES` | obligatoire ; plusieurs noms séparés par des virgules |
+| `CERTMANAGER_PUBLIC_URL` | adresse à donner aux agents, si elle n'est pas `https://nom:8443` |
+| `CERTMANAGER_TRUSTED_PROXIES` | voir « Derrière Nginx ou un autre proxy » |
+| `CERTMANAGER_MASTER_KEY` | clé maîtresse, si vous ne la voulez pas dans le volume (32 octets en base64) |
+| `TZ` | fuseau horaire, `Europe/Paris` par défaut |
+
+`compose.yaml` ne transmet que la première et la dernière : ajoutez les autres sous `environment`. Ces variables passent
+avant `server.json`. Pour les autres réglages, montez votre propre `server.json` comme indiqué dans `compose.yaml`, avec
+`"data_dir": "/data"`. Pour `http-01`, ajoutez-y `"http01_listen": ":80"` et publiez le port 80.
+
+- **Mettre à jour** : `docker compose pull && docker compose up -d`.
+- **Sauvegarder** : `docker compose stop`, puis
+  `docker compose run --rm --no-deps --user 0 --cap-add DAC_OVERRIDE --entrypoint tar certmanager -C /data -cz . > sauvegarde.tar.gz`,
+  puis `docker compose start`. Ce fichier contient aussi la clé maîtresse : protégez-le.
+- **Mot de passe perdu** : `docker compose stop`, puis `docker compose run --rm certmanager reset-password` (ou
+  `reset-totp`), puis `docker compose start`.
+- `docker compose down -v` efface le volume, donc toutes vos clés.
+
+Pour passer une installation existante dans Docker, arrêtez l'ancien service et ses redémarrages automatiques
+(`sudo systemctl disable --now certserver`), gardez le même nom dans `CERTMANAGER_HOSTNAMES`, puis copiez ses données
+avant le premier démarrage :
+
+```sh
+docker compose create
+sudo docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint sh \
+  -v /var/lib/certmanager:/ancien:ro certmanager -c 'cp -r /ancien/. /data/ && chown -R 10001:10001 /data'
+docker compose up -d
+```
+
+Si votre `server.json` déclare des sources ou des alertes, montez-le aussi, avec `data_dir` changé en `/data`. Les agents
+continuent de fonctionner sans changement si le nom et le port restent les mêmes.
 
 ## 2. Relier une machine
 
@@ -184,10 +233,20 @@ suivre l'appareil (par défaut). Le choix est gardé dans le navigateur : chaque
 
 ## Mettre à jour le serveur
 
-Sauvegardez le dossier de données, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
+Sauvegardez le dossier de données, serveur arrêté, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
 configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour, mais l'onglet
 « SSL Discovery » demande des agents 1.2.0. Pour mettre un agent à jour, lancez `sudo ./certagent install` (sous Windows,
 `certagent.exe install`) avec le nouveau fichier, pris dans « Serveurs », « Télécharger l'agent ». Il reste relié au serveur.
+
+### Passer à la 1.8.0 : la base de données
+
+Depuis la 1.8.0, les données sont dans une base SQLite, `certmanager.db`, au lieu de `certmanager.json` et
+`discovery.json`. Il n'y a rien à installer. Au premier démarrage, le serveur y reprend vos données, les relit pour les
+comparer, puis renomme les anciens fichiers en `.importe`. En cas d'erreur, il ne démarre pas et ne modifie pas ces fichiers.
+
+Pour revenir à la 1.7 : arrêtez le service, déplacez `certmanager.db` ailleurs, retirez `.importe` du nom des deux
+fichiers, puis installez l'ancienne version. Vous retrouvez l'état d'avant la mise à jour : ce qui a changé depuis est
+perdu. Une fois la nouvelle version adoptée, effacez les fichiers `.importe`, car ils contiennent vos clés chiffrées.
 
 ## Réglages de l'agent
 
@@ -210,7 +269,9 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
 
 - Les clés privées des certificats sont chiffrées (AES-256-GCM) avec `master.key`, dans le dossier de données. Pour la
   séparer des données, donnez-la dans la variable `CERTMANAGER_MASTER_KEY`.
-- **Sauvegardez tout le dossier de données, `master.key` compris.** Sans elle, les clés privées sont perdues. Celui qui
+- Les données sont dans `certmanager.db` (SQLite), réservée au serveur tant qu'il tourne. Gardez-la sur un disque local,
+  pas sur un partage réseau.
+- **Sauvegardez tout le dossier de données, `master.key` compris, serveur arrêté.** Sans elle, les clés privées sont perdues. Celui qui
   possède les deux peut tout lire : protégez cette sauvegarde.
 - Les clés de l'autorité interne (`ca-*.key`) et de `server-ca.key` ne sont pas chiffrées : seuls les droits du
   dossier les protègent.
@@ -242,6 +303,9 @@ bloquent alors tout le monde pendant un quart d'heure, et le journal n'indique p
    "trusted_proxies": ["127.0.0.1"]
    ```
 
+   Avec Docker et un proxy installé sur la même machine, c'est en général l'adresse de la passerelle du réseau Docker :
+   le journal de Certmanager l'affiche à la connexion.
+
 N'y mettez que des proxys : une adresse déclarée ici peut se faire passer pour n'importe quel visiteur. Fermez aussi le
 port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtre de Nginx.
 - Mot de passe ou double authentification perdus : voir « Double authentification (TOTP) ».
@@ -255,6 +319,8 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Apache, HAProxy | environnement de test seulement |
 | IIS, Bureau à distance | pas encore testé en conditions réelles |
 | Nginx dans Docker | pas encore testé |
+| Serveur dans Docker | environnement de test seulement (x86-64) |
+| Reprise des données de la 1.7 dans la base | environnement de test seulement, sous Linux |
 | Alertes par e-mail | environnement de test seulement (STARTTLS, TLS) |
 | Active Directory | environnement de test seulement (contrôleur de domaine Samba, LDAPS) |
 | SSL Discovery sous Linux et sur le réseau | environnement de test seulement (Nginx) |
@@ -275,7 +341,7 @@ Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
 
 ## Compiler
 
-Go 1.26 ou plus récent. Les dépendances sont incluses dans `vendor/`.
+Go 1.26 ou plus récent. Les dépendances sont téléchargées par Go à la première compilation.
 
 ```sh
 go test ./...
@@ -291,4 +357,4 @@ d'ouvrir une issue publique.
 
 ## Licence
 
-[MIT](LICENSE). Les bibliothèques dans `vendor/` et la police de l'interface gardent leurs propres licences.
+[MIT](LICENSE). Les bibliothèques et la police de l'interface gardent leurs propres licences.

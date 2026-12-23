@@ -1,0 +1,11 @@
+*
+!cmd
+!internal
+!docker
+!go.mod
+!go.sum
+!build.sh
+!licences.sh
+!LICENSE
+internal/server/agents/linux-*
+internal/server/agents/windows-*

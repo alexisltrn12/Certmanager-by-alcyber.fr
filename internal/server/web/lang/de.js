@@ -536,6 +536,7 @@ loadCatalog({
   "donnez un nom au certificat": "geben Sie dem Zertifikat einen Namen",
   "donnez un nom à la source": "geben Sie der Quelle einen Namen",
   "déchiffrement impossible : la clé maîtresse ne correspond pas": "Entschlüsselung nicht möglich: Der Hauptschlüssel passt nicht",
+  "enregistrement impossible dans la base : {0}": "Speichern in der Datenbank nicht möglich: {0}",
   "e-mail : {0}": "E-Mail: {0}",
   "eab_hmac doit être encodé en base64url": "eab_hmac muss in base64url kodiert sein",
   "et {0} autres adresses sans certificat": "und {0} weitere Adressen ohne Zertifikat",

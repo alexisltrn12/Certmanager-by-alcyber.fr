@@ -2,6 +2,8 @@ package server
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -44,6 +46,10 @@ func TestStore(t *testing.T) {
 	if n := s.View().Agents["1"].Name; n != "ok" {
 		t.Errorf("modification annulée mais visible : %s", n)
 	}
+	if _, err := os.Stat(filepath.Join(dir, dbFile)); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
 	s2, err := OpenStore(dir)
 	if err != nil {
 		t.Fatal(err)

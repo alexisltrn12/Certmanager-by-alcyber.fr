@@ -536,6 +536,7 @@ loadCatalog({
   "donnez un nom au certificat": "give the certificate a name",
   "donnez un nom à la source": "give the source a name",
   "déchiffrement impossible : la clé maîtresse ne correspond pas": "could not decrypt: the master key does not match",
+  "enregistrement impossible dans la base : {0}": "could not save to the database: {0}",
   "e-mail : {0}": "email: {0}",
   "eab_hmac doit être encodé en base64url": "eab_hmac must be base64url-encoded",
   "et {0} autres adresses sans certificat": "and {0} more addresses without a certificate",

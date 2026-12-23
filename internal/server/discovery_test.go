@@ -7,8 +7,6 @@ import (
 	"io"
 	"net"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -113,15 +111,17 @@ func TestDiscovery(t *testing.T) {
 	if n, _ = view(); n["pending"] != true || request() != 2 {
 		t.Error("nouvelle analyse non demandée")
 	}
-	if openDiscovery(s.cfg.DataDir).request("n") != 2 {
+	if openDiscovery(s.store.conn).request("n") != 2 {
 		t.Error("inventaire perdu au redémarrage")
 	}
 	c.call("DELETE", "/api/agents/n", nil)
 	if s.disco.data.Agents["n"] != nil {
 		t.Error("inventaire gardé après le retrait du serveur")
 	}
-	os.WriteFile(filepath.Join(s.cfg.DataDir, discoveryFile), []byte("{"), 0o600)
-	if openDiscovery(s.cfg.DataDir).request("n") != 1 {
+	if _, err := s.store.conn.Exec("UPDATE discovery SET data = '{'"); err != nil {
+		t.Fatal(err)
+	}
+	if openDiscovery(s.store.conn).request("n") != 1 {
 		t.Error("un inventaire illisible doit repartir de zéro")
 	}
 	if r := httptest.NewRecorder(); true {

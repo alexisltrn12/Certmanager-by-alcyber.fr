@@ -1,0 +1,4 @@
+{
+  "listen": ":8443",
+  "data_dir": "/data"
+}

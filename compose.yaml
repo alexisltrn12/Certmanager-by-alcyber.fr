@@ -1,0 +1,25 @@
+services:
+  certmanager:
+    image: ghcr.io/alexisltrn12/certmanager:latest
+    # Pour construire l'image vous-même, remplacez la ligne « image » par :
+    # build: .
+    restart: unless-stopped
+    environment:
+      # Le nom ou l'adresse IP que vos machines utiliseront pour joindre ce serveur.
+      CERTMANAGER_HOSTNAMES: ${CERTMANAGER_HOSTNAMES:?indiquez le nom ou l'adresse IP du serveur dans le fichier .env}
+      TZ: ${TZ:-Europe/Paris}
+    ports:
+      - "8443:8443"
+    volumes:
+      - donnees:/data
+      # Pour vos propres réglages (sources, alertes…), avec "data_dir": "/data" :
+      # - ./server.json:/etc/certmanager/server.json:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  donnees:

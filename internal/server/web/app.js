@@ -285,27 +285,46 @@ function dlgExport(c) {
   const hint = h("p", { class: "muted" });
   const pfx = h("div", { class: "two" }, field("Mot de passe du fichier PFX", "password", { type: "password", autocomplete: "new-password" }, "8 caractères au minimum. Il sera demandé à l'import."),
     field("Encore une fois", "again", { type: "password", autocomplete: "new-password" }));
+  const keep = h("label", { class: "check" }, h("input", { type: "checkbox", name: "keep" }), S.pfxDefault ? "En faire le nouveau mot de passe par défaut" : "Garder comme mot de passe par défaut pour les prochains PFX");
+  const which = select("Mot de passe du fichier PFX", "which", [["default", "Mot de passe par défaut"], ["new", "En créer un autre"]], { onchange: () => sync() });
+  if (!S.pfxDefault) which.lastChild.value = "new";
   const mine = h("div", null, confirmField());
   const fmt = select("Format", "format", exportFormats, { onchange: () => sync() });
   function sync() {
-    const v = fmt.lastChild.value, isPfx = v.startsWith("pfx");
+    const v = fmt.lastChild.value, isPfx = v.startsWith("pfx"), own = isPfx && which.lastChild.value === "new";
     hint.textContent = exportHints[v];
-    pfx.hidden = !isPfx;
+    which.hidden = !isPfx || !S.pfxDefault;
+    pfx.hidden = keep.hidden = !own;
     mine.hidden = v === "public";
-    pfx.querySelectorAll("input").forEach((i) => { i.required = isPfx; });
+    pfx.querySelectorAll("input").forEach((i) => { i.required = own; });
     mine.querySelector("input").required = v !== "public";
   }
-  const d = openDialog(`Exporter ${c.name}`, form([fmt, hint, pfx, mine], "Télécharger", async (f) => {
+  const d = openDialog(`Exporter ${c.name}`, form([fmt, hint, which, pfx, keep, mine], "Télécharger", async (f) => {
     const format = f.get("format"), name = safeName(c.name);
     if (format === "public") download(name + ".crt", c.current.pem);
     else {
-      if (format.startsWith("pfx") && f.get("password") !== f.get("again")) throw new Error("Les deux mots de passe du fichier sont différents.");
-      const x = await api("POST", `/api/certs/${c.id}/export`, { format, password: f.get("password"), confirm: f.get("confirm") });
+      const own = format.startsWith("pfx") && f.get("which") === "new";
+      if (own && f.get("password") !== f.get("again")) throw new Error("Les deux mots de passe du fichier sont différents.");
+      const x = await api("POST", `/api/certs/${c.id}/export`, { format, password: own ? f.get("password") : "", useDefault: !own, saveDefault: own && f.has("keep"), confirm: f.get("confirm") });
       download(name + x.ext, fromB64(x.data), "application/octet-stream");
     }
     d.close(); toast("Certificat exporté"); await refresh();
   }));
   sync();
+}
+
+function dlgPfxPassword() {
+  const d = openDialog("Mot de passe PFX par défaut", form([
+    h("p", { class: "muted" }, "Il sera proposé à chaque export PFX. Il est chiffré ici et ne sera plus affiché : notez-le dans votre gestionnaire de mots de passe."),
+    S.pfxDefault && h("p", { class: "muted" }, "Les fichiers déjà exportés gardent l'ancien mot de passe."),
+    h("div", { class: "two" }, field("Mot de passe", "password", { type: "password", required: true, minlength: 8, autocomplete: "new-password" }, "8 caractères au minimum."),
+      field("Encore une fois", "again", { type: "password", required: true, autocomplete: "new-password" })),
+    confirmField(),
+  ], "Enregistrer", async (f) => {
+    if (f.get("password") !== f.get("again")) throw new Error("Les deux mots de passe sont différents.");
+    await api("POST", "/api/pfx-password", { password: f.get("password"), confirm: f.get("confirm") });
+    await refresh(); d.close(); toast("Mot de passe PFX par défaut enregistré");
+  }));
 }
 
 // ---- Serveurs ----
@@ -637,6 +656,11 @@ function pageSettings() {
           await api("DELETE", "/api/ldap"); toast("Annuaire désactivé");
           if (wasLDAP) { S = null; renderLogin(); } else await refresh();
         }) }, "Désactiver")),
+      h("h2", null, "Export PFX"),
+      h("p", null, S.pfxDefault ? "Un mot de passe par défaut est proposé à chaque export PFX." : "Définissez un mot de passe par défaut pour ne plus en saisir un à chaque export PFX."),
+      h("div", { class: "actions" },
+        h("button", { class: S.pfxDefault ? "btn" : "btn main", onclick: dlgPfxPassword }, S.pfxDefault ? "Changer le mot de passe PFX" : "Définir le mot de passe PFX"),
+        S.pfxDefault && h("button", { class: "btn danger", onclick: () => confirmDialog("Supprimer le mot de passe PFX par défaut", "Il faudra en saisir un à chaque export. Les fichiers déjà exportés gardent le leur.", "Supprimer", async () => { await api("DELETE", "/api/pfx-password"); toast("Mot de passe PFX supprimé"); await refresh(); }) }, "Supprimer")),
       h("h2", null, "Mot de passe administrateur local"), pw)),
   ];
 }

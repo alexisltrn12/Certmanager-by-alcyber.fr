@@ -134,6 +134,52 @@ func TestExport(t *testing.T) {
 	}
 }
 
+func TestPFXDefault(t *testing.T) {
+	s, c := newTest(t)
+	ca, caKey, _ := pki.NewCA("Test")
+	key, _ := pki.NewKey("ecdsa")
+	leaf, _ := pki.Sign(ca, caKey, key.Public(), []string{"www.exemple.fr"}, 90)
+	kp, _ := pki.KeyPEM(key)
+	_, out := c.call("POST", "/api/certs/import", map[string]any{"pem": pki.CertPEM(leaf), "key": kp})
+	path := "/api/certs/" + out["id"].(string) + "/export"
+	opens := func(in map[string]any, pw string) {
+		t.Helper()
+		in["format"], in["confirm"] = "pfx", testPw
+		code, out := c.call("POST", path, in)
+		if code != 200 {
+			t.Fatal(out)
+		}
+		b, _ := base64.StdEncoding.DecodeString(out["data"].(string))
+		if _, err := pki.ParsePFX(b, pw); err != nil {
+			t.Errorf("%v : %v", in, err)
+		}
+	}
+	refused := func(p string, in map[string]any) {
+		t.Helper()
+		if code, _ := c.call("POST", p, in); code == 200 {
+			t.Errorf("accepté : %v", in)
+		}
+	}
+	refused(path, map[string]any{"format": "pfx", "useDefault": true, "confirm": testPw}) // pas encore défini
+	refused("/api/pfx-password", map[string]any{"password": "par-defaut-1"})
+	refused("/api/pfx-password", map[string]any{"password": "court", "confirm": testPw})
+	if code, out := c.call("POST", "/api/pfx-password", map[string]any{"password": "par-defaut-1", "confirm": testPw}); code != 200 {
+		t.Fatal(out)
+	}
+	refused(path, map[string]any{"format": "pfx", "useDefault": true})
+	opens(map[string]any{"useDefault": true}, "par-defaut-1")
+	opens(map[string]any{"password": "ponctuel-1"}, "ponctuel-1")
+	opens(map[string]any{"useDefault": true}, "par-defaut-1") // l'autre n'a rien changé
+	opens(map[string]any{"password": "par-defaut-2", "saveDefault": true}, "par-defaut-2")
+	opens(map[string]any{"useDefault": true}, "par-defaut-2")
+	_, st := c.call("GET", "/api/state", nil)
+	if st["pfxDefault"] != true || strings.Contains(string(must(json.Marshal(st)))+string(s.store.raw), "par-defaut-") {
+		t.Error("mot de passe par défaut absent de l'état, ou visible en clair")
+	}
+	c.call("DELETE", "/api/pfx-password", nil)
+	refused(path, map[string]any{"format": "pfx", "useDefault": true, "confirm": testPw})
+}
+
 // fakeSMTP accepte un message par connexion, avec STARTTLS et AUTH LOGIN comme Exchange.
 func fakeSMTP(t *testing.T, cert tls.Certificate, implicit bool) (port int, got chan string) {
 	l, err := net.Listen("tcp", "127.0.0.1:0")

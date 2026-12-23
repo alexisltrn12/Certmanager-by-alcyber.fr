@@ -133,6 +133,10 @@ Ouvrez le certificat, puis « Exporter » : PFX, ZIP (certificat, chaîne et cl�
 certificat sans clé. Votre mot de passe est redemandé dès que la clé privée est incluse, et l'export est noté dans le
 journal avec le nom du compte. Hors PFX, la clé n'est pas chiffrée dans le fichier : effacez-le après usage.
 
+Un mot de passe PFX par défaut se définit dans « Réglages », ou en cochant la case à l'export. Chaque export PFX propose
+ensuite ce mot de passe ou un autre. Il est chiffré et n'est plus affiché. Il ne change ni les fichiers déjà exportés,
+ni les fichiers PKCS#12 écrits par les agents (`p12_password`).
+
 ## Mettre à jour le serveur
 
 Sauvegardez le dossier de données, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la

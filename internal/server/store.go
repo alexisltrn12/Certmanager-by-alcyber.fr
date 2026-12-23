@@ -124,6 +124,7 @@ type DB struct {
 	Issuers      []ManagedIssuer         `json:"issuers"`
 	Mail         *MailSettings           `json:"mail,omitempty"`
 	LDAP         *LDAPSettings           `json:"ldap,omitempty"`
+	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }
 
 // Store garde l'état dans un fichier JSON, réécrit de façon atomique.

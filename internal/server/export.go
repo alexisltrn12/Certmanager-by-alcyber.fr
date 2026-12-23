@@ -12,7 +12,10 @@ import (
 // certExport remet le certificat en service avec sa clé privée.
 // Le mot de passe du compte est redemandé : une session laissée ouverte ne suffit pas.
 func (s *Server) certExport(_ http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct{ Format, Password, Confirm string }
+	var in struct {
+		Format, Password, Confirm string
+		UseDefault, SaveDefault   bool // mot de passe PFX par défaut : l'utiliser, ou garder celui-ci
+	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
@@ -27,8 +30,12 @@ func (s *Server) certExport(_ http.ResponseWriter, r *http.Request) (any, error)
 	label, ext := "", ""
 	switch in.Format {
 	case "pfx", "pfx-legacy":
-		if len([]rune(in.Password)) < 8 {
-			return nil, bad("le mot de passe du fichier PFX doit compter au moins 8 caractères")
+		if in.UseDefault {
+			if s.store.View().PFXPassEnc == "" {
+				return nil, bad("aucun mot de passe PFX par défaut n'est défini")
+			}
+		} else if err := checkPFXPassword(in.Password); err != nil {
+			return nil, err
 		}
 		label, ext = "PFX", ".pfx"
 	case "pem":
@@ -53,13 +60,64 @@ func (s *Server) certExport(_ http.ResponseWriter, r *http.Request) (any, error)
 		out, err = zipFiles([][2]string{{"certificat.crt", v.LeafPEM}, {"chaine.crt", v.ChainPEM},
 			{"certificat-et-chaine.crt", v.LeafPEM + v.ChainPEM}, {"cle-privee.key", key}})
 	default:
+		if in.UseDefault {
+			if in.Password, err = s.store.Unseal(s.store.View().PFXPassEnc, pfxLabel); err != nil {
+				return nil, err
+			}
+		}
 		out, err = exportPFX(v, key, in.Password, in.Format == "pfx-legacy")
 	}
 	if err != nil {
 		return nil, err
 	}
 	s.event("warn", "Clé privée de %s exportée (%s) par %s depuis %s", c.Name, label, s.who(r), clientIP(r))
+	if label == "PFX" && in.SaveDefault && !in.UseDefault {
+		if err := s.setPFXPassword(r, in.Password); err != nil {
+			return nil, err
+		}
+	}
 	return map[string]any{"ext": ext, "data": out}, nil // []byte : base64 en JSON
+}
+
+const pfxLabel = "pfx-default"
+
+func checkPFXPassword(p string) error {
+	if len([]rune(p)) < 8 {
+		return bad("le mot de passe du fichier PFX doit compter au moins 8 caractères")
+	}
+	return nil
+}
+
+func (s *Server) setPFXPassword(r *http.Request, p string) error {
+	enc := s.store.Seal(p, pfxLabel)
+	if err := s.store.Update(func(d *DB) error { d.PFXPassEnc = enc; return nil }); err != nil {
+		return err
+	}
+	s.event("warn", "Mot de passe PFX par défaut défini par %s", s.who(r))
+	return nil
+}
+
+func (s *Server) pfxPasswordSave(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct{ Password, Confirm string }
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if err := checkPFXPassword(in.Password); err != nil {
+		return nil, err
+	}
+	// Qui choisit ce mot de passe peut ouvrir les prochains fichiers PFX.
+	if err := s.confirm(r, in.Confirm); err != nil {
+		return nil, err
+	}
+	return nil, s.setPFXPassword(r, in.Password)
+}
+
+func (s *Server) pfxPasswordDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if err := s.store.Update(func(d *DB) error { d.PFXPassEnc = ""; return nil }); err != nil {
+		return nil, err
+	}
+	s.event("warn", "Mot de passe PFX par défaut supprimé par %s", s.who(r))
+	return nil, nil
 }
 
 func exportPFX(v *Version, key, password string, legacy bool) ([]byte, error) {

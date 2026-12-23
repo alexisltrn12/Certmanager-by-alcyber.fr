@@ -94,6 +94,8 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/deployments/{id}/redeploy", s.deployAgain)
 	admin("DELETE /api/deployments/{id}", s.deployDelete)
 	admin("POST /api/certs/{id}/export", s.certExport)
+	admin("POST /api/pfx-password", s.pfxPasswordSave)
+	admin("DELETE /api/pfx-password", s.pfxPasswordDelete)
 	admin("POST /api/alerts/test", s.alertTest)
 	admin("POST /api/mail", s.mailSave)
 	admin("DELETE /api/mail", s.mailDelete)
@@ -434,7 +436,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	out := map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
 		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
-		"mail": s.mailView(), "ldap": s.ldapView(), "login": me.login, "now": time.Now().UTC()}
+		"mail": s.mailView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "now": time.Now().UTC()}
 	if r.URL.Query().Has("discovery") { // liste parfois longue : seulement quand l'onglet est ouvert
 		out["discovery"] = s.discoveryView(db)
 	}

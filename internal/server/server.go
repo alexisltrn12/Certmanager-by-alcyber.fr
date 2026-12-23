@@ -346,6 +346,9 @@ func (s *Server) startIssue(id string) bool {
 			}
 			return nil
 		})
+		if next.IsZero() { // supprimé pendant la demande
+			return
+		}
 		s.event("error", "Échec de l'émission de %s : %v. Prochain essai le %s", c.Name, err, next.Local().Format("02/01 à 15:04"))
 	}()
 	return true

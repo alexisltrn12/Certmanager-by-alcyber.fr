@@ -95,6 +95,9 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/certs/{id}/renew", s.certRenew)
 	admin("POST /api/certs/{id}/settings", s.certSettings)
 	admin("DELETE /api/certs/{id}", s.certDelete)
+	admin("POST /api/trash/{id}/restore", s.trashRestore)
+	admin("DELETE /api/trash/{id}", s.trashDelete)
+	admin("DELETE /api/trash", s.trashEmpty)
 	admin("POST /api/cloudflare", s.cloudflareAdd)
 	admin("POST /api/cloudflare/token", s.cloudflareToken)
 	admin("POST /api/cloudflare/delete", s.cloudflareDelete)
@@ -496,7 +499,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if len(ev) > 200 {
 		ev = ev[:200]
 	}
-	out := map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
+	out := map[string]any{"certs": certs, "trash": db.trashView(), "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
 		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
 		"mail": s.mailView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "totp": s.totpView(db),
 		"agentFiles": s.agentFiles(), "now": time.Now().UTC()}
@@ -571,10 +574,8 @@ func (s *Server) createCert(c *Certificate) error {
 	}
 	c.ID, c.CreatedAt = newID(), time.Now().UTC()
 	return s.store.Update(func(d *DB) error {
-		for _, x := range d.Certificates {
-			if strings.EqualFold(x.Name, c.Name) {
-				return bad("un certificat porte déjà le nom %q", c.Name)
-			}
+		if d.nameTaken(c.Name) {
+			return bad("un certificat porte déjà le nom %q", c.Name)
 		}
 		d.Certificates[c.ID] = c
 		return nil
@@ -752,28 +753,6 @@ func (s *Server) certSettings(_ http.ResponseWriter, r *http.Request) (any, erro
 	})
 	if err == nil {
 		s.event("info", "Réglages de renouvellement modifiés pour %s", name)
-	}
-	return nil, err
-}
-
-func (s *Server) certDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
-	id, name := r.PathValue("id"), ""
-	err := s.store.Update(func(d *DB) error {
-		c := d.Certificates[id]
-		if c == nil {
-			return errNotFound
-		}
-		for _, x := range d.Deployments {
-			if x.CertID == id {
-				return bad("ce certificat est encore déployé : retirez d'abord ses déploiements")
-			}
-		}
-		name = c.Name
-		delete(d.Certificates, id)
-		return nil
-	})
-	if err == nil {
-		s.event("warn", "Certificat %s supprimé", name)
 	}
 	return nil, err
 }

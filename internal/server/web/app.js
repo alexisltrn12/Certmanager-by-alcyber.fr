@@ -45,6 +45,7 @@ const ICONS = {
   look: "M12 3a9 9 0 1 0 0 18c2 0 2-1.5 1.5-2.5c-.6-1.5.3-2.5 2-2.5H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10M7.5 12h.1M9.5 7.8h.1M14.5 7.8h.1",
   sun: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
   moon: "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z",
+  trash: "M4 6.5h16M9 6.5V3.5h6v3M6 6.5l1 14h10l1-14M10 10.5v6M14 10.5v6",
   out: "M10 4H4v16h6M9.5 12H20M16 8l4 4-4 4",
   search: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13M15.2 15.2L20.5 20.5",
   plus: "M12 5v14M5 12h14", arrow: "M4 12h16M14 6l6 6-6 6", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
@@ -366,7 +367,7 @@ function dlgCert(id) {
     v && h("div", { class: "stack section" }, h("h3", null, T`Installé sur`),
       deps.length ? h("ul", { class: "list" }, deps.map((x) => deployItem(x, false))) : h("p", { class: "muted" }, T`Aucun serveur pour l'instant.`)),
     h("div", { class: "foot" },
-      act(T`Supprimer`, () => { d.close(); confirmDialog(T`Supprimer le certificat`, T`${c.name} et sa clé privée seront effacés de ce serveur, sans retour possible.`, T`Supprimer`, async () => { await api("DELETE", `/api/certs/${id}`); toast(T`Certificat supprimé`); await refresh(); }); }, "danger"),
+      act(T`Supprimer`, () => { d.close(); confirmDialog(T`Supprimer le certificat`, T`${c.name} ira dans la corbeille des certificats, dans « Réglages ». Vous pourrez l'y restaurer, mais il ne sera plus renouvelé d'ici là.`, T`Mettre à la corbeille`, async () => { await api("DELETE", `/api/certs/${id}`); toast(T`Certificat mis à la corbeille`); await refresh(); }); }, "danger"),
       v && act(T`Exporter`, () => { d.close(); dlgExport(c); }),
       c.source === "import" && act(T`Importer la nouvelle version`, () => { d.close(); dlgImport(c); }),
       c.source === "csr" && !c.csr && act(T`Créer la CSR de renouvellement`, async () => { await api("POST", `/api/certs/${id}/renew`); await refresh(); d.close(); dlgCert(id); }),
@@ -903,6 +904,26 @@ const langChoice = () => h("fieldset", { class: "choices", "aria-label": T`Langu
     toast(T`Ce navigateur ne garde pas les réglages : la langue ne peut pas être changée`);
   } }), t)));
 
+function trashSection() {
+  const act = (fn) => async (e) => {
+    e.target.disabled = true;
+    try { await fn(); } catch (x) { toast(x.message); }
+    e.target.disabled = false;
+  };
+  const when = (c) => !c.notAfter ? T`Supprimé le ${fmtDate(c.deletedAt)}`
+    : new Date(c.notAfter) < new Date(S.now) ? T`Supprimé le ${fmtDate(c.deletedAt)}, expiré depuis le ${fmtDate(c.notAfter)}` : T`Supprimé le ${fmtDate(c.deletedAt)}, expire le ${fmtDate(c.notAfter)}`;
+  if (!S.trash.length) return h("p", null, T`La corbeille est vide. Un certificat supprimé arrive ici, d'où vous pouvez le restaurer.`);
+  return [
+    h("p", null, T`Les certificats supprimés restent ici, avec leur clé privée, jusqu'à ce que vous les effaciez. Ils ne sont plus renouvelés.`),
+    h("ul", { class: "list" }, S.trash.map((c) => h("li", null,
+      h("div", { class: "grow" }, h("b", null, c.name), h("p", null, c.domains.join(", ")), h("p", null, when(c))),
+      h("div", { class: "actions" },
+        h("button", { class: "btn", onclick: act(async () => { const r = await api("POST", `/api/trash/${c.id}/restore`); toast(r.renamed ? T`Certificat restauré sous le nom ${r.name}` : T`Certificat restauré`); await refresh(); }) }, T`Restaurer`),
+        h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer définitivement`, T`${c.name} et sa clé privée seront effacés de ce serveur, sans retour possible.`, T`Supprimer définitivement`, async () => { await api("DELETE", `/api/trash/${c.id}`); toast(T`Certificat supprimé`); await refresh(); }) }, T`Supprimer définitivement`))))),
+    h("div", { class: "actions" }, h("button", { class: "btn danger", onclick: () => confirmDialog(T`Vider la corbeille`, T`Tous les certificats de la corbeille et leurs clés privées seront effacés de ce serveur, sans retour possible.`, T`Vider la corbeille`, async () => { await api("DELETE", "/api/trash"); toast(T`Corbeille vidée`); await refresh(); }) }, T`Vider la corbeille`)),
+  ];
+}
+
 // on : true ou false affiche l'état du réglage, null ne l'affiche pas.
 const card = (name, title, cls, on, ...body) => h("section", { class: "sheet card " + cls },
   h("div", { class: "who" }, tile(name), h("h2", null, title), on != null && h("span", { class: "pill " + (on ? "good" : "muted") }, on ? T`Activé` : T`Désactivé`)), body);
@@ -934,6 +955,7 @@ function pageSettings() {
             h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
         h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
         h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgCloudflare }, icon("plus"), T`Ajouter Cloudflare`))),
+      card("trash", T`Corbeille des certificats`, "wide", null, trashSection()),
       card("mail", T`Notifications`, "", S.alerts,
         h("p", null, S.mail ? (S.mail.successes ? T`Les échecs, les expirations proches, les renouvellements et les installations réussis sont envoyés à ${S.mail.to}.` : T`Les échecs et les expirations proches sont envoyés à ${S.mail.to}.`) : T`Recevez un e-mail en cas d'échec ou d'expiration proche.`),
         S.mail?.fromFile && h("p", null, T`Ce réglage vient de server.json. S'il est modifié ici, c'est celui d'ici qui compte.`),

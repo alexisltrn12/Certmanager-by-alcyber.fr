@@ -218,6 +218,16 @@ Un mot de passe PFX par défaut se définit dans « Réglages », ou en cochant 
 ensuite ce mot de passe ou un autre. Il est chiffré et n'est plus affiché. Il ne change ni les fichiers déjà exportés,
 ni les fichiers PKCS#12 écrits par les agents (`p12_password`).
 
+## Corbeille des certificats
+
+Un certificat supprimé va dans « Réglages », puis « Corbeille des certificats », avec sa clé privée. Tant qu'il y est, il
+n'est plus renouvelé et n'envoie plus d'alerte d'expiration. Vous pouvez le restaurer, le supprimer définitivement ou
+vider toute la corbeille : rien ne s'efface tout seul. Un certificat encore installé sur un serveur ne peut pas être
+supprimé : retirez d'abord ses déploiements.
+
+Si son nom a été repris entre-temps, le certificat revient sous un nom proche, comme `www.exemple.fr (2)`. Revenir à une
+version antérieure à la 1.11 vide la corbeille.
+
 ## Langue de l'interface
 
 Français, anglais, espagnol, italien, portugais ou allemand. L'interface suit la langue du navigateur ; changez-la sur la

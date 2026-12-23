@@ -129,6 +129,7 @@ type Event struct {
 type DB struct {
 	AdminHash    string                  `json:"adminHash"`
 	Certificates map[string]*Certificate `json:"certificates"`
+	Trash        map[string]*Trashed     `json:"trash,omitempty"`
 	Agents       map[string]*Agent       `json:"agents"`
 	Deployments  map[string]*Deployment  `json:"deployments"`
 	Tokens       []Token                 `json:"tokens"`
@@ -162,6 +163,9 @@ func decodeDB(raw []byte) (*DB, error) {
 	}
 	if db.Certificates == nil {
 		db.Certificates = map[string]*Certificate{}
+	}
+	if db.Trash == nil {
+		db.Trash = map[string]*Trashed{}
 	}
 	if db.Agents == nil {
 		db.Agents = map[string]*Agent{}

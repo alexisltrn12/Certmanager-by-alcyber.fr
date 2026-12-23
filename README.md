@@ -235,8 +235,20 @@ suivre l'appareil (par défaut). Le choix est gardé dans le navigateur : chaque
 
 Sauvegardez le dossier de données, serveur arrêté, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
 configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour, mais l'onglet
-« SSL Discovery » demande des agents 1.2.0. Pour mettre un agent à jour, lancez `sudo ./certagent install` (sous Windows,
-`certagent.exe install`) avec le nouveau fichier, pris dans « Serveurs », « Télécharger l'agent ». Il reste relié au serveur.
+« SSL Discovery » demande des agents 1.2.0.
+
+### Mettre à jour les agents
+
+Le serveur contient les agents de sa propre version. Mettez-le donc à jour d'abord, puis, dans « Serveurs », cliquez sur
+« Mettre à jour » pour une machine, ou sur « Mettre à jour … agents » pour toutes.
+
+- **Agents 1.9.0 ou plus récents** : l'agent s'en charge en une minute environ, et reste relié. Il n'accepte qu'une version
+  plus récente que la sienne et signée par l'auteur du projet : un serveur central piraté ne peut pas lui faire installer
+  autre chose. Il essaie la nouvelle version avant de l'installer, puis revient seul à l'ancienne si elle ne démarre pas ou
+  ne joint pas le serveur. L'échec s'affiche dans « Serveurs » et déclenche une alerte.
+- **Agents plus anciens** : le bouton donne une commande à lancer une dernière fois sur la machine.
+
+À la main, `sudo ./certagent install` (sous Windows, `certagent.exe install`) avec le nouveau fichier fonctionne toujours.
 
 ### Passer à la 1.8.0 : la base de données
 
@@ -326,6 +338,8 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | SSL Discovery sous Linux et sur le réseau | environnement de test seulement (Nginx) |
 | SSL Discovery sous Windows | pas encore testé sur une vraie machine |
 | OpenLDAP | environnement de test seulement |
+| Mise à jour des agents depuis l'interface | environnement de test seulement (Linux avec systemd), retour arrière compris |
+| Mise à jour des agents sous Windows | pas encore testée sur une vraie machine |
 | Double authentification (TOTP) | environnement de test seulement |
 | Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
@@ -349,6 +363,19 @@ go test ./...
 ```
 
 `build.sh` place les agents dans `certserver`. Compilé autrement, le serveur ne propose que le lien vers GitHub.
+
+### Signer les agents
+
+Sans signature, les agents compilés s'installent, mais pas depuis le bouton « Mettre à jour ». Pour signer les vôtres :
+
+1. Créez une clé sans phrase secrète, hors du dépôt : `ssh-keygen -t ed25519 -f certmanager-signature`.
+2. Mettez la ligne de `certmanager-signature.pub` dans `internal/signing/release.pub`. Plusieurs clés sont acceptées, pour
+   pouvoir en changer : les agents déjà installés doivent d'abord recevoir une version qui connaît la nouvelle.
+3. Donnez la clé privée à `build.sh` dans la variable `CERTMANAGER_SIGNING_KEY`. Pour GitHub Actions, c'est un secret du
+   dépôt, du même nom.
+
+Celui qui possède cette clé, ou qui peut modifier le dépôt et y publier une version, peut installer un programme sur toutes
+les machines : ne la mettez jamais sur le serveur central, et protégez le compte GitHub par une double authentification.
 
 ## Contribuer
 

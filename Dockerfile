@@ -4,7 +4,8 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN ./build.sh && ./licences.sh /out/licences && mkdir -p /out/data
+# La clé de signature n'est donnée qu'à la publication ; elle ne reste dans aucune couche de l'image.
+RUN --mount=type=secret,id=signing_key CERTMANAGER_SIGNING_KEY="$(cat /run/secrets/signing_key 2>/dev/null || true)" ./build.sh && ./licences.sh /out/licences && mkdir -p /out/data
 
 # Alpine plutôt qu'une image vide : les scripts dns_hook et les sources « command » ont besoin d'un shell.
 FROM alpine:3.24

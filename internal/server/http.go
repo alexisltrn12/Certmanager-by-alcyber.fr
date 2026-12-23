@@ -100,6 +100,7 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/cloudflare/delete", s.cloudflareDelete)
 	admin("POST /api/tokens", s.tokenCreate)
 	admin("DELETE /api/agents/{id}", s.agentDelete)
+	admin("POST /api/agents/update", s.agentUpdate)
 	admin("POST /api/deployments", s.deployCreate)
 	admin("POST /api/deployments/{id}/redeploy", s.deployAgain)
 	admin("DELETE /api/deployments/{id}", s.deployDelete)
@@ -117,6 +118,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
 	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
 	mux.HandleFunc("POST /agent/v1/sync", reply(s.agent(s.agentSync)))
+	mux.HandleFunc("GET /agent/v1/check", reply(s.agent(func(*Agent, *http.Request) (any, error) { return nil, nil })))
 	mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
 	mux.HandleFunc("POST /agent/v1/deployments/{id}/report", reply(s.agent(s.agentReport)))
 	mux.HandleFunc("POST /agent/v1/discovery", reply(s.agent(s.agentDiscovery)))
@@ -448,6 +450,9 @@ type agentView struct {
 	Hooks    []string  `json:"hooks"`
 	LastSeen time.Time `json:"lastSeen"`
 	Online   bool      `json:"online"`
+	// Nouvelle version : « auto » si l'agent sait l'installer seul, « manual » sinon, vide s'il est à jour.
+	Upgrade string       `json:"upgrade"`
+	Update  *AgentUpdate `json:"update"`
 }
 
 type issuerView struct {
@@ -474,7 +479,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		certs = append(certs, cv)
 	}
 	for _, a := range db.Agents {
-		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor})
+		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor, upgrade(a), a.Update})
 	}
 	for _, d := range db.Deployments {
 		deps = append(deps, d)
@@ -494,7 +499,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	out := map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
 		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
 		"mail": s.mailView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "totp": s.totpView(db),
-		"agentFiles": agentFiles(), "now": time.Now().UTC()}
+		"agentFiles": s.agentFiles(), "now": time.Now().UTC()}
 	if r.URL.Query().Has("discovery") { // liste parfois longue : seulement quand l'onglet est ouvert
 		out["discovery"] = s.discoveryView(db)
 	}
@@ -1004,6 +1009,7 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		in.Hooks[i] = clip(h, 200)
 	}
 	back := false
+	var done *AgentUpdate
 	if err := s.store.Update(func(d *DB) error {
 		x := d.Agents[a.ID]
 		if x == nil {
@@ -1011,6 +1017,7 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		}
 		back = x.OfflineAlert
 		x.LastSeen, x.Version, x.Hooks, x.OfflineAlert = time.Now().UTC(), in.Version, in.Hooks, false
+		done = x.updated(in.UpdateFailure)
 		return nil
 	}); err != nil {
 		return nil, err
@@ -1018,8 +1025,13 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 	if back {
 		s.event("info", "Le serveur %s répond de nouveau", a.Name)
 	}
+	if done != nil && done.Failed {
+		s.event("error", "Échec de la mise à jour de l'agent de %s : %s", a.Name, done.Message)
+	} else if done != nil {
+		s.event("info", "Agent de %s mis à jour en version %s", a.Name, in.Version)
+	}
 	db := s.store.View()
-	out := proto.SyncResponse{Deployments: []proto.Deployment{}, Discover: s.disco.request(a.ID)}
+	out := proto.SyncResponse{Deployments: []proto.Deployment{}, Discover: s.disco.request(a.ID), Update: offer(db.Agents[a.ID])}
 	for _, d := range db.Deployments {
 		c := db.Certificates[d.CertID]
 		if d.AgentID != a.ID || c == nil || c.Current() == nil {

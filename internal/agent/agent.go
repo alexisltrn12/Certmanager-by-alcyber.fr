@@ -51,6 +51,7 @@ type Config struct {
 	DiscoveryPaths []string `json:"discovery_paths,omitempty"`
 
 	dir         string
+	bin         string // programme du service ; vide si l'agent ne doit pas se mettre à jour
 	scanRequest int
 	nextScan    time.Time
 }
@@ -253,19 +254,29 @@ type applied struct {
 
 const retryAfter = time.Hour
 
+// EnableUpdates autorise l'agent à remplacer bin, le programme du service.
+func (c *Config) EnableUpdates(bin string) { c.bin = bin }
+
 func (c *Config) Run(ctx context.Context, once bool) error {
 	cli, err := c.httpClient()
 	if err != nil {
 		return err
 	}
 	log.Printf("Agent %s démarré, serveur %s", proto.AgentVersion, c.Server)
+	started := time.Now()
 	for {
 		err := c.pass(ctx, cli)
 		if once {
 			return err
 		}
+		if errors.Is(err, ErrRestart) {
+			return ErrRestart
+		}
 		if err != nil && ctx.Err() == nil {
 			log.Printf("Synchronisation impossible : %v", err)
+		}
+		if err := c.trialOver(started); err != nil {
+			return err
 		}
 		select {
 		case <-ctx.Done():
@@ -282,9 +293,10 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 	}
 	slices.Sort(hooks)
 	var sync proto.SyncResponse
-	if err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks}, &sync); err != nil {
+	if err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus()}, &sync); err != nil {
 		return err
 	}
+	c.confirmUpdate()
 	statePath := filepath.Join(c.dir, "state.json")
 	state := map[string]applied{}
 	if b, err := os.ReadFile(statePath); err == nil {
@@ -335,6 +347,9 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 	// En dernier : l'analyse ne retarde jamais une installation.
 	if err := c.discovery(ctx, cli, sync.Discover); err != nil {
 		errs = append(errs, fmt.Errorf("SSL Discovery : %w", err))
+	}
+	if err := c.update(ctx, cli, sync.Update); err != nil {
+		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
 }

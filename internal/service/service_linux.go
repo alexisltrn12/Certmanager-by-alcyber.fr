@@ -11,6 +11,9 @@ import (
 	"syscall"
 )
 
+// Bin est le programme lancé par le service.
+func (s Service) Bin() string { return "/usr/local/bin/" + s.Name }
+
 func (s Service) unitPath() string { return "/etc/systemd/system/" + s.Name + ".service" }
 
 func (s Service) unit(bin string) string {
@@ -42,7 +45,7 @@ func (s Service) Install() error {
 	if os.Geteuid() != 0 {
 		return errors.New("lancez cette commande avec sudo")
 	}
-	bin := "/usr/local/bin/" + s.Name
+	bin := s.Bin()
 	if err := copySelf(bin); err != nil {
 		return err
 	}

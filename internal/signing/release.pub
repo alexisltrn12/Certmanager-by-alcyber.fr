@@ -1,0 +1,2 @@
+# Clés publiques qui signent les agents officiels, une par ligne (« ssh-ed25519 … »).
+# Un agent n'installe une mise à jour que si elle est signée par l'une d'elles.

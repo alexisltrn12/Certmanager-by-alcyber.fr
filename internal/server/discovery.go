@@ -213,10 +213,12 @@ func (s *Server) agentDiscovery(a *Agent, r *http.Request) (any, error) {
 }
 
 // canDiscover dit si l'agent est assez récent (1.2.0).
-func canDiscover(version string) bool {
-	var major, minor int
-	fmt.Sscanf(version, "%d.%d", &major, &minor)
-	return major > 1 || major == 1 && minor >= 2
+func canDiscover(version string) bool { return atLeast(version, 1, 2) }
+
+func atLeast(version string, major, minor int) bool {
+	var a, b int
+	fmt.Sscanf(version, "%d.%d", &a, &b)
+	return a > major || a == major && b >= minor
 }
 
 // ---- Interface ----

@@ -432,6 +432,30 @@ function dlgPfxPassword() {
 }
 
 // ---- Serveurs ----
+async function updateAgents(ids) {
+  try { await api("POST", "/api/agents/update", { ids }); toast(T`Mise à jour au prochain passage de l'agent (moins d'une minute)`); await refresh(); } catch (x) { toast(x.message); }
+}
+// Agents d'avant la 1.9.0, ou serveur compilé sans signature : la commande est à lancer sur la machine.
+function dlgUpdateByHand(a) {
+  const win = a.os === "windows", cmd = shellText(S.agentFiles.files[`${a.os}-${a.arch}`].update);
+  openDialog(T`Mettre à jour ${a.name}`, h("div", { class: "stack" },
+    h("p", null, T`Cet agent ne sait pas encore se mettre à jour seul. Lancez cette commande sur la machine : elle reste reliée, et ses réglages sont gardés.`),
+    h("p", { class: "muted" }, T`Les prochaines mises à jour se feront d'ici, avec un bouton.`),
+    h("h3", null, win ? T`À coller dans PowerShell, en administrateur` : T`À coller dans le terminal de la machine`),
+    copyBlock(cmd)));
+}
+function updateNote(a) {
+  const u = a.update;
+  if (!a.upgrade) return null;
+  if (u?.failed) return h("p", { class: "notice" }, T`Mise à jour en version ${u.version} échouée, l'agent ${a.version} reste en service. ${capital(fromServer(u.message))}`);
+  if (u) return h("p", { class: "muted" }, a.online ? T`Mise à jour en version ${S.agentFiles.version} en cours…` : T`Mise à jour en version ${S.agentFiles.version} dès que la machine répondra.`);
+  return h("p", { class: "muted" }, T`Version ${S.agentFiles.version} de l'agent disponible.`);
+}
+function updateButton(a) {
+  if (!a.upgrade || a.update && !a.update.failed) return null;
+  const auto = a.upgrade === "auto";
+  return h("button", { class: "btn", onclick: () => auto ? updateAgents([a.id]) : dlgUpdateByHand(a) }, a.update && auto ? T`Réessayer la mise à jour` : T`Mettre à jour`);
+}
 function agentCard(a) {
   const deps = S.deployments.filter((d) => d.agentId === a.id), win = a.os === "windows";
   return h("article", { class: "sheet card" },
@@ -440,11 +464,14 @@ function agentCard(a) {
     h("span", { class: "pill " + (a.online ? "good" : "bad") }, a.online ? T`Connecté` : T`Vu le ${fmtTime(a.lastSeen)}`),
     deps.length > 0 && h("ul", { class: "held" }, deps.map((d) => h("li", null, icon(statusIcon[d.status], statusText[d.status][0]),
       h("span", { title: statusText[d.status][1] }, `${S.certs.find((c) => c.id === d.certId)?.name}, ${kinds[d.kind][0]}`)))),
-    h("div", { class: "foot" }, h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
+    updateNote(a),
+    h("div", { class: "foot" }, updateButton(a), h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
 }
 function pageAgents() {
   const rows = [...S.agents].sort((a, b) => a.name.localeCompare(b.name));
-  const add = h("div", { class: "actions" }, h("button", { class: "btn", onclick: dlgAgents }, T`Télécharger l'agent`),
+  const due = rows.filter((a) => a.upgrade === "auto" && (!a.update || a.update.failed));
+  const add = h("div", { class: "actions" }, due.length > 1 && h("button", { class: "btn", onclick: () => updateAgents(due.map((a) => a.id)) }, T`Mettre à jour ${due.length} agents`),
+    h("button", { class: "btn", onclick: dlgAgents }, T`Télécharger l'agent`),
     h("button", { class: "btn main", onclick: dlgEnroll }, icon("plus"), T`Ajouter un serveur`));
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Serveurs`), h("p", null, T`Les machines Windows et Linux où l'agent installe vos certificats.`)), rows.length > 0 && add),
@@ -479,6 +506,9 @@ function dlgAgents() {
       h("p", null, T`Windows, dans PowerShell en administrateur`), copyBlock(".\\certagent.exe install"))));
 }
 
+// Seul texte français contenu dans une commande ; l'apostrophe est doublée dans PowerShell.
+const shellText = (cmd) => cmd?.replace("Fichier incomplet ou modifié : rien n''a été lancé.", () => T`Fichier incomplet ou modifié : rien n'a été lancé.`.replaceAll("'", "''"));
+
 async function dlgEnroll() {
   let r;
   try { r = await api("POST", "/api/tokens"); } catch (x) { toast(x.message); return; }
@@ -489,8 +519,7 @@ async function dlgEnroll() {
   const out = h("div", { class: "stack" });
   const show = () => {
     const win = os.startsWith("windows"), f = A.files[os];
-    // Seul texte français contenu dans une commande ; l'apostrophe est doublée dans PowerShell.
-    const cmd = r[os][way]?.replace("Fichier incomplet ou modifié : rien n''a été lancé.", () => T`Fichier incomplet ou modifié : rien n'a été lancé.`.replaceAll("'", "''"));
+    const cmd = shellText(r[os][way]);
     out.replaceChildren(
       h("p", { class: "muted" }, {
         server: T`La machine télécharge l'agent ici, vérifie son empreinte, puis se relie.`,

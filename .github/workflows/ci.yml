@@ -17,6 +17,8 @@ jobs:
       - run: GOOS=windows go vet ./...
       - run: go test ./...
       - run: ./build.sh
+        env:
+          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -28,9 +30,22 @@ jobs:
           echo CERTMANAGER_HOSTNAMES=localhost > .env
           docker compose up -d --wait --wait-timeout 90 || { docker compose logs; exit 1; }
           docker compose exec -T certmanager test -s /data/initial-password.txt
+  # Une version publiée sans signature priverait tous les agents de cette mise à jour.
+  signature:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
+        run: |
+          if grep -q '^ssh-ed25519 ' internal/signing/release.pub && [ -z "$CERTMANAGER_SIGNING_KEY" ]; then
+            echo "::error::Le secret CERTMANAGER_SIGNING_KEY manque dans les réglages du dépôt."
+            exit 1
+          fi
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, docker]
+    needs: [test, docker, signature]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -39,6 +54,8 @@ jobs:
       - uses: actions/setup-go@v5
         with: { go-version: stable }
       - run: ./build.sh
+        env:
+          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
       - name: Publier les binaires
         env:
           GH_TOKEN: ${{ github.token }}
@@ -55,7 +72,7 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" certmanager-*.zip SHA256SUMS --clobber
   image:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, docker]
+    needs: [test, docker, signature]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -65,8 +82,9 @@ jobs:
       - name: Publier l'image Docker (x86-64 et ARM64)
         env:
           GH_TOKEN: ${{ github.token }}
+          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr A-Z a-z)/certmanager"
           docker buildx create --use
-          docker buildx build --platform linux/amd64,linux/arm64 -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" --push .
+          docker buildx build --platform linux/amd64,linux/arm64 --secret id=signing_key,env=CERTMANAGER_SIGNING_KEY -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" --push .

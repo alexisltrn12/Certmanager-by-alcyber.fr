@@ -1,7 +1,7 @@
 // Package proto décrit les messages échangés entre l'agent et le serveur.
 package proto
 
-const AgentVersion = "1.8.0"
+const AgentVersion = "1.9.0"
 
 type EnrollRequest struct {
 	Token   string `json:"token"`
@@ -19,11 +19,27 @@ type EnrollResponse struct {
 type SyncRequest struct {
 	Version string   `json:"version"`
 	Hooks   []string `json:"hooks"`
+
+	UpdateFailure *UpdateFailure `json:"updateFailure,omitempty"`
 }
 
 type SyncResponse struct {
 	Deployments []Deployment `json:"deployments"`
 	Discover    int          `json:"discover"` // l'agent relance l'analyse quand ce numéro change
+	Update      *Update      `json:"update,omitempty"`
+}
+
+// Update propose une nouvelle version de l'agent, à prendre sur /agent/v1/download.
+type Update struct {
+	ID        string `json:"id"` // change à chaque demande
+	Version   string `json:"version"`
+	SHA256    string `json:"sha256"`
+	Signature string `json:"signature"`
+}
+
+type UpdateFailure struct {
+	ID      string `json:"id"`
+	Message string `json:"message"`
 }
 
 const (

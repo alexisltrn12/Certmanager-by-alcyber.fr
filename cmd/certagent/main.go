@@ -20,6 +20,7 @@ const usage = `Usage : certagent <commande>
   install     installe et démarre le service système
   run         exécute l'agent ; --once pour un seul passage
   uninstall   retire le service
+  check       vérifie la configuration et la connexion au serveur
   version     affiche la version
 `
 
@@ -39,7 +40,12 @@ func main() {
 	once := fs.Bool("once", false, "un seul passage")
 	fs.Parse(os.Args[2:])
 
-	if err := run(cmd, *dir, *srv, *token, *name, *fp, *force, *once); err != nil {
+	err := run(cmd, *dir, *srv, *token, *name, *fp, *force, *once)
+	if errors.Is(err, agent.ErrRestart) {
+		log.Print(agent.ErrRestart)
+		return
+	}
+	if err != nil {
 		log.Fatal("Erreur : ", err)
 	}
 }
@@ -67,15 +73,31 @@ func run(cmd, dir, srv, token, name, fp string, force, once bool) error {
 	case "version":
 		fmt.Println(proto.AgentVersion)
 		return nil
-	case "run":
+	case "check":
 		c, err := agent.Load(dir)
 		if err != nil {
 			return err
 		}
+		return c.Check(context.Background())
+	case "run":
 		if once {
+			c, err := agent.Load(dir)
+			if err != nil {
+				return err
+			}
 			return c.Run(context.Background(), true)
 		}
-		return svc.Run(func(ctx context.Context) error { return c.Run(ctx, false) })
+		return svc.Run(func(ctx context.Context) error {
+			if err := agent.Resume(dir, svc.Bin()); err != nil {
+				return err
+			}
+			c, err := agent.Load(dir)
+			if err != nil {
+				return err
+			}
+			c.EnableUpdates(svc.Bin())
+			return c.Run(ctx, false)
+		})
 	}
 	fmt.Fprint(os.Stderr, usage)
 	os.Exit(2)

@@ -88,6 +88,17 @@ type Agent struct {
 	LastSeen     time.Time `json:"lastSeen"`
 	CreatedAt    time.Time `json:"createdAt"`
 	OfflineAlert bool      `json:"offlineAlert"`
+
+	Update *AgentUpdate `json:"update,omitempty"`
+}
+
+// AgentUpdate est une mise à jour demandée depuis l'interface, effacée une fois réussie.
+type AgentUpdate struct {
+	ID      string    `json:"id"`
+	Version string    `json:"version"`
+	At      time.Time `json:"at"`
+	Failed  bool      `json:"failed"`
+	Message string    `json:"message"`
 }
 
 type Token struct {

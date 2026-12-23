@@ -91,7 +91,7 @@ var notShown = []string{
 	"clé maîtresse", "base %s illisible", "agent non enrôlé", "agent.json", "le serveur a répondu", "l'empreinte ne correspond pas",
 	"--server doit", "cet agent est déjà enrôlé", "SSL Discovery : ", "Certmanager", "la source %q existe à la fois",
 	"agent inconnu ou révoqué", "agent révoqué", "nom ou système invalide", "code d'enrôlement invalide", "un serveur nommé",
-	"M%d", "bytes ", "curl", "linux", "-----",
+	"redémarrage pour changer de version", "M%d", "bytes ", "curl", "linux", "-----",
 }
 
 // serverTexts relève dans le code Go les messages que l'interface peut afficher.

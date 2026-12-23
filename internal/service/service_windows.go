@@ -14,8 +14,13 @@ import (
 	"unsafe"
 )
 
+// Bin est le programme lancé par le service.
+func (s Service) Bin() string {
+	return filepath.Join(os.Getenv("ProgramFiles"), "Certmanager", s.Name+".exe")
+}
+
 func (s Service) Install() error {
-	bin := filepath.Join(os.Getenv("ProgramFiles"), "Certmanager", s.Name+".exe")
+	bin := s.Bin()
 	exists := command("sc.exe", "query", s.WinName) == nil
 	if exists {
 		stopService(s.WinName)

@@ -42,4 +42,6 @@ jobs:
             (cd bin && zip -r "../certmanager-$d.zip" "$d")
           done
           sha256sum certmanager-*.zip > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" certmanager-*.zip SHA256SUMS --generate-notes
+          # La version a pu être créée depuis le site de GitHub : on y ajoute alors les fichiers.
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" certmanager-*.zip SHA256SUMS --clobber

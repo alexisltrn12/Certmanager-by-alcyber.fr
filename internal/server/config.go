@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -21,6 +22,9 @@ type Config struct {
 	HTTP01Listen string         `json:"http01_listen"`
 	Issuers      []IssuerConfig `json:"issuers"`
 	Alerts       AlertConfig    `json:"alerts"`
+
+	// Demander à GitHub, une fois par heure, si une version plus récente est publiée. Vrai par défaut.
+	CheckUpdates bool `json:"check_updates"`
 
 	// Adresses des proxys (Nginx…) placés devant le serveur : eux seuls peuvent annoncer l'adresse du visiteur.
 	TrustedProxies []string `json:"trusted_proxies"`
@@ -68,7 +72,7 @@ func LoadConfig(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Config{Listen: ":8443"}
+	c := &Config{Listen: ":8443", CheckUpdates: true}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	if err := d.Decode(c); err != nil {
@@ -99,6 +103,11 @@ func LoadConfig(path string) (*Config, error) {
 	list("CERTMANAGER_TRUSTED_PROXIES", &c.TrustedProxies)
 	if v := os.Getenv("CERTMANAGER_PUBLIC_URL"); v != "" {
 		c.PublicURL = v
+	}
+	if v := os.Getenv("CERTMANAGER_CHECK_UPDATES"); v != "" {
+		if c.CheckUpdates, err = strconv.ParseBool(v); err != nil {
+			return nil, errors.New("configuration : CERTMANAGER_CHECK_UPDATES doit valoir true ou false")
+		}
 	}
 	if len(c.Hostnames) == 0 {
 		return nil, errors.New("configuration : « hostnames » (ou la variable CERTMANAGER_HOSTNAMES) doit contenir le nom ou l'adresse IP du serveur")

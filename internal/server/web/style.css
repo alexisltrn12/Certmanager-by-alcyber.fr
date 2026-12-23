@@ -54,6 +54,8 @@ nav { display: grid; gap: .25rem; }
 .account { margin-top: auto; display: grid; gap: .25rem; padding-top: .9rem; border-top: 1px solid rgb(255 255 255 / .16); }
 .account p { padding: .2rem .8rem .5rem; font-size: .9rem; overflow-wrap: anywhere; }
 .account b { display: block; color: #fff; }
+.side .new { background: rgb(255 197 110 / .16); color: var(--p-soon); font-weight: 600; }
+.side .new:hover { background: rgb(255 197 110 / .28); color: var(--p-soon); }
 [data-theme=dark] .to-dark, :root:not([data-theme=dark]) .to-light { display: none; }
 
 main { margin-left: 16rem; padding: 2.25rem clamp(1.25rem, 3vw, 3rem) 4rem; }
@@ -289,6 +291,7 @@ pre { margin: 0; padding: 1rem; border-radius: 12px; background: var(--well); bo
   .side { inset: auto 0 0 0; width: auto; padding: .4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); overflow: visible; }
   .account { position: fixed; inset: 0 0 auto 0; margin: 0; height: 3.5rem; padding: 0 .75rem; border: 0; display: flex; align-items: center; justify-content: flex-end; background: var(--side); }
   .account p, .account button span { display: none; }
+  .side .unknown { display: none; }
   .side .account button { justify-content: center; width: 2.75rem; padding: 0; }
   .side .brand { position: fixed; z-index: 1; top: .5rem; left: .65rem; }
   nav { display: flex; justify-content: space-around; }

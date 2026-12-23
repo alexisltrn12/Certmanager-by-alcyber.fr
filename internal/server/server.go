@@ -45,6 +45,7 @@ type Server struct {
 	audit      *os.File
 	auth       *auth
 	tls        *tlsManager
+	update     *updateCheck
 	wg         sync.WaitGroup
 	ctx        context.Context
 }
@@ -55,7 +56,7 @@ func New(cfg *Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, store: st, disco: openDiscovery(st.conn), issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
-		auth: newAuth(), ctx: context.Background()}
+		auth: newAuth(), update: newUpdateCheck(), ctx: context.Background()}
 	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
 		return nil, err
 	}
@@ -110,6 +111,11 @@ func (s *Server) Run(ctx context.Context) error {
 	s.wg.Add(2)
 	go func() { defer s.wg.Done(); s.notifier(ctx) }()
 	go func() { defer s.wg.Done(); s.scheduler(ctx) }()
+
+	if s.cfg.CheckUpdates {
+		s.wg.Add(1)
+		go func() { defer s.wg.Done(); s.update.run(ctx) }()
+	}
 
 	errc := make(chan error, 2)
 	main := &http.Server{Addr: s.cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,

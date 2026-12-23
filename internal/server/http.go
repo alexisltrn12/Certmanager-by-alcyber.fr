@@ -500,6 +500,9 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
 		"mail": s.mailView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "totp": s.totpView(db),
 		"agentFiles": s.agentFiles(), "now": time.Now().UTC()}
+	if s.cfg.CheckUpdates {
+		out["update"] = s.update.view(time.Now())
+	}
 	if r.URL.Query().Has("discovery") { // liste parfois longue : seulement quand l'onglet est ouvert
 		out["discovery"] = s.discoveryView(db)
 	}

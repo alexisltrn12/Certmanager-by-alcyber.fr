@@ -63,6 +63,7 @@ Ouvrez `https://votre-serveur:8443` et changez le mot de passe dans « Réglages
 | `CERTMANAGER_PUBLIC_URL` | adresse à donner aux agents, si elle n'est pas `https://nom:8443` |
 | `CERTMANAGER_TRUSTED_PROXIES` | voir « Derrière Nginx ou un autre proxy » |
 | `CERTMANAGER_MASTER_KEY` | clé maîtresse, si vous ne la voulez pas dans le volume (32 octets en base64) |
+| `CERTMANAGER_CHECK_UPDATES` | `false` pour ne pas chercher les nouvelles versions sur GitHub |
 | `TZ` | fuseau horaire, `Europe/Paris` par défaut |
 
 `compose.yaml` ne transmet que la première et la dernière : ajoutez les autres sous `environment`. Ces variables passent
@@ -233,9 +234,37 @@ suivre l'appareil (par défaut). Le choix est gardé dans le navigateur : chaque
 
 ## Mettre à jour le serveur
 
-Sauvegardez le dossier de données, serveur arrêté, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
+Quand une version plus récente est publiée, « Version … disponible » s'affiche en bas du menu ; cliquez dessus pour savoir
+quoi faire. Rien ne s'installe seul. Pour cela, le serveur interroge `api.github.com` une fois par heure, sans rien envoyer
+sur votre installation. Pour l'en empêcher : `"check_updates": false` dans `server.json`, ou la variable
+`CERTMANAGER_CHECK_UPDATES=false`.
+
+Avec Docker, voir « Mettre à jour » dans [la partie Docker](#installer-le-serveur-avec-docker). Sinon, sauvegardez le
+dossier de données, serveur arrêté, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
 configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour, mais l'onglet
 « SSL Discovery » demande des agents 1.2.0.
+
+### Sans accès à Internet
+
+Certmanager fonctionne sans Internet, sauf pour demander et renouveler des certificats auprès d'une autorité en ligne, comme
+Let's Encrypt. Le menu affiche alors « Mises à jour non vérifiées » : regardez les [versions publiées](../../releases)
+depuis un autre appareil.
+
+- **Sans Docker** : téléchargez l'archive sur cet appareil, copiez-la sur le serveur, puis `sudo ./certserver install`.
+- **Avec Docker** : sur une machine reliée à Internet, préparez l'image (`linux/arm64` pour un serveur ARM) :
+
+  ```sh
+  docker pull --platform linux/amd64 ghcr.io/alexisltrn12/certmanager:latest
+  docker save -o certmanager.tar ghcr.io/alexisltrn12/certmanager:latest
+  ```
+
+  Copiez `certmanager.tar` sur le serveur, puis, dans le dossier de `compose.yaml`, sans `docker compose pull` :
+
+  ```sh
+  docker load -i certmanager.tar && docker compose up -d --wait
+  ```
+
+Les agents prennent ensuite leur mise à jour sur le serveur : ils n'ont pas besoin d'Internet.
 
 ### Mettre à jour les agents
 
@@ -339,6 +368,8 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | SSL Discovery sous Windows | pas encore testé sur une vraie machine |
 | OpenLDAP | environnement de test seulement |
 | Mise à jour des agents depuis l'interface | environnement de test seulement (Linux avec systemd), retour arrière compris |
+| Annonce des nouvelles versions | environnement de test seulement, avec et sans Internet |
+| Mise à jour du serveur Docker sans Internet | pas encore testée |
 | Mise à jour des agents sous Windows | pas encore testée sur une vraie machine |
 | Double authentification (TOTP) | environnement de test seulement |
 | Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |

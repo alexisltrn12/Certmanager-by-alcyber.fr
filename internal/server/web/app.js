@@ -961,6 +961,33 @@ function pageSettings() {
   ];
 }
 
+// ---- Nouvelle version du serveur ----
+const GUIDE = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr#mettre-à-jour-le-serveur";
+function updateButton() {
+  const u = S.update;
+  if (!u || !u.version && !u.failed) return null;
+  const text = u.version ? T`Version ${u.version} disponible` : T`Mises à jour non vérifiées`;
+  return h("button", { id: "update", class: u.version ? "new" : "unknown", title: text, "aria-label": text, onclick: dlgUpdate }, icon(u.version ? "deploy" : "alert"), h("span", null, text));
+}
+function dlgUpdate() {
+  const u = S.update, link = (cls, href, text) => h("a", { class: "btn " + cls, href, target: "_blank", rel: "noopener" }, text);
+  if (!u.version) {
+    openDialog(T`Mises à jour non vérifiées`, h("div", { class: "stack" },
+      h("p", null, T`Ce serveur n'arrive pas à joindre GitHub : il ne peut pas savoir si une nouvelle version existe. Un nouvel essai a lieu toutes les dix minutes.`),
+      h("p", null, T`Certmanager continue de fonctionner. Sans Internet, seules les demandes et les renouvellements auprès d'une autorité en ligne, comme Let's Encrypt, échouent.`),
+      h("p", null, T`Vous utilisez la version ${S.agentFiles.version}. Comparez-la avec la dernière version publiée, depuis un appareil relié à Internet.`),
+      h("div", { class: "foot" }, link("", GUIDE, T`Mettre à jour sans Internet`), link("main", u.url, T`Voir les versions publiées`))));
+    return;
+  }
+  openDialog(T`Version ${u.version} disponible`, h("div", { class: "stack" },
+    h("p", null, T`Publiée le ${fmtDate(u.published)}. Vous utilisez la version ${S.agentFiles.version}.`),
+    h("p", null, T`Sauvegardez d'abord les données de Certmanager.`),
+    u.docker ? [h("p", null, T`Ensuite, sur la machine qui héberge Docker, dans le dossier de compose.yaml :`), copyBlock("docker compose pull && docker compose up -d --wait")]
+      : h("p", null, T`Ensuite, téléchargez l'archive de votre système et lancez « certserver install » depuis celle-ci.`),
+    h("p", { class: "muted" }, T`Cette page se recharge seule une fois le serveur à jour. Les agents se mettent à jour après, dans « Serveurs ».`),
+    h("div", { class: "foot" }, link("", GUIDE, T`Mode d'emploi`), link("main", u.url, T`Voir les nouveautés`))));
+}
+
 // ---- Cadre ----
 const pages = { certificats: [T`Certificats`, pageCerts], serveurs: [T`Serveurs`, pageAgents], discovery: ["SSL Discovery", pageDiscovery], deploiements: [T`Déploiements`, pageDeploy], journal: [T`Journal`, pageLog], reglages: [T`Réglages`, pageSettings] };
 const pageIcons = { certificats: "cert", serveurs: "server", discovery: "radar", deploiements: "deploy", journal: "log", reglages: "settings" };
@@ -975,6 +1002,7 @@ function render() {
       icon(pageIcons[k]), h("span", null, t), alerts[k] > 0 && h("span", { class: "badge" }, String(alerts[k]))))),
     h("div", { class: "account" },
       h("p", null, h("b", null, S.login || T`Administrateur local`), `Certmanager ${S.agentFiles.version}`),
+      updateButton(),
       h("button", { id: "theme", title: T`Changer de thème`, "aria-label": T`Changer de thème`, onclick: () => {
         theme.set(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); render();
       } }, icon("moon", "to-dark"), icon("sun", "to-light"), h("span", null, T`Changer de thème`)),

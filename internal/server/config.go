@@ -23,7 +23,7 @@ type Config struct {
 	Issuers      []IssuerConfig `json:"issuers"`
 	Alerts       AlertConfig    `json:"alerts"`
 
-	// Demander à GitHub, une fois par heure, si une version plus récente est publiée. Vrai par défaut.
+	// Demander à GitHub, toutes les 5 minutes, si une version plus récente est publiée. Vrai par défaut.
 	CheckUpdates bool `json:"check_updates"`
 
 	// Adresses des proxys (Nginx…) placés devant le serveur : eux seuls peuvent annoncer l'adresse du visiteur.

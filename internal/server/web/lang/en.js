@@ -2,7 +2,7 @@ loadCatalog({
  "ui": {
   "Version {0} disponible": "Version {0} available",
   "Mises à jour non vérifiées": "Updates not checked",
-  "Ce serveur n'arrive pas à joindre GitHub : il ne peut pas savoir si une nouvelle version existe. Un nouvel essai a lieu toutes les dix minutes.": "This server cannot reach GitHub, so it cannot tell whether a new version exists. It tries again every ten minutes.",
+  "Ce serveur n'arrive pas à joindre GitHub : il ne peut pas savoir si une nouvelle version existe. Un nouvel essai a lieu toutes les cinq minutes.": "This server cannot reach GitHub, so it cannot tell whether a new version exists. It tries again every five minutes.",
   "Certmanager continue de fonctionner. Sans Internet, seules les demandes et les renouvellements auprès d'une autorité en ligne, comme Let's Encrypt, échouent.": "Certmanager keeps working. Without Internet access, only requests and renewals from an online authority, such as Let's Encrypt, fail.",
   "Vous utilisez la version {0}. Comparez-la avec la dernière version publiée, depuis un appareil relié à Internet.": "You are using version {0}. Compare it with the latest published version, from a device connected to the Internet.",
   "Mettre à jour sans Internet": "Update without Internet",

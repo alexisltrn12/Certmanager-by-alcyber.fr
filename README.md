@@ -235,7 +235,7 @@ suivre l'appareil (par défaut). Le choix est gardé dans le navigateur : chaque
 ## Mettre à jour le serveur
 
 Quand une version plus récente est publiée, « Version … disponible » s'affiche en bas du menu ; cliquez dessus pour savoir
-quoi faire. Rien ne s'installe seul. Pour cela, le serveur interroge `api.github.com` une fois par heure, sans rien envoyer
+quoi faire. Rien ne s'installe seul. Pour cela, le serveur interroge `api.github.com` toutes les 5 minutes, sans rien envoyer
 sur votre installation. Pour l'en empêcher : `"check_updates": false` dans `server.json`, ou la variable
 `CERTMANAGER_CHECK_UPDATES=false`.
 

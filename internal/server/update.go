@@ -16,12 +16,12 @@ import (
 )
 
 const (
-	updateEvery = time.Hour
-	updateRetry = 10 * time.Minute
+	// GitHub accepte 60 demandes par heure et par adresse, sans compte.
+	updateEvery = 5 * time.Minute
 	// Une panne passagère ne se signale pas : seulement l'absence de réponse depuis ce délai.
 	updateStale = 24 * time.Hour
 	// Les programmes puis l'image Docker n'arrivent que quelques minutes après la publication.
-	updateSettle = 15 * time.Minute
+	updateSettle = 10 * time.Minute
 )
 
 // updateCheck retient la dernière version publiée sur GitHub. Rien n'est installé ni téléchargé.
@@ -41,14 +41,11 @@ func newUpdateCheck() *updateCheck {
 
 func (u *updateCheck) run(ctx context.Context) {
 	for {
-		wait := updateEvery
-		if err := u.check(ctx, time.Now()); err != nil {
-			wait = updateRetry
-		}
+		u.check(ctx, time.Now())
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(wait):
+		case <-time.After(updateEvery):
 		}
 	}
 }

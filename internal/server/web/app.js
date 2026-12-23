@@ -973,7 +973,7 @@ function dlgUpdate() {
   const u = S.update, link = (cls, href, text) => h("a", { class: "btn " + cls, href, target: "_blank", rel: "noopener" }, text);
   if (!u.version) {
     openDialog(T`Mises à jour non vérifiées`, h("div", { class: "stack" },
-      h("p", null, T`Ce serveur n'arrive pas à joindre GitHub : il ne peut pas savoir si une nouvelle version existe. Un nouvel essai a lieu toutes les dix minutes.`),
+      h("p", null, T`Ce serveur n'arrive pas à joindre GitHub : il ne peut pas savoir si une nouvelle version existe. Un nouvel essai a lieu toutes les cinq minutes.`),
       h("p", null, T`Certmanager continue de fonctionner. Sans Internet, seules les demandes et les renouvellements auprès d'une autorité en ligne, comme Let's Encrypt, échouent.`),
       h("p", null, T`Vous utilisez la version ${S.agentFiles.version}. Comparez-la avec la dernière version publiée, depuis un appareil relié à Internet.`),
       h("div", { class: "foot" }, link("", GUIDE, T`Mettre à jour sans Internet`), link("main", u.url, T`Voir les versions publiées`))));

@@ -454,6 +454,7 @@ loadCatalog({
   "Code de secours utilisé depuis {0}, il en reste {1}": "Wiederherstellungscode verwendet von {0}, noch {1} übrig",
   "Connexion de {0} depuis {1}": "Anmeldung, Konto: {0}, Adresse: {1}",
   "Connexion par annuaire désactivée par {0}": "Anmeldung über Verzeichnis deaktiviert, Konto: {0}",
+  "Trop d'essais pour le compte {0} : connexion par annuaire suspendue 15 minutes au plus": "Zu viele Versuche für das Konto {0}: Anmeldung über das Verzeichnis für höchstens 15 Minuten gesperrt",
   "Connexion refusée pour {0} depuis {1}": "Anmeldung abgelehnt für {0} von {1}",
   "Demande du certificat {0} auprès de {1}": "Zertifikat {0} bei {1} angefordert",
   "Double authentification activée depuis {0}": "Zwei-Faktor-Authentifizierung aktiviert, Adresse: {0}",

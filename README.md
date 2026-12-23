@@ -215,6 +215,35 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
 - Les clés de l'autorité interne (`ca-*.key`) et de `server-ca.key` ne sont pas chiffrées : seuls les droits du
   dossier les protègent.
 - Le serveur détient toutes vos clés : limitez l'accès au port 8443 à votre réseau interne.
+- Les connexions sont limitées à 5 essais ratés par quart d'heure et par adresse (par réseau /64 en IPv6), et à 5 par
+  compte d'annuaire. Un code d'enrôlement sert une fois.
+- Derrière un proxy, suivez la partie suivante : sinon, tous les visiteurs partagent la même limite.
+
+### Derrière Nginx ou un autre proxy
+
+Sans réglage, le serveur voit toutes les connexions venir du proxy : cinq mots de passe faux, tapés par n'importe qui,
+bloquent alors tout le monde pendant un quart d'heure, et le journal n'indique pas la bonne adresse. Faites les deux :
+
+1. Dans Nginx, transmettez l'adresse du visiteur et n'ouvrez l'interface qu'à votre réseau :
+
+   ```nginx
+   location / {
+       allow 192.168.1.0/24;   # votre réseau
+       deny all;
+       proxy_pass https://127.0.0.1:8443;
+       proxy_set_header Host $host;
+       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+   }
+   ```
+
+2. Dans `server.json`, déclarez l'adresse d'où le proxy se connecte, puis redémarrez le service :
+
+   ```json
+   "trusted_proxies": ["127.0.0.1"]
+   ```
+
+N'y mettez que des proxys : une adresse déclarée ici peut se faire passer pour n'importe quel visiteur. Fermez aussi le
+port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtre de Nginx.
 - Mot de passe ou double authentification perdus : voir « Double authentification (TOTP) ».
 
 ## Ce qui a été testé

@@ -114,7 +114,8 @@ func (l *LDAPSettings) findGroup(c *ldap.Conn, name string) (string, error) {
 }
 
 // verify contrôle l'appartenance au groupe, puis le mot de passe.
-func (l *LDAPSettings) verify(bindPass, login, pass string) (string, error) {
+// allowed est consulté avec le DN avant d'essayer le mot de passe.
+func (l *LDAPSettings) verify(bindPass, login, pass string, allowed func(dn string) bool) (string, error) {
 	login = strings.TrimSpace(login)
 	if l.Kind == "ad" {
 		if i := strings.LastIndex(login, `\`); i >= 0 {
@@ -157,6 +158,9 @@ func (l *LDAPSettings) verify(bindPass, login, pass string) (string, error) {
 	if len(es) != 1 {
 		return "", errRefused
 	}
+	if !allowed(dn) {
+		return "", errRefused // même réponse que les autres refus : ne révèle pas que le compte existe
+	}
 	if err := c.Bind(dn, pass); err != nil {
 		var le *ldap.Error
 		if errors.As(err, &le) && le.ResultCode != ldap.ErrorNetwork {
@@ -179,7 +183,24 @@ func (s *Server) ldapVerify(login, pass string) (string, error) {
 			return "", err
 		}
 	}
-	return l.verify(bp, login, pass)
+	// Les essais sont aussi comptés par compte : sinon, en changeant d'adresse IP, n'importe qui pourrait
+	// continuer à deviner un mot de passe, ou faire verrouiller le compte par l'annuaire.
+	key := ""
+	name, err := l.verify(bp, login, pass, func(dn string) bool {
+		key = "ldap:" + strings.ToLower(dn)
+		if s.auth.allowed(key) {
+			return true
+		}
+		s.event("warn", "Trop d'essais pour le compte %s : connexion par annuaire suspendue 15 minutes au plus", dn)
+		key = ""
+		return false
+	})
+	if key != "" && err == nil {
+		s.auth.forgive(key)
+	} else if key != "" && !errors.Is(err, errRefused) {
+		s.auth.refund(key)
+	}
+	return name, err
 }
 
 // ---- Réglage dans l'interface ----

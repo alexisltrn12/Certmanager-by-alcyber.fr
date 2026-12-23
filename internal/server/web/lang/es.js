@@ -454,6 +454,7 @@ loadCatalog({
   "Code de secours utilisé depuis {0}, il en reste {1}": "Código de recuperación usado desde {0}, quedan {1}",
   "Connexion de {0} depuis {1}": "Inicio de sesión de {0} desde {1}",
   "Connexion par annuaire désactivée par {0}": "Inicio de sesión por directorio desactivado por {0}",
+  "Trop d'essais pour le compte {0} : connexion par annuaire suspendue 15 minutes au plus": "Demasiados intentos para la cuenta {0}: inicio de sesión por directorio suspendido durante 15 minutos como máximo",
   "Connexion refusée pour {0} depuis {1}": "Inicio de sesión rechazado para {0} desde {1}",
   "Demande du certificat {0} auprès de {1}": "Certificado {0} solicitado a {1}",
   "Double authentification activée depuis {0}": "Autenticación de dos factores activada desde {0}",

@@ -454,6 +454,7 @@ loadCatalog({
   "Code de secours utilisé depuis {0}, il en reste {1}": "Backup code used from {0}, {1} left",
   "Connexion de {0} depuis {1}": "Sign-in by {0} from {1}",
   "Connexion par annuaire désactivée par {0}": "Directory sign-in disabled by {0}",
+  "Trop d'essais pour le compte {0} : connexion par annuaire suspendue 15 minutes au plus": "Too many attempts for account {0}: directory sign-in suspended for up to 15 minutes",
   "Connexion refusée pour {0} depuis {1}": "Sign-in refused for {0} from {1}",
   "Demande du certificat {0} auprès de {1}": "Certificate {0} requested from {1}",
   "Double authentification activée depuis {0}": "Two-factor authentication enabled from {0}",

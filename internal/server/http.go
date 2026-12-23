@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -121,6 +122,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /agent/v1/discovery", reply(s.agent(s.agentDiscovery)))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.RemoteAddr = net.JoinHostPort(realIP(r, s.cfg.proxies), "0")
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -160,6 +162,38 @@ func newAuth() *auth {
 }
 
 func clientIP(r *http.Request) string { h, _, _ := net.SplitHostPort(r.RemoteAddr); return h }
+
+// realIP renvoie l'adresse du visiteur. X-Forwarded-For n'est cru que s'il vient d'un proxy déclaré
+// dans trusted_proxies, et se lit depuis la fin : le début est écrit par le visiteur lui-même.
+func realIP(r *http.Request, proxies []netip.Prefix) string {
+	ip := clientIP(r)
+	trusted := func(s string) bool {
+		a, err := netip.ParseAddr(s)
+		return err == nil && slices.ContainsFunc(proxies, func(p netip.Prefix) bool { return p.Contains(a.Unmap().WithZone("")) })
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0 && trusted(ip); i-- {
+		a, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break
+		}
+		ip = a.Unmap().WithZone("").String()
+	}
+	return ip
+}
+
+// limitKey regroupe les adresses IPv6 par réseau /64 : une seule machine en possède des milliards.
+func limitKey(r *http.Request) string {
+	a, err := netip.ParseAddr(clientIP(r))
+	if err != nil {
+		return clientIP(r)
+	}
+	if a = a.Unmap().WithZone(""); a.Is4() {
+		return a.String()
+	}
+	p, _ := a.Prefix(64)
+	return p.String()
+}
 
 // allowed compte l'essai avant de le vérifier, pour qu'une rafale ne passe pas.
 func (a *auth) allowed(ip string) bool {
@@ -243,13 +277,13 @@ func (s *Server) confirm(r *http.Request, pw string) error {
 }
 
 func (s *Server) verifyLDAP(r *http.Request, login, pw string) (string, error) {
-	ip := clientIP(r)
-	if !s.auth.allowed(ip) {
+	ip, key := clientIP(r), limitKey(r)
+	if !s.auth.allowed(key) {
 		return "", httpError{429, "trop d'essais : réessayez dans 15 minutes"}
 	}
 	name, err := s.ldapVerify(login, pw)
 	if err == nil {
-		s.auth.forgive(ip)
+		s.auth.forgive(key)
 		return name, nil
 	}
 	if errors.Is(err, errRefused) {
@@ -259,7 +293,7 @@ func (s *Server) verifyLDAP(r *http.Request, login, pw string) (string, error) {
 		s.event("warn", "Connexion refusée pour %q depuis %s", login, ip)
 		return "", err
 	}
-	s.auth.refund(ip)
+	s.auth.refund(key)
 	log.Printf("annuaire : %v", err)
 	return "", httpError{502, "l'annuaire ne répond pas correctement. Connectez-vous avec le compte administrateur local, puis vérifiez les réglages"}
 }
@@ -280,18 +314,22 @@ func (s *Server) loginOptions(http.ResponseWriter, *http.Request) (any, error) {
 }
 
 func (s *Server) verifyPassword(r *http.Request, pw string) error {
-	ip := clientIP(r)
-	if !s.auth.allowed(ip) {
+	ip, key := clientIP(r), limitKey(r)
+	if !s.auth.allowed(key) {
 		return httpError{429, "trop d'essais : réessayez dans 15 minutes"}
 	}
-	s.auth.slots <- struct{}{}
+	select {
+	case s.auth.slots <- struct{}{}:
+	case <-r.Context().Done(): // le visiteur est parti : inutile de garder sa place
+		return httpError{429, "trop d'essais : réessayez dans 15 minutes"}
+	}
 	ok := checkPassword(s.store.View().AdminHash, pw)
 	<-s.auth.slots
 	if !ok {
 		s.event("warn", "Mot de passe refusé depuis %s", ip)
 		return httpError{403, "mot de passe incorrect"}
 	}
-	s.auth.forgive(ip)
+	s.auth.forgive(key)
 	return nil
 }
 
@@ -921,14 +959,22 @@ func (s *Server) agentEnroll(_ http.ResponseWriter, r *http.Request) (any, error
 	if in.Name == "" || len(in.Name) > 200 || (in.OS != "linux" && in.OS != "windows") {
 		return nil, bad("nom ou système invalide")
 	}
+	// Contrôle rapide avant de toucher à la base : cette adresse est ouverte à tous.
+	valid := func(d *DB) int {
+		h := hashToken(in.Token)
+		return slices.IndexFunc(d.Tokens, func(t Token) bool { return t.Hash == h && time.Now().Before(t.ExpiresAt) })
+	}
+	errToken := httpError{403, "code d'enrôlement invalide, expiré ou déjà utilisé"}
+	if valid(s.store.View()) < 0 {
+		return nil, errToken
+	}
 	secret := newSecret()
-	a := &Agent{ID: newID(), Name: in.Name, OS: in.OS, Arch: in.Arch, Version: in.Version, SecretHash: hashToken(secret),
+	a := &Agent{ID: newID(), Name: in.Name, OS: in.OS, Arch: clip(in.Arch, 50), Version: clip(in.Version, 50), SecretHash: hashToken(secret),
 		CreatedAt: time.Now().UTC(), LastSeen: time.Now().UTC()}
 	err := s.store.Update(func(d *DB) error {
-		h := hashToken(in.Token)
-		i := slices.IndexFunc(d.Tokens, func(t Token) bool { return t.Hash == h && time.Now().Before(t.ExpiresAt) })
+		i := valid(d) // relu sous verrou : un code ne sert qu'une fois
 		if i < 0 {
-			return httpError{403, "code d'enrôlement invalide, expiré ou déjà utilisé"}
+			return errToken
 		}
 		for _, x := range d.Agents {
 			if strings.EqualFold(x.Name, a.Name) {
@@ -951,6 +997,11 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 	var in proto.SyncRequest
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
+	}
+	// Une machine compromise ne doit pas pouvoir faire grossir la base.
+	in.Version, in.Hooks = clip(in.Version, 50), in.Hooks[:min(len(in.Hooks), 100)]
+	for i, h := range in.Hooks {
+		in.Hooks[i] = clip(h, 200)
 	}
 	back := false
 	if err := s.store.Update(func(d *DB) error {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 )
@@ -19,6 +20,10 @@ type Config struct {
 	HTTP01Listen string         `json:"http01_listen"`
 	Issuers      []IssuerConfig `json:"issuers"`
 	Alerts       AlertConfig    `json:"alerts"`
+
+	// Adresses des proxys (Nginx…) placés devant le serveur : eux seuls peuvent annoncer l'adresse du visiteur.
+	TrustedProxies []string `json:"trusted_proxies"`
+	proxies        []netip.Prefix
 }
 
 // IssuerConfig décrit une source de certificats. Elle ne se règle que dans ce
@@ -85,6 +90,16 @@ func LoadConfig(path string) (*Config, error) {
 	abs(&c.TLSKey)
 	if len(c.Hostnames) == 0 {
 		return nil, errors.New("configuration : « hostnames » doit contenir le nom ou l'adresse IP du serveur")
+	}
+	for _, p := range c.TrustedProxies {
+		x, err := netip.ParsePrefix(p)
+		if a, e := netip.ParseAddr(p); e == nil {
+			x, err = a.Unmap().WithZone("").Prefix(a.Unmap().BitLen())
+		}
+		if err != nil || x.Bits() == 0 {
+			return nil, fmt.Errorf("configuration : « trusted_proxies » : %q n'est pas une adresse IP ni une plage", p)
+		}
+		c.proxies = append(c.proxies, x)
 	}
 	if len(c.Alerts.Days) == 0 {
 		c.Alerts.Days = []int{30, 14, 7, 3, 1}

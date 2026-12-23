@@ -3,17 +3,18 @@
 @font-face { font-family: "Atkinson"; src: url(font-600.woff2) format("woff2"); font-weight: 600 700; font-display: swap; }
 
 :root {
+  color-scheme: light;
   --ground: #e9eef2; --sheet: #fbfcfd; --ink: #14263d; --muted: #52647a; --rule: #c6d1dc;
   --action: #1d4f91; --on-action: #fff;
   --good: #2b7d6d; --soon: #b26205; --bad: #b3273a;
   --track: #d7e0e8;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --ground: #13202f; --sheet: #1a2a3c; --ink: #e6edf4; --muted: #a0b2c5; --rule: #34485e;
-    --action: #8fbdf5; --on-action: #10203a;
-    --good: #63bda9; --soon: #eda54a; --bad: #f58390; --track: #2a3d52;
-  }
+/* theme.js pose data-theme selon le choix fait dans les réglages, ou selon l'appareil. */
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --ground: #13202f; --sheet: #1a2a3c; --ink: #e6edf4; --muted: #a0b2c5; --rule: #34485e;
+  --action: #8fbdf5; --on-action: #10203a;
+  --good: #63bda9; --soon: #eda54a; --bad: #f58390; --track: #2a3d52;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -90,8 +91,12 @@ form, .stack { display: grid; gap: 1rem; }
 label, .field { display: grid; gap: .3rem; font-weight: 600; }
 label small { font-weight: 400; color: var(--muted); font-size: .9rem; }
 label.check { grid-template-columns: auto 1fr; align-items: center; }
-input:not([type=checkbox]), select, textarea { width: 100%; font-weight: 400; background: var(--ground); border: 1px solid var(--muted); border-radius: 4px; padding: .5rem .6rem; min-height: 2.6rem; }
-input[type=checkbox] { width: 1.2rem; height: 1.2rem; accent-color: var(--action); }
+input:not([type=checkbox], [type=radio]), select, textarea { width: 100%; font-weight: 400; background: var(--ground); border: 1px solid var(--muted); border-radius: 4px; padding: .5rem .6rem; min-height: 2.6rem; }
+input[type=checkbox], input[type=radio] { width: 1.2rem; height: 1.2rem; accent-color: var(--action); }
+input[type=radio] { margin: 0; }
+.choices { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: .6rem; }
+.choices label { display: flex; align-items: center; gap: .6rem; border: 1px solid var(--muted); border-radius: 4px; padding: .45rem .9rem; min-height: 2.6rem; cursor: pointer; }
+.choices label:has(:checked) { border-color: var(--action); background: color-mix(in srgb, var(--action) 12%, transparent); }
 textarea { min-height: 7rem; resize: vertical; font-size: .9rem; }
 .two { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 1rem; align-items: start; }
 summary { cursor: pointer; font-weight: 600; }

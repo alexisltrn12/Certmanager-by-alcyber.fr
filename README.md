@@ -142,6 +142,11 @@ Un mot de passe PFX par défaut se définit dans « Réglages », ou en cochant 
 ensuite ce mot de passe ou un autre. Il est chiffré et n'est plus affiché. Il ne change ni les fichiers déjà exportés,
 ni les fichiers PKCS#12 écrits par les agents (`p12_password`).
 
+## Thème clair ou sombre
+
+« Réglages », puis « Thème » : clair, sombre, ou comme l'appareil (par défaut). Le choix est gardé dans le navigateur :
+chaque personne a le sien, et il s'applique aussi à la page de connexion.
+
 ## Mettre à jour le serveur
 
 Sauvegardez le dossier de données, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la

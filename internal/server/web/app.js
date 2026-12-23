@@ -630,6 +630,12 @@ function pageLog() {
     h("div", { class: "sheet" }, h("ul", { class: "list log" }, S.events.map((e) => h("li", null, h("time", { datetime: e.at }, fmtTime(e.at)), h("span", { class: "grow " + cls[e.level] }, e.message))))),
   ];
 }
+const themes = [["light", "Clair"], ["dark", "Sombre"], ["auto", "Comme l'appareil"]];
+const themeChoice = () => h("fieldset", { class: "choices", "aria-label": "Thème" }, themes.map(([v, t]) =>
+  h("label", null, h("input", { type: "radio", name: "theme", value: v, checked: v === theme.get(), onchange: () => {
+    if (!theme.set(v)) toast("Ce navigateur ne garde pas les réglages : le thème reviendra à celui de l'appareil");
+  } }), t)));
+
 function pageSettings() {
   const pw = form([
     field("Mot de passe actuel", "current", { type: "password", required: true, autocomplete: "current-password" }),
@@ -643,7 +649,11 @@ function pageSettings() {
   const types = { cloudflare: "Let's Encrypt avec Cloudflare", acme: "ACME", command: "commande externe", local_ca: "autorité interne" };
   return [
     h("div", { class: "head" }, h("h1", null, "Réglages")),
-    h("div", { class: "sheet" }, h("div", { class: "empty" }, h("h2", null, "Sources de certificats"),
+    h("div", { class: "sheet" }, h("div", { class: "empty" },
+      h("h2", null, "Thème"),
+      h("p", null, "Ce choix vaut pour ce navigateur seulement."),
+      themeChoice(),
+      h("h2", null, "Sources de certificats"),
       S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null,
         h("div", { class: "grow" }, h("b", null, i.name), h("p", null, types[i.type] + (i.staging ? ", mode essai" : ""))),
         i.type === "cloudflare" && h("div", { class: "actions" },

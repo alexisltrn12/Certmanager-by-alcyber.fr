@@ -140,6 +140,13 @@ L'onglet « SSL Discovery » liste les certificats déjà présents sur vos serv
 - **Machines sans agent** : « Analyser le réseau » interroge les adresses ou les plages que vous indiquez, chaque jour et
   sur demande. N'indiquez que des machines qui vous appartiennent.
 
+Si une alerte est réglée (« Notifications par e-mail »), vous êtes prévenu quand un certificat non géré va expirer, aux
+mêmes rappels que les autres. Pour ne pas alerter avant que Certbot ait eu le temps de renouveler, le premier message
+attend le dernier quart de la validité : environ 22 jours avant la fin pour un certificat de 90 jours. Les certificats
+repérés ensemble arrivent dans un seul message. Ne sont pas signalés : les fichiers déjà remplacés par un certificat plus
+récent sur la même machine, les fichiers déjà expirés qu'aucun service ne présente, le certificat que Windows crée seul pour
+le Bureau à distance, et les machines sans analyse depuis deux jours.
+
 Pour analyser d'autres dossiers, ajoutez-les dans `discovery_paths` (`agent.json`), puis redémarrez l'agent.
 
 Ne sont pas vus : les fichiers PFX et Java, protégés par un mot de passe, les services qui passent en TLS après un échange
@@ -181,7 +188,13 @@ Le renouvellement se fait au dernier tiers de la validité, sauf réglage contra
 
 « Réglages », puis « Configurer l'e-mail (SMTP) ». Un message de test part d'abord : le réglage n'est enregistré que
 s'il est accepté. Le mot de passe est chiffré. Vous êtes prévenu des échecs, des expirations proches et des serveurs
-qui ne répondent plus et, si vous cochez la case, des renouvellements et installations réussis.
+qui ne répondent plus et, si vous cochez la case, des renouvellements et installations réussis. Une autre case, cochée au
+départ, concerne les certificats non gérés trouvés par SSL Discovery.
+
+« Personnaliser les e-mails » change le nom de l'expéditeur (par exemple « Certmanager EXEMPLE.FR »), puis l'objet et le
+texte de chaque sorte d'e-mail. `{message}` est remplacé par ce qui s'est passé, `{lien}` par l'adresse de Certmanager et
+`{date}` par l'heure d'envoi. « Recevoir un exemple » montre le résultat avant d'enregistrer. Les e-mails sont en texte
+simple. Certaines messageries imposent leur propre nom d'expéditeur.
 
 Un réglage fait dans l'interface remplace celui de `alerts` dans `server.json`, sauf `webhook_url`, qui reste actif.
 
@@ -239,7 +252,7 @@ version antérieure à la 1.11 vide la corbeille.
 Français, anglais, espagnol, italien, portugais ou allemand. L'interface suit la langue du navigateur ; changez-la sur la
 page de connexion ou dans « Réglages », puis « Apparence ». Le choix est gardé dans le navigateur.
 
-Le journal et les erreurs du serveur sont traduits à l'affichage. Restent en français : les e-mails et le webhook d'alerte,
+Le journal et les erreurs du serveur sont traduits à l'affichage. Restent en français : le contenu des alertes (e-mail et webhook),
 `audit.log`, la ligne de commande et cette documentation.
 
 ## Thème clair ou sombre
@@ -379,6 +392,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Serveur dans Docker | environnement de test seulement (x86-64) |
 | Reprise des données de la 1.7 dans la base | environnement de test seulement, sous Linux |
 | Alertes par e-mail | environnement de test seulement (STARTTLS, TLS) |
+| Alertes sur les certificats non gérés, e-mails personnalisés | environnement de test seulement |
 | Active Directory | environnement de test seulement (contrôleur de domaine Samba, LDAPS) |
 | SSL Discovery sous Linux et sur le réseau | environnement de test seulement (Nginx) |
 | SSL Discovery sous Windows | pas encore testé sur une vraie machine |

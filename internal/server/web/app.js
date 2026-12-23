@@ -758,14 +758,46 @@ function dlgMail() {
       field(T`Destinataires`, "to", { required: true, value: m.to || "" }, T`Séparez plusieurs adresses par des virgules.`)),
     field(T`Rappels avant l'expiration, en jours`, "days", { required: true, value: S.alertDays.join(", ") }, T`Pour les certificats qui ne se renouvellent pas tout seuls.`),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "successes", checked: m.successes }), T`Prévenir aussi quand un certificat est renouvelé ou installé`),
+    h("label", { class: "check" }, h("input", { type: "checkbox", name: "found", checked: m.found ?? true }), T`Prévenir aussi quand un certificat non géré, trouvé par SSL Discovery, va expirer`),
     caField(m.ca),
   ], T`Envoyer un test et enregistrer`, async (f) => {
     const days = f.get("days").split(/[\s,;]+/).filter(Boolean).map(Number);
     if (days.some((x) => !Number.isInteger(x))) throw new Error(T`Écrivez les rappels en jours, par exemple 30, 14, 7.`);
     await api("POST", "/api/mail", { host: f.get("host"), port: Number(f.get("port")), security: f.get("security"), user: f.get("user"), password: f.get("password"),
-      from: f.get("from"), to: f.get("to"), ca: f.get("ca"), successes: f.has("successes"), days });
+      from: f.get("from"), to: f.get("to"), ca: f.get("ca"), successes: f.has("successes"), found: f.has("found"), days });
     await refresh(); d.close(); toast(T`Réglages enregistrés, un e-mail de test est parti`);
   }));
+}
+
+function dlgMailTexts() {
+  const M = S.mailTexts, texts = structuredClone(M.texts);
+  const kinds = [["alert", T`Échec, expiration proche ou serveur muet`], ["found", T`Certificat non géré bientôt expiré`], ["success", T`Certificat renouvelé ou installé`], ["test", T`E-mail de test`]];
+  let kind = kinds[0][0];
+  const which = select(T`E-mail à modifier`, "kind", kinds, { onchange: (e) => { keep(); kind = e.target.value; show(); } });
+  const subject = field(T`Objet`, "subject", { required: true, maxlength: 200 });
+  const body = area(T`Texte`, "body", { required: true, maxlength: 5000, rows: 9, spellcheck: "true" }, T`{message} : ce qui s'est passé, à garder dans le texte. {lien} : adresse de Certmanager. {date} : date et heure d'envoi.`);
+  const [si, bi] = [subject.querySelector("input"), body.querySelector("textarea")];
+  const keep = () => { texts[kind] = { subject: si.value, body: bi.value }; };
+  const show = () => { si.value = texts[kind].subject; bi.value = texts[kind].body; };
+  show();
+  const sent = h("p", { role: "status" });
+  const sample = h("button", { class: "btn", type: "button", onclick: async () => {
+    keep(); sample.disabled = true; sent.textContent = "";
+    try { await api("POST", "/api/mail/texts", { fromName: el.fromName.value, texts, sample: kind }); sent.textContent = T`Exemple envoyé à ${S.mail.to}. Rien n'est encore enregistré.`; }
+    catch (x) { sent.textContent = x.message; }
+    sample.disabled = false;
+  } }, T`Recevoir un exemple`);
+  const el = form([
+    field(T`Nom de l'expéditeur`, "fromName", { value: M.fromName, maxlength: 100, placeholder: T`Certmanager EXEMPLE.FR` }, T`Affiché à la place de l'adresse, pour tous les e-mails.`),
+    which, subject, body,
+    h("div", { class: "actions" }, sample, h("button", { class: "btn", type: "button", onclick: () => { texts[kind] = { ...M.defaults[kind] }; show(); } }, T`Remettre le texte d'origine`)),
+    sent,
+  ], T`Enregistrer`, async (f) => {
+    keep();
+    await api("POST", "/api/mail/texts", { fromName: f.get("fromName"), texts });
+    await refresh(); d.close(); toast(T`E-mails personnalisés`);
+  });
+  const d = openDialog(T`Personnaliser les e-mails`, el);
 }
 
 function dlgLDAP() {
@@ -964,6 +996,7 @@ function pageSettings() {
         S.webhook && h("p", null, T`Les alertes partent aussi vers le webhook de server.json.`),
         h("div", { class: "actions" },
           h("button", { class: S.mail ? "btn" : "btn main", onclick: dlgMail }, S.mail ? T`Modifier` : T`Configurer l'e-mail (SMTP)`),
+          S.mailTexts && h("button", { class: "btn", onclick: dlgMailTexts }, T`Personnaliser les e-mails`),
           S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast(T`Alerte de test envoyée`); } catch (x) { toast(x.message); } } }, T`Envoyer une alerte de test`),
           S.mail && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'e-mail`, T`Vous ne recevrez plus de notification par e-mail. Le réglage et son mot de passe seront effacés.`, T`Désactiver`, async () => { await api("DELETE", "/api/mail"); toast(T`E-mail désactivé`); await refresh(); }) }, T`Désactiver`))),
       card("users", T`Connexion par annuaire (LDAP)`, "", !!S.ldap,

@@ -1,0 +1,181 @@
+package server
+
+import (
+	"crypto/tls"
+	"io"
+	"mime"
+	"mime/quotedprintable"
+	"net/mail"
+	"strings"
+	"testing"
+	"time"
+
+	"certmanager/internal/pki"
+	"certmanager/internal/proto"
+)
+
+func TestReached(t *testing.T) {
+	const day = 24 * time.Hour
+	days := []int{30, 14, 7, 3, 1}
+	for _, c := range []struct{ left, life, want int }{
+		{40, 365, 0}, {30, 365, 30}, {10, 365, 14}, {0, 365, -1},
+		{28, 90, 0}, {22, 90, 30}, {14, 90, 14}, // Certbot renouvelle à 30 jours : pas d'alerte à ce moment-là
+		{2, 6, 0}, {1, 6, 1},
+	} {
+		if got := reached(time.Duration(c.left)*day, time.Duration(c.life)*day/4, days); got != c.want {
+			t.Errorf("%+v : %d", c, got)
+		}
+	}
+}
+
+func TestFoundAlerts(t *testing.T) {
+	s, _ := newTest(t)
+	s.cfg.Alerts.Days = []int{30, 7}
+	now := time.Now()
+	f := func(name string, days int, kind, where string) foundCert {
+		return foundCert{Fingerprint: "f-" + name, Name: name, Domains: []string{name}, IssuerCN: "AC", NotBefore: now.AddDate(-1, 0, 0),
+			NotAfter: now.Add(time.Duration(days)*24*time.Hour + time.Hour), Places: []proto.Place{{Kind: kind, Where: where}}}
+	}
+	managed, old, live := f("gere.fr", 3, "port", "port 443"), f("remplace.fr", 3, "file", "/a.pem"), f("remplace.fr", 300, "file", "/b.pem")
+	live.Fingerprint = "f-nouveau"
+	rdp := f("poste", 3, "store", "Remote Desktop")
+	rdp.SelfSigned = true
+	certs := []foundCert{managed, old, live, rdp, f("site.fr", 20, "port", "port 443"), f("loin.fr", 200, "port", "port 443"),
+		f("oublie.fr", -50, "file", "/c.pem"), f("mort.fr", -2, "port", "port 8443")}
+	s.store.Update(func(d *DB) error {
+		d.Certificates["g"] = &Certificate{ID: "g", Name: "gere.fr", Source: "import", Versions: []Version{{Fingerprint: "f-gere.fr", NotAfter: now.AddDate(1, 0, 0)}}}
+		d.Agents["a"] = &Agent{ID: "a", Name: "SRV-WEB", LastSeen: now}
+		return nil
+	})
+	report := func(at time.Time, l ...foundCert) {
+		s.disco.update(func(d *discoveryData) {
+			d.Agents["a"] = &discoveryReport{At: at, Certs: l}
+			d.Network = &discoveryReport{At: at, Certs: []foundCert{f("site.fr", 20, "port", "192.0.2.1:443")}}
+		})
+	}
+	check := func(at time.Time) string {
+		t.Helper()
+		s.checkFound(s.store.View(), at)
+		select {
+		case a := <-s.notifyCh:
+			if a.kind != mailFound || len(s.notifyCh) > 0 {
+				t.Fatalf("un seul message attendu : %+v", a)
+			}
+			return a.msg
+		default:
+			return ""
+		}
+	}
+	report(now, certs...)
+	if check(now) != "" || len(s.disco.data.Alerted) > 0 {
+		t.Error("rien ne doit être noté tant qu'aucune alerte n'est réglée")
+	}
+	s.cfg.Alerts.WebhookURL = "http://127.0.0.1:1"
+	msg := check(now)
+	for _, want := range []string{"site.fr : expire le", "(20 jours restants)", "SRV-WEB : port 443", "Analyse du réseau : 192.0.2.1:443", "mort.fr : a expiré le"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("%q absent de : %s", want, msg)
+		}
+	}
+	for _, no := range []string{"gere.fr", "remplace.fr", "poste", "loin.fr", "oublie.fr"} {
+		if strings.Contains(msg, no) {
+			t.Errorf("%s ne doit pas être signalé", no)
+		}
+	}
+	if strings.Count(msg, "site.fr :") != 1 {
+		t.Error("certificat signalé deux fois")
+	}
+	s.disco = openDiscovery(s.store.conn)
+	if check(now) != "" {
+		t.Error("alerte répétée après un redémarrage")
+	}
+	if check(now.AddDate(0, 0, 14)) != "" {
+		t.Error("alerte tirée d'une analyse trop ancienne")
+	}
+	later := now.AddDate(0, 0, 14)
+	report(later, certs...)
+	if m := check(later); !strings.Contains(m, "site.fr") || strings.Contains(m, "mort.fr") {
+		t.Errorf("deuxième rappel : %s", m)
+	}
+	gone := now.AddDate(0, 3, 0)
+	s.disco.update(func(d *discoveryData) { d.Agents, d.Network = map[string]*discoveryReport{}, nil })
+	if check(gone); len(s.disco.data.Alerted) != 0 {
+		t.Error("suivi gardé pour des certificats disparus")
+	}
+	s.disco.update(func(d *discoveryData) { d.Alerted = nil })
+	s.store.Update(func(d *DB) error { d.Mail = &MailSettings{Off: true, FoundOff: true}; return nil })
+	report(now, certs...)
+	if check(now) != "" {
+		t.Error("alerte envoyée alors qu'elle est désactivée")
+	}
+}
+
+func TestMailTexts(t *testing.T) {
+	ca, caKey, _ := pki.NewCA("Autorité de test")
+	key, _ := pki.NewKey("ecdsa")
+	leaf, _ := pki.Sign(ca, caKey, key.Public(), []string{"localhost"}, 10)
+	s, c := newTest(t)
+	port, got := fakeSMTP(t, tls.Certificate{Certificate: [][]byte{leaf.Raw}, PrivateKey: key}, false)
+	if _, out := c.call("GET", "/api/state", nil); out["mailTexts"] != nil {
+		t.Error("personnalisation proposée sans e-mail réglé")
+	}
+	if code, out := c.call("POST", "/api/mail", map[string]any{"host": "localhost", "port": port, "security": "starttls", "user": "robot", "password": "secret-smtp",
+		"from": "Ancien <certs@exemple.fr>", "to": "a@exemple.fr", "days": []int{20}, "ca": pki.CertPEM(ca), "found": true}); code != 200 {
+		t.Fatal(out)
+	}
+	read := func() (from, subject, body string) {
+		m, err := mail.ReadMessage(strings.NewReader(<-got))
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := io.ReadAll(m.Body)
+		// Le protocole double le point en début de ligne ; le vrai destinataire l'enlève.
+		b, _ := io.ReadAll(quotedprintable.NewReader(strings.NewReader(strings.ReplaceAll(string(raw), "\n..", "\n."))))
+		a, err := mail.ParseAddress(m.Header.Get("From"))
+		if err != nil || a.Address != "certs@exemple.fr" {
+			t.Fatal(m.Header, err)
+		}
+		subject, _ = new(mime.WordDecoder).DecodeHeader(m.Header.Get("Subject"))
+		return a.Name, subject, strings.ReplaceAll(string(b), "\r\n", "\n")
+	}
+	if from, subject, body := read(); from != "Ancien" || subject != "Certmanager : e-mail de test" || !strings.Contains(body, "\n\nhttps://certs.exemple.fr:8443\n") {
+		t.Errorf("%q %q %q", from, subject, body)
+	}
+	in := func(name, subject, body, sample string) map[string]any {
+		return map[string]any{"fromName": name, "sample": sample, "texts": map[string]any{"alert": map[string]any{"subject": subject, "body": body}, "success": defaultTexts["success"]}}
+	}
+	for _, x := range []map[string]any{in("a\r\nBcc: x@y.fr", "", "", ""), in("", "a\nb", "", ""), in("", "", "sans repère", ""), in(strings.Repeat("a", 101), "", "", "")} {
+		if code, _ := c.call("POST", "/api/mail/texts", x); code != 400 || s.store.View().MailTexts != nil {
+			t.Errorf("texte accepté : %v", x)
+		}
+	}
+	mine := in("Certmanager ALCYBER.FR", "[Été] {message}", "Bonjour,\r\n{message}\n.\nVoir {lien}", "")
+	mine["sample"] = "alert"
+	if code, out := c.call("POST", "/api/mail/texts", mine); code != 200 || s.store.View().MailTexts != nil {
+		t.Fatal("l'exemple ne doit rien enregistrer", out)
+	}
+	if from, _, body := read(); from != "Certmanager ALCYBER.FR" || !strings.Contains(body, "Exemple : ") {
+		t.Errorf("%q %q", from, body)
+	}
+	delete(mine, "sample")
+	if code, out := c.call("POST", "/api/mail/texts", mine); code != 200 {
+		t.Fatal(out)
+	}
+	if n := len(s.store.View().MailTexts.Texts); n != 1 {
+		t.Errorf("%d textes gardés : ceux d'origine ne doivent pas être copiés", n)
+	}
+	// Un repère venu d'un message n'est pas remplacé, et un retour à la ligne n'ajoute pas d'en-tête.
+	if err := s.notify(alert{"Échec\r\nBcc: x@y.fr {lien}", mailAlert}); err != nil {
+		t.Fatal(err)
+	}
+	if from, subject, body := read(); from != "Certmanager ALCYBER.FR" || subject != "[Été] Échec Bcc: x@y.fr {lien}" ||
+		body != "Bonjour,\nÉchec\nBcc: x@y.fr {lien}\n.\nVoir https://certs.exemple.fr:8443\n" {
+		t.Errorf("%q %q %q", from, subject, body)
+	}
+	if err := s.notify(alert{"ok", mailSuccess}); err != nil {
+		t.Fatal(err)
+	}
+	if from, subject, _ := read(); from != "Certmanager ALCYBER.FR" || subject != "Certificat à jour" {
+		t.Errorf("%q %q", from, subject)
+	}
+}

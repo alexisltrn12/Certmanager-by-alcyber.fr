@@ -60,6 +60,7 @@ type discoveryData struct {
 	Agents   map[string]*discoveryReport `json:"agents"`
 	Network  *discoveryReport            `json:"network"`
 	Scan     *networkTargets             `json:"scan"`
+	Alerted  map[string]foundAlert       `json:"alerted"` // certificats non gérés déjà signalés
 }
 
 // discoveryStore a sa propre table et son propre verrou : ces listes peuvent être longues.
@@ -82,6 +83,9 @@ func (d *discoveryData) rows() (rowSet, error) {
 	if d.Scan != nil {
 		errs = append(errs, out.put("discovery", "scan", d.Scan))
 	}
+	if len(d.Alerted) > 0 {
+		errs = append(errs, out.put("discovery", "alerted", d.Alerted))
+	}
 	for id, r := range d.Agents {
 		errs = append(errs, out.put("discovery", discoAgent+id, r))
 	}
@@ -103,6 +107,8 @@ func (d *discoveryData) load(rows rowSet) error {
 			dest = &d.Network
 		case k.id == "scan":
 			dest = &d.Scan
+		case k.id == "alerted":
+			dest = &d.Alerted
 		default:
 			continue
 		}

@@ -185,7 +185,7 @@ func (s *Server) event(level, format string, a ...any) {
 		log.Printf("journal : %v", err)
 	}
 	if level == "error" {
-		s.queue(alert{msg: msg})
+		s.queue(alert{msg, mailAlert})
 	}
 }
 
@@ -193,7 +193,7 @@ func (s *Server) event(level, format string, a ...any) {
 func (s *Server) success(format string, a ...any) {
 	s.event("info", format, a...)
 	if m := s.store.View().Mail; m != nil && !m.Off && m.Successes {
-		s.queue(alert{fmt.Sprintf(format, a...), true})
+		s.queue(alert{fmt.Sprintf(format, a...), mailSuccess})
 	}
 }
 
@@ -226,7 +226,7 @@ func (s *Server) alertsConfigured() bool {
 func (s *Server) notify(n alert) error {
 	a := s.cfg.Alerts
 	var errs []error
-	if a.WebhookURL != "" && !n.good {
+	if a.WebhookURL != "" && n.kind != mailSuccess {
 		b, _ := json.Marshal(map[string]string{"text": "Certificats : " + n.msg})
 		cli := &http.Client{Timeout: 15 * time.Second}
 		resp, err := cli.Post(a.WebhookURL, "application/json", bytes.NewReader(b))
@@ -241,11 +241,7 @@ func (s *Server) notify(n alert) error {
 	}
 	m, pass, err := s.mailConf()
 	if err == nil && m != nil {
-		subject := "Alerte certificats"
-		if n.good {
-			subject = "Certificat à jour"
-		}
-		err = s.sendMail(m, pass, subject, n.msg)
+		err = s.sendMail(m, pass, s.store.View().MailTexts, n.kind, n.msg)
 	}
 	if err != nil {
 		errs = append(errs, fmt.Errorf("e-mail : %w", err))
@@ -277,6 +273,7 @@ func (s *Server) tick(now time.Time) {
 		}
 		s.checkExpiry(c, now)
 	}
+	s.checkFound(db, now)
 	if s.networkDue(now) {
 		s.startNetworkScan()
 	}
@@ -299,15 +296,7 @@ func (s *Server) checkExpiry(c *Certificate, now time.Time) {
 		return
 	}
 	left := v.NotAfter.Sub(now)
-	hit := 0 // plus petit seuil franchi
-	for _, d := range s.alertDays() {
-		if d > 0 && left <= time.Duration(d)*24*time.Hour && (hit == 0 || d < hit) {
-			hit = d
-		}
-	}
-	if left <= 0 {
-		hit = -1
-	}
+	hit := reached(left, left, s.alertDays())
 	if hit == 0 || hit == c.AlertedDays {
 		return
 	}

@@ -30,6 +30,7 @@ type MailSettings struct {
 	To        string `json:"to"`
 	CA        string `json:"ca"` // autorité interne, en PEM
 	Successes bool   `json:"successes"`
+	FoundOff  bool   `json:"foundOff"` // pas d'alerte pour les certificats non gérés de SSL Discovery
 	Days      []int  `json:"days"`
 }
 
@@ -40,7 +41,7 @@ const (
 
 type alert struct {
 	msg  string
-	good bool // bonne nouvelle : envoyée par e-mail seulement, et si elle est demandée
+	kind string // sorte d'e-mail ; les bonnes nouvelles ne partent que par e-mail, et si elles sont demandées
 }
 
 // mailConf renvoie le réglage en vigueur et son mot de passe, ou nil.
@@ -168,11 +169,15 @@ func parseTo(to string) ([]*mail.Address, error) {
 	return mail.ParseAddressList(to)
 }
 
-func (s *Server) sendMail(m *MailSettings, pass, subject, text string) error {
+func (s *Server) sendMail(m *MailSettings, pass string, texts *MailTexts, kind, msg string) error {
 	from, err := mail.ParseAddress(m.From)
 	if err != nil {
 		return bad("adresse de l'expéditeur invalide")
 	}
+	if texts != nil && texts.FromName != "" {
+		from.Name = texts.FromName
+	}
+	subject, text := texts.render(kind, msg, s.publicURL(), time.Now())
 	to, err := parseTo(m.To)
 	if err != nil {
 		return bad("adresse de destinataire invalide")
@@ -246,7 +251,7 @@ func (s *Server) sendMail(m *MailSettings, pass, subject, text string) error {
 	fmt.Fprintf(w, "From: %s\r\nTo: %s\r\nSubject: %s\r\nDate: %s\r\nMessage-ID: <%s@%s>\r\nAuto-Submitted: auto-generated\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n",
 		from, strings.Join(names, ",\r\n "), mime.QEncoding.Encode("utf-8", subject), time.Now().Format(time.RFC1123Z), newID()+newID(), domain)
 	q := quotedprintable.NewWriter(w)
-	fmt.Fprintf(q, "%s\r\n\r\n%s\r\n", text, s.publicURL())
+	fmt.Fprintf(q, "%s\r\n", text)
 	if err := q.Close(); err != nil {
 		return err
 	}
@@ -269,6 +274,7 @@ type mailView struct {
 	To        string `json:"to"`
 	CA        string `json:"ca"`
 	Successes bool   `json:"successes"`
+	Found     bool   `json:"found"`
 	FromFile  bool   `json:"fromFile"`
 }
 
@@ -277,7 +283,7 @@ func (s *Server) mailView() *mailView {
 	if m == nil {
 		return nil
 	}
-	return &mailView{m.Host, m.Port, m.Security, m.User, pass != "" || m.PassEnc != "", m.From, m.To, m.CA, m.Successes, s.store.View().Mail == nil}
+	return &mailView{m.Host, m.Port, m.Security, m.User, pass != "" || m.PassEnc != "", m.From, m.To, m.CA, m.Successes, !m.FoundOff, s.store.View().Mail == nil}
 }
 
 func validHost(h string) bool {
@@ -289,14 +295,14 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		Host, Security, User, Password, From, To, CA string
 		Port                                         int
-		Successes                                    bool
+		Successes, Found                             bool
 		Days                                         []int
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
 	m := &MailSettings{Host: strings.TrimSpace(in.Host), Port: in.Port, Security: in.Security, User: strings.TrimSpace(in.User),
-		From: strings.TrimSpace(in.From), To: strings.TrimSpace(in.To), Successes: in.Successes}
+		From: strings.TrimSpace(in.From), To: strings.TrimSpace(in.To), Successes: in.Successes, FoundOff: !in.Found}
 	if !validHost(m.Host) {
 		return nil, bad("indiquez le nom du serveur SMTP, sans « https:// » ni port")
 	}
@@ -342,7 +348,7 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		m.PassEnc = s.store.Seal(pass, mailLabel)
 	}
-	if err := s.sendMail(m, pass, "Certmanager : notifications activées", "Ce message confirme que Certmanager peut vous envoyer ses notifications."); err != nil {
+	if err := s.sendMail(m, pass, s.store.View().MailTexts, mailTest, testMessage); err != nil {
 		return nil, bad("Rien n'a été enregistré, l'e-mail de test a échoué : %v", err)
 	}
 	if err := s.store.Update(func(d *DB) error { d.Mail = m; return nil }); err != nil {

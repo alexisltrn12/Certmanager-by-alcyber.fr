@@ -138,6 +138,7 @@ type DB struct {
 	ACMEKeys     map[string]string       `json:"acmeKeys"`
 	Issuers      []ManagedIssuer         `json:"issuers"`
 	Mail         *MailSettings           `json:"mail,omitempty"`
+	MailTexts    *MailTexts              `json:"mailTexts,omitempty"`
 	LDAP         *LDAPSettings           `json:"ldap,omitempty"`
 	TOTP         *TOTPSettings           `json:"totp,omitempty"`
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut

@@ -116,6 +116,7 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/alerts/test", s.alertTest)
 	admin("POST /api/mail", s.mailSave)
 	admin("DELETE /api/mail", s.mailDelete)
+	admin("POST /api/mail/texts", s.mailTextsSave)
 	admin("POST /api/ldap", s.ldapSave)
 	admin("DELETE /api/ldap", s.ldapDelete)
 	admin("POST /api/discovery/run", s.discoveryRun)
@@ -544,7 +545,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	out := map[string]any{"certs": certs, "trash": db.trashView(), "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
 		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
-		"mail": s.mailView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "totp": s.totpView(db),
+		"mail": s.mailView(), "mailTexts": s.mailTextsView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "totp": s.totpView(db),
 		"agentFiles": s.agentFiles(), "now": time.Now().UTC()}
 	if s.cfg.CheckUpdates {
 		out["update"] = s.update.view(time.Now())
@@ -961,7 +962,7 @@ func (s *Server) alertTest(http.ResponseWriter, *http.Request) (any, error) {
 	if !s.alertsConfigured() {
 		return nil, bad("aucune alerte n'est configurée")
 	}
-	return nil, s.notify(alert{msg: "Ceci est une alerte de test."})
+	return nil, s.notify(alert{"Ceci est une alerte de test.", mailTest})
 }
 
 // ---- API des agents ----

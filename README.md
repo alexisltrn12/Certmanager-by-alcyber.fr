@@ -151,3 +151,7 @@ go test ./...
 
 Voir [CONTRIBUTING.md](CONTRIBUTING.md). Pour une faille de sécurité, suivez [SECURITY.md](SECURITY.md) au lieu
 d'ouvrir une issue publique.
+
+## Licence
+
+[MIT](LICENSE). Les bibliothèques dans `vendor/` et la police de l'interface gardent leurs propres licences.

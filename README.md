@@ -1,6 +1,8 @@
 # Certmanager
 
-Un serveur central gère vos certificats. Un agent, sur chaque machine Windows ou Linux, les installe et les remplace.
+Un serveur central gère vos certificats TLS. Un agent, sur chaque machine Windows ou Linux, les installe et les remplace.
+
+*Self-hosted TLS certificate manager: a central server plus Windows/Linux agents. The interface and documentation are in French.*
 
 ```
  Sources                    certserver                       certagent
@@ -10,15 +12,21 @@ Un serveur central gère vos certificats. Un agent, sur chaque machine Windows o
 
 L'agent appelle le serveur en HTTPS. Aucun port n'est à ouvrir sur les machines gérées.
 
-Les programmes compilés sont dans les « Releases » du dépôt. Pour les compiler vous-même, voir « Compiler ».
+> **Projet jeune, sans audit de sécurité externe.** Essayez-le d'abord sur une machine de test, gardez l'interface sur
+> votre réseau interne et lisez « Ce qui a été testé » avant de l'utiliser en production.
+
+Téléchargez l'archive de votre système dans les [Releases](../../releases). Elle contient les deux programmes et les
+exemples de configuration. Pour les compiler vous-même, voir « Compiler ».
 
 ## 1. Installer le serveur (Linux)
+
+Depuis le dossier de l'archive décompressée (`linux-amd64` ou `linux-arm64`) :
 
 ```sh
 sudo mkdir -p /etc/certmanager
 sudo cp examples/server.json /etc/certmanager/server.json
 sudo nano /etc/certmanager/server.json      # « hostnames » : le nom ou l'IP que les agents utiliseront
-sudo ./bin/linux-amd64/certserver install      # ou le dossier linux-amd64 d'une release
+sudo ./certserver install                      # après compilation : ./bin/linux-amd64/certserver
 sudo cat /var/lib/certmanager/initial-password.txt
 ```
 
@@ -110,6 +118,19 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
 - Mot de passe oublié : arrêtez le service, lancez
   `sudo -u certmanager certserver reset-password`, puis redémarrez-le.
 
+## Ce qui a été testé
+
+| Fonction | État |
+|---|---|
+| Let's Encrypt avec Cloudflare | utilisé en conditions réelles |
+| Nginx sous Debian | utilisé en conditions réelles |
+| Apache, HAProxy | environnement de test seulement |
+| IIS, Bureau à distance | pas encore testé en conditions réelles |
+| Nginx dans Docker | pas encore testé |
+| Alertes par e-mail | pas encore testé en conditions réelles |
+
+Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
+
 ## Limites actuelles
 
 - Un seul compte administrateur, sans double authentification ni connexion par annuaire.
@@ -125,3 +146,8 @@ Go 1.24 ou plus récent. Les dépendances sont incluses dans `vendor/`.
 go test ./...
 ./build.sh
 ```
+
+## Contribuer
+
+Voir [CONTRIBUTING.md](CONTRIBUTING.md). Pour une faille de sécurité, suivez [SECURITY.md](SECURITY.md) au lieu
+d'ouvrir une issue publique.

@@ -33,6 +33,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for d in linux-amd64 linux-arm64 windows-amd64; do
+            cp -r README.md examples "bin/$d/"
+            [ ! -f LICENSE ] || cp LICENSE "bin/$d/"
+            mkdir -p "bin/$d/licences"
+            cp vendor/golang.org/x/crypto/LICENSE "bin/$d/licences/golang-x-crypto.txt"
+            cp vendor/software.sslmate.com/src/go-pkcs12/LICENSE "bin/$d/licences/go-pkcs12.txt"
+            cp internal/server/web/font-LICENSE.txt "bin/$d/licences/police.txt"
             (cd bin && zip -r "../certmanager-$d.zip" "$d")
           done
           sha256sum certmanager-*.zip > SHA256SUMS

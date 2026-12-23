@@ -44,3 +44,9 @@ func TestNewer(t *testing.T) {
 		}
 	}
 }
+
+func TestReleaseKey(t *testing.T) {
+	if len(ParseKeys(releasePub)) == 0 {
+		t.Error("release.pub ne contient aucune clé lisible : aucun agent n'accepterait de mise à jour")
+	}
+}

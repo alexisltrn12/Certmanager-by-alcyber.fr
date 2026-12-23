@@ -36,8 +36,6 @@ const ICONS = {
   deploy: "M12 3v11M7.5 9.8L12 14.3l4.5-4.5M4 16v4.5h16V16",
   log: "M9 6h11M9 12h11M9 18h11M4.5 6h.1M4.5 12h.1M4.5 18h.1",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 0 0 0-4.4M9 14.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 0 0 0-4.4",
-  linux: "M3 4.5h18v15H3zM7 9.5l3 2.5-3 2.5M12.5 15H17",
-  windows: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
   network: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
   mail: "M3 5.5h18v13H3zM3.5 6.5L12 13l8.5-6.5",
   users: "M9 5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7M2.5 20c0-3.5 2.8-5.5 6.5-5.5s6.5 2 6.5 5.5M16 5.3a3.5 3.5 0 0 1 0 6.4M18.5 15c2 .8 3 2.5 3 5",
@@ -53,6 +51,7 @@ const ICONS = {
 };
 const icon = (name, cls = "") => svg("svg", { class: "icon " + cls, viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: ICONS[name] }));
 const tile = (name, cls = "") => h("span", { class: "tile " + cls }, icon(name));
+const osLogo = (win) => h("span", { class: "tile os" }, h("img", { src: win ? "windows.svg" : "tux.svg", alt: "" }));
 const $app = document.getElementById("app");
 const DAY = 864e5;
 const fmtDate = (d) => new Date(d).toLocaleDateString(LOCALE, { day: "numeric", month: "long", year: "numeric" });
@@ -459,7 +458,7 @@ function updateButton(a) {
 function agentCard(a) {
   const deps = S.deployments.filter((d) => d.agentId === a.id), win = a.os === "windows";
   return h("article", { class: "sheet card" },
-    h("div", { class: "who" }, tile(win ? "windows" : "linux"), h("div", null, h("h2", null, a.name),
+    h("div", { class: "who" }, osLogo(win), h("div", null, h("h2", null, a.name),
       h("p", null, T`${win ? "Windows" : "Linux"}, agent ${a.version}, ${plural(deps.length, T`certificat installé`, T`certificats installés`)}`))),
     h("span", { class: "pill " + (a.online ? "good" : "bad") }, a.online ? T`Connecté` : T`Vu le ${fmtTime(a.lastSeen)}`),
     deps.length > 0 && h("ul", { class: "held" }, deps.map((d) => h("li", null, icon(statusIcon[d.status], statusText[d.status][0]),

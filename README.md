@@ -385,3 +385,7 @@ d'ouvrir une issue publique.
 ## Licence
 
 [MIT](LICENSE). Les bibliothèques et la police de l'interface gardent leurs propres licences.
+
+Le manchot Tux est de Larry Ewing, redessiné par [Garrett LeSage](https://github.com/garrett/Tux) (domaine public).
+Windows et son logo sont des marques de Microsoft : ils servent seulement à indiquer le système d'une machine et ne sont
+pas couverts par la licence MIT. Certmanager n'est ni affilié à Microsoft, ni approuvé par Microsoft.

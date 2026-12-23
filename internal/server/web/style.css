@@ -156,6 +156,10 @@ button.row:focus-visible { outline-offset: -3px; }
 .card .who { align-items: start; }
 .card h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
 .card .tile { color: var(--action); }
+/* Fond clair dans les deux thèmes : le noir du manchot disparaîtrait sur le fond sombre. */
+.tile.os { background: #e8eef6; }
+.tile.os img { width: 1.9rem; height: 1.9rem; object-fit: contain; }
+.tile.os img[src="windows.svg"] { width: 1.4rem; height: 1.4rem; }
 .card .pill { align-self: flex-start; white-space: normal; }
 .card .who p { color: var(--muted); font-size: .95rem; }
 .held { list-style: none; margin: 0; padding: .3rem 1rem; border-radius: 12px; background: var(--well); }

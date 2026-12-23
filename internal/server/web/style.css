@@ -106,6 +106,9 @@ details[open] summary { margin-bottom: .6rem; }
 dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: .35rem 1.25rem; margin: 0; }
 dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 pre { margin: 0; padding: .8rem; background: var(--ground); border: 1px solid var(--rule); white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .95rem; user-select: all; }
+a.btn { display: inline-flex; align-items: center; text-decoration: none; }
+.qr { width: 14rem; max-width: 100%; background: #fff; border: 1px solid var(--rule); justify-self: center; }
+.qr path { fill: #000; }
 .section { border-top: 1px solid var(--rule); padding-top: 1rem; }
 .section .list > li { padding-inline: 0; }
 

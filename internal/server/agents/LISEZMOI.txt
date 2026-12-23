@@ -1,0 +1,2 @@
+build.sh place ici les agents compilés, pour que certserver les contienne et les propose au téléchargement.
+Ils ne sont pas gardés dans le dépôt. Sans eux, l'interface ne propose que le téléchargement depuis GitHub.

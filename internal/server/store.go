@@ -124,6 +124,7 @@ type DB struct {
 	Issuers      []ManagedIssuer         `json:"issuers"`
 	Mail         *MailSettings           `json:"mail,omitempty"`
 	LDAP         *LDAPSettings           `json:"ldap,omitempty"`
+	TOTP         *TOTPSettings           `json:"totp,omitempty"`
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }
 

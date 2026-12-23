@@ -18,6 +18,11 @@ golang.org/x/crypto/cryptobyte
 golang.org/x/crypto/cryptobyte/asn1
 golang.org/x/crypto/md4
 golang.org/x/crypto/pbkdf2
+# rsc.io/qr v0.2.0
+## explicit
+rsc.io/qr
+rsc.io/qr/coding
+rsc.io/qr/gf256
 # software.sslmate.com/src/go-pkcs12 v0.8.0
 ## explicit; go 1.26.0
 software.sslmate.com/src/go-pkcs12

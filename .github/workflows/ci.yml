@@ -38,7 +38,7 @@ jobs:
             mkdir -p "bin/$d/licences"
             cp vendor/golang.org/x/crypto/LICENSE "bin/$d/licences/golang-x-crypto.txt"
             cp vendor/software.sslmate.com/src/go-pkcs12/LICENSE "bin/$d/licences/go-pkcs12.txt"
-            for l in github.com/go-ldap/ldap/v3 github.com/go-asn1-ber/asn1-ber github.com/Azure/go-ntlmssp github.com/google/uuid; do
+            for l in github.com/go-ldap/ldap/v3 github.com/go-asn1-ber/asn1-ber github.com/Azure/go-ntlmssp github.com/google/uuid rsc.io/qr; do
               cp "vendor/$l/LICENSE" "bin/$d/licences/$(echo "$l" | tr / -).txt"
             done
             cp internal/server/web/font-LICENSE.txt "bin/$d/licences/police.txt"

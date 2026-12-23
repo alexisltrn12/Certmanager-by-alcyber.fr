@@ -90,6 +90,29 @@ func (s Service) Uninstall() error {
 	return command("systemctl", "daemon-reload")
 }
 
+// Offline arrête le service le temps de fn, puis le relance. Les fichiers créés par root
+// dans dir sont rendus au propriétaire du dossier, sinon le service ne pourrait plus les lire.
+func (s Service) Offline(dir string, fn func() error) (err error) {
+	root := os.Geteuid() == 0
+	if command("systemctl", "is-active", "--quiet", s.Name) == nil {
+		if !root {
+			return errors.New("lancez cette commande avec sudo")
+		}
+		if err := command("systemctl", "stop", s.Name); err != nil {
+			return err
+		}
+		defer func() { err = errors.Join(err, command("systemctl", "start", s.Name)) }()
+	}
+	if st, e := os.Stat(dir); e == nil && root {
+		if u, ok := st.Sys().(*syscall.Stat_t); ok {
+			defer func() {
+				err = errors.Join(err, command("chown", "-R", fmt.Sprintf("%d:%d", u.Uid, u.Gid), dir))
+			}()
+		}
+	}
+	return fn()
+}
+
 func (s Service) Run(fn func(context.Context) error) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

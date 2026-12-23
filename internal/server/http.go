@@ -78,6 +78,10 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/logout", s.logout)
 	admin("POST /api/password", s.changePassword)
 	admin("GET /api/state", s.state)
+	admin("POST /api/totp/setup", s.totpSetup)
+	admin("POST /api/totp/enable", s.totpEnable)
+	admin("POST /api/totp/recovery", s.totpRecovery)
+	admin("POST /api/totp/disable", s.totpDisable)
 	admin("POST /api/certs/import", s.certImport)
 	admin("POST /api/certs/issue", s.certIssue)
 	admin("POST /api/certs/csr", s.certCSR)
@@ -104,6 +108,7 @@ func (s *Server) routes() http.Handler {
 	admin("POST /api/discovery/run", s.discoveryRun)
 	admin("POST /api/discovery/network", s.discoveryNetwork)
 
+	mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
 	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
 	mux.HandleFunc("POST /agent/v1/sync", reply(s.agent(s.agentSync)))
 	mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
@@ -126,6 +131,9 @@ func (s *Server) routes() http.Handler {
 type session struct {
 	exp   time.Time
 	login string
+	// Secret TOTP proposé à cette session, en attente d'un premier code.
+	setup    []byte
+	setupExp time.Time
 }
 
 type auth struct {
@@ -283,7 +291,7 @@ func (s *Server) verifyPassword(r *http.Request, pw string) error {
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct{ Login, Password string }
+	var in struct{ Login, Password, Code string }
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
@@ -292,6 +300,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		name, err = s.verifyLDAP(r, in.Login, in.Password)
 	} else {
 		err = s.verifyPassword(r, in.Password)
+		if err == nil && s.TOTPActive() {
+			if strings.TrimSpace(in.Code) == "" {
+				return map[string]bool{"totp": true}, nil // la page demande le code
+			}
+			err = s.verifyCode(r, in.Code)
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -303,7 +317,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 			delete(s.auth.sessions, k)
 		}
 	}
-	s.auth.sessions[hashToken(tok)] = session{time.Now().Add(sessionTTL), name}
+	s.auth.sessions[hashToken(tok)] = session{exp: time.Now().Add(sessionTTL), login: name}
 	s.auth.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
@@ -436,7 +450,8 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	out := map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
 		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
-		"mail": s.mailView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "now": time.Now().UTC()}
+		"mail": s.mailView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "totp": s.totpView(db),
+		"agentFiles": agentFiles(), "now": time.Now().UTC()}
 	if r.URL.Query().Has("discovery") { // liste parfois longue : seulement quand l'onglet est ouvert
 		out["discovery"] = s.discoveryView(db)
 	}
@@ -725,14 +740,7 @@ func (s *Server) tokenCreate(http.ResponseWriter, *http.Request) (any, error) {
 		return nil, err
 	}
 	s.event("info", "Code d'enrôlement créé")
-	args := "enroll --server " + s.publicURL() + " --token " + tok
-	if fp := s.tls.caFingerprint(); fp != "" {
-		args += " --ca-sha256 " + fp
-	}
-	return map[string]string{
-		"linux":   "sudo ./certagent " + args + " && sudo ./certagent install",
-		"windows": `.\certagent.exe ` + args + "\n" + `if ($?) { .\certagent.exe install }`,
-	}, nil
+	return enrollCommands(s.publicURL(), tok, s.tls.caFingerprint()), nil
 }
 
 func (s *Server) agentDelete(_ http.ResponseWriter, r *http.Request) (any, error) {

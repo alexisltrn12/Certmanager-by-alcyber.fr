@@ -24,7 +24,8 @@ const usage = `Usage : certserver <commande> [--config server.json]
 
   run              démarre le serveur
   check-config     vérifie la configuration
-  reset-password   crée un nouveau mot de passe administrateur (serveur arrêté)
+  reset-password   crée un nouveau mot de passe administrateur
+  reset-totp       désactive la double authentification du compte administrateur
   install          installe et démarre le service système
   uninstall        retire le service (les données restent)
 `
@@ -71,12 +72,28 @@ func run(cmd, cfgPath string) error {
 	case "check-config":
 		fmt.Println("Configuration valide.")
 		return nil
-	case "reset-password":
-		s, err := server.New(cfg)
-		if err != nil {
-			return err
-		}
-		return s.ResetPassword()
+	case "reset-password", "reset-totp":
+		// Le serveur garde sa base en mémoire : il est arrêté le temps de la modifier.
+		return svc.Offline(cfg.DataDir, func() error {
+			s, err := server.New(cfg)
+			if err != nil {
+				return err
+			}
+			if cmd == "reset-totp" {
+				if err := s.ResetTOTP(); err != nil {
+					return err
+				}
+				fmt.Println("Double authentification désactivée. Le mot de passe seul suffit pour se connecter.")
+				return nil
+			}
+			if err := s.ResetPassword(); err != nil {
+				return err
+			}
+			if s.TOTPActive() {
+				fmt.Println("La double authentification reste active. Si vous avez aussi perdu votre application et vos codes de secours, lancez : certserver reset-totp")
+			}
+			return nil
+		})
 	case "install":
 		// L'installation change les droits de ces dossiers : ils doivent être dédiés.
 		if abs != defaultConfig() {

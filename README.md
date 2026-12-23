@@ -44,8 +44,17 @@ PowerShell administrateur. Choisissez par exemple `"data_dir": "C:/ProgramData/C
 
 ## 2. Relier une machine
 
-Dans « Serveurs », cliquez sur « Ajouter un serveur ». Copiez l'agent sur la machine et lancez la commande affichée.
-Le code sert une fois et expire après une heure.
+Dans « Serveurs », cliquez sur « Ajouter un serveur », choisissez le système de la machine et collez-y la commande
+affichée. Elle récupère l'agent, le relie et l'installe. Son code sert une fois et expire après une heure.
+
+L'agent peut venir de trois endroits :
+
+- **ce serveur** : il contient les agents Linux (x86-64, ARM64) et Windows. La machine n'a pas besoin d'Internet, et la
+  commande vérifie l'empreinte du fichier avant de le lancer ;
+- **GitHub** : l'archive de la même version ;
+- **un fichier que vous avez déjà**, par exemple pris avec le bouton « Télécharger l'agent ».
+
+Le fichier de l'agent se télécharge sans connexion, à l'adresse `/agent/v1/download/…` : il ne contient aucun secret.
 
 ## 3. Installer un certificat
 
@@ -132,6 +141,23 @@ Chaque membre a tous les droits, export des clés privées compris. Un membre re
 8 heures au plus. Le compte administrateur local reste utilisable, même si l'annuaire est en panne : laissez
 l'identifiant vide.
 
+Ces comptes ne passent pas par la double authentification de Certmanager, décrite ci-dessous.
+
+## Double authentification (TOTP)
+
+Facultative, elle protège le compte administrateur local. Dans « Réglages », cliquez sur « Activer », scannez le QR code
+avec une application (Google Authenticator, Aegis, Bitwarden…) et saisissez le code affiché. Dix codes de secours vous
+sont alors donnés, une seule fois : chacun remplace un code de l'application, une fois. L'heure du serveur doit être juste.
+
+Accès perdu ? Sur le serveur, les données et les certificats étant conservés :
+
+```sh
+sudo certserver reset-totp        # désactive la double authentification
+sudo certserver reset-password    # crée un mot de passe, écrit dans initial-password.txt (dossier de données)
+```
+
+Le service est arrêté quelques secondes, puis relancé. Si vous avez tout perdu, lancez les deux commandes.
+
 ## Exporter un certificat
 
 Ouvrez le certificat, puis « Exporter » : PFX, ZIP (certificat, chaîne et clé séparés), PEM en un seul fichier, ou
@@ -152,7 +178,7 @@ chaque personne a le sien, et il s'applique aussi à la page de connexion.
 Sauvegardez le dossier de données, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
 configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour, mais l'onglet
 « SSL Discovery » demande des agents 1.2.0. Pour mettre un agent à jour, lancez `sudo ./certagent install` (sous Windows,
-`certagent.exe install`) depuis la nouvelle archive. Il reste relié au serveur.
+`certagent.exe install`) avec le nouveau fichier, pris dans « Serveurs », « Télécharger l'agent ». Il reste relié au serveur.
 
 ## Réglages de l'agent
 
@@ -180,8 +206,7 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
 - Les clés de l'autorité interne (`ca-*.key`) et de `server-ca.key` ne sont pas chiffrées : seuls les droits du
   dossier les protègent.
 - Le serveur détient toutes vos clés : limitez l'accès au port 8443 à votre réseau interne.
-- Mot de passe oublié : arrêtez le service, lancez
-  `sudo -u certmanager certserver reset-password`, puis redémarrez-le.
+- Mot de passe ou double authentification perdus : voir « Double authentification (TOTP) ».
 
 ## Ce qui a été testé
 
@@ -197,13 +222,15 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
 | SSL Discovery sous Linux et sur le réseau | environnement de test seulement (Nginx) |
 | SSL Discovery sous Windows | pas encore testé sur une vraie machine |
 | OpenLDAP | environnement de test seulement |
+| Double authentification (TOTP) | environnement de test seulement |
+| Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
 
 ## Limites actuelles
 
-- Un seul compte administrateur local, sans double authentification. Tous les comptes ont les mêmes droits.
+- Un seul compte administrateur local. Tous les comptes ont les mêmes droits.
 - Un seul serveur central, sans haute disponibilité. S'il s'arrête, les certificats installés continuent de fonctionner.
 - Une machine retirée garde les certificats déjà installés : révoquez-les auprès de l'autorité si elle est compromise.
 - Les anciens certificats ne sont pas supprimés du magasin Windows.
@@ -216,6 +243,8 @@ Go 1.26 ou plus récent. Les dépendances sont incluses dans `vendor/`.
 go test ./...
 ./build.sh
 ```
+
+`build.sh` place les agents dans `certserver`. Compilé autrement, le serveur ne propose que le lien vers GitHub.
 
 ## Contribuer
 

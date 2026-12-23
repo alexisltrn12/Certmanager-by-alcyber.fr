@@ -64,6 +64,18 @@ func (s Service) Uninstall() error {
 	return nil
 }
 
+// Offline arrête le service le temps de fn, puis le relance.
+func (s Service) Offline(_ string, fn func() error) (err error) {
+	if command("sc.exe", "query", s.WinName) == nil {
+		if e := command("sc.exe", "stop", s.WinName); e != nil && !strings.Contains(e.Error(), "1062") { // 1062 : déjà arrêté
+			return fmt.Errorf("%w (lancez PowerShell en administrateur)", e)
+		}
+		time.Sleep(3 * time.Second)
+		defer func() { err = errors.Join(err, command("sc.exe", "start", s.WinName)) }()
+	}
+	return fn()
+}
+
 // ProtectDir réserve le dossier à SYSTEM et aux administrateurs (SID, donc
 // valable quelle que soit la langue de Windows).
 func ProtectDir(dir string) error {

@@ -342,11 +342,12 @@ function dlgPfxPassword() {
 // ---- Serveurs ----
 function pageAgents() {
   const rows = [...S.agents].sort((a, b) => a.name.localeCompare(b.name));
-  const add = h("button", { class: "btn main", onclick: dlgEnroll }, "Ajouter un serveur");
+  const add = h("div", { class: "actions" }, h("button", { class: "btn", onclick: dlgAgents }, "Télécharger l'agent"),
+    h("button", { class: "btn main", onclick: dlgEnroll }, "Ajouter un serveur"));
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, "Serveurs"), h("p", null, "Les machines Windows et Linux où l'agent installe vos certificats.")), rows.length > 0 && add),
     h("div", { class: "sheet" }, rows.length === 0
-      ? h("div", { class: "empty" }, h("h2", null, "Aucun serveur relié"), h("p", null, "Copiez l'agent sur une machine, puis lancez la commande fournie par « Ajouter un serveur »."), add)
+      ? h("div", { class: "empty" }, h("h2", null, "Aucun serveur relié"), h("p", null, "« Ajouter un serveur » donne une commande à coller sur la machine : elle télécharge l'agent, l'installe et relie la machine."), add)
       : h("ul", { class: "list" }, rows.map((a) => h("li", null,
           h("div", { class: "grow" }, h("b", null, a.name),
             h("p", null, `${a.os === "windows" ? "Windows" : "Linux"}, agent ${a.version}, ${plural(S.deployments.filter((d) => d.agentId === a.id).length, "certificat installé", "certificats installés")}`)),
@@ -354,14 +355,59 @@ function pageAgents() {
           h("button", { class: "btn danger", onclick: () => confirmDialog("Retirer le serveur", `L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, "Retirer", async () => { await api("DELETE", `/api/agents/${a.id}`); toast("Serveur retiré"); await refresh(); }) }, "Retirer"))))),
   ];
 }
+const platforms = [["linux-amd64", "Linux", "Processeur Intel ou AMD, le cas le plus courant"], ["linux-arm64", "Linux ARM", "Raspberry Pi, serveurs ARM"], ["windows-amd64", "Windows", "Windows et Windows Server, 64 bits"]];
+const choices = (label, name, opts, onchange) => h("fieldset", { class: "choices", "aria-label": label }, opts.map(([v, t], i) =>
+  h("label", null, h("input", { type: "radio", name, value: v, checked: i === 0, onchange: () => onchange(v) }), t)));
+const agentLink = (f, text, cls = "btn") => h("a", { class: cls, href: f.path, download: f.file }, text);
+const githubLink = () => h("a", { class: "btn", href: S.agentFiles.github, target: "_blank", rel: "noreferrer" }, "Ouvrir la page GitHub");
+const mega = (n) => (n / 1e6).toLocaleString("fr-FR", { maximumFractionDigits: 1 }) + " Mo";
+
+function dlgAgents() {
+  const A = S.agentFiles;
+  const here = platforms.filter(([id]) => A.files[id]);
+  openDialog("Télécharger l'agent", h("div", { class: "stack" },
+    here.length
+      ? h("div", { class: "section" }, h("ul", { class: "list" }, here.map(([id, name, who]) => h("li", null,
+          h("div", { class: "grow" }, h("b", null, name), h("p", null, `${who}. ${mega(A.files[id].size)}`),
+            h("details", null, h("summary", null, "Empreinte SHA-256"), h("p", null, A.files[id].sha256))),
+          agentLink(A.files[id], "Télécharger")))))
+      : h("p", null, "Ce serveur a été compilé sans les agents. Prenez-les sur GitHub."),
+    h("div", { class: "stack section" }, h("h3", null, "Depuis GitHub"),
+      h("p", { class: "muted" }, `Les archives de la version ${A.version} contiennent aussi l'agent.`), h("div", null, githubLink())),
+    h("div", { class: "stack section" }, h("h3", null, "Que faire du fichier ?"),
+      h("p", { class: "muted" }, "Nouvelle machine : passez par « Ajouter un serveur », qui donne la commande à lancer."),
+      h("p", { class: "muted" }, "Machine déjà reliée : pour mettre son agent à jour, lancez ceci dans le dossier du fichier. Elle reste reliée."),
+      h("p", null, "Linux"), copyBlock("chmod +x certagent && sudo ./certagent install"),
+      h("p", null, "Windows, dans PowerShell en administrateur"), copyBlock(".\\certagent.exe install"))));
+}
+
 async function dlgEnroll() {
-  try {
-    const r = await api("POST", "/api/tokens");
-    openDialog("Ajouter un serveur", h("div", { class: "stack" },
-      h("p", null, "Copiez l'agent sur la machine, ouvrez un terminal dans son dossier et lancez la commande. Le code sert une seule fois et expire dans une heure."),
-      h("h3", null, "Linux"), copyBlock(r.linux),
-      h("h3", null, "Windows, dans PowerShell en administrateur"), copyBlock(r.windows)));
-  } catch (x) { toast(x.message); }
+  let r;
+  try { r = await api("POST", "/api/tokens"); } catch (x) { toast(x.message); return; }
+  const A = S.agentFiles;
+  let os = platforms[0][0];
+  const ways = [["server", "Depuis ce serveur"], ["github", "Depuis GitHub"], ["file", "J'ai déjà le fichier"]].filter(([w]) => w !== "server" || Object.keys(A.files).length);
+  let way = ways[0][0];
+  const out = h("div", { class: "stack" });
+  const show = () => {
+    const win = os.startsWith("windows"), cmd = r[os][way], f = A.files[os];
+    out.replaceChildren(
+      h("p", { class: "muted" }, {
+        server: "La machine télécharge l'agent ici, vérifie son empreinte, puis se relie.",
+        github: "La machine doit avoir accès à Internet" + (win ? "." : ", et le programme unzip."),
+        file: "Copiez l'agent sur la machine et ouvrez un terminal dans son dossier.",
+      }[way]),
+      ...(way === "file" ? [h("div", { class: "actions" }, f && agentLink(f, "Télécharger l'agent"), githubLink())] : []),
+      h("h3", null, win ? "À coller dans PowerShell, en administrateur" : "À coller dans le terminal de la machine"),
+      ...(cmd ? [copyBlock(cmd)] : [h("p", null, "Cet agent n'est pas disponible sur ce serveur. Choisissez GitHub.")]),
+      ...(win && way !== "file" ? [h("p", { class: "muted" }, "Avant Windows Server 2019, la commande curl.exe n'existe pas : choisissez « J'ai déjà le fichier ».")] : []));
+  };
+  show();
+  openDialog("Ajouter un serveur", h("div", { class: "stack" },
+    h("p", null, "Le code contenu dans la commande sert une seule fois et expire dans une heure."),
+    h("h3", null, "Système de la machine"), choices("Système de la machine", "os", platforms, (v) => { os = v; show(); }),
+    h("h3", null, "Où prendre l'agent"), choices("Où prendre l'agent", "way", ways, (v) => { way = v; show(); }),
+    out));
 }
 
 // ---- SSL Discovery ----
@@ -622,6 +668,74 @@ function dlgLDAP() {
   }));
 }
 
+// ---- Double authentification ----
+const codeField = (label = "Code de l'application, ou code de secours") => field(label, "code", { required: true, autocomplete: "one-time-code", maxlength: 24 });
+function qrCode(size, path) {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), p = document.createElementNS(ns, "path");
+  svg.setAttribute("class", "qr"); svg.setAttribute("viewBox", `-4 -4 ${size + 8} ${size + 8}`);
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "QR code à scanner");
+  p.setAttribute("d", path); svg.append(p);
+  return svg;
+}
+function dlgRecovery(codes) {
+  const text = codes.join("\n");
+  openDialog("Codes de secours", h("div", { class: "stack" },
+    h("p", null, "Si vous perdez votre téléphone, chacun de ces codes remplace une fois celui de l'application. Gardez-les ailleurs que sur ce téléphone."),
+    h("p", { class: "notice" }, "Ils ne seront plus jamais affichés."),
+    copyBlock(text),
+    h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => download("certmanager-codes-de-secours.txt", `Codes de secours Certmanager (${location.host})\n\n${text}\n`, "text/plain") }, "Télécharger"))));
+}
+function dlgTotp() {
+  const d = openDialog("Activer la double authentification", form([
+    h("p", { class: "muted" }, "Il vous faut une application comme Google Authenticator, Microsoft Authenticator, Aegis ou Bitwarden."), confirmField(),
+  ], "Continuer", async (f) => {
+    const r = await api("POST", "/api/totp/setup", { confirm: f.get("confirm") });
+    d.close(); dlgTotpScan(r);
+  }));
+}
+function dlgTotpScan(r) {
+  const d = openDialog("Activer la double authentification", form([
+    h("p", null, "Scannez ce QR code avec l'application, puis saisissez le code à 6 chiffres qu'elle affiche."),
+    qrCode(r.size, r.path),
+    h("details", null, h("summary", null, "Impossible de scanner ?"), h("div", { class: "stack" },
+      h("p", { class: "muted" }, "Saisissez cette clé dans l'application, avec le type « basé sur le temps »."), copyBlock(r.secret.match(/.{1,4}/g).join(" ")))),
+    codeField("Code à 6 chiffres"),
+  ], "Activer", async (f) => {
+    const x = await api("POST", "/api/totp/enable", { code: f.get("code") });
+    await refresh(); d.close(); toast("Double authentification activée"); dlgRecovery(x.codes);
+  }));
+  d.querySelector("input[name=code]").focus();
+}
+function dlgNewRecovery() {
+  const d = openDialog("Nouveaux codes de secours", form([
+    h("p", { class: "muted" }, "Les anciens codes ne marcheront plus."), confirmField(), codeField(),
+  ], "Créer les codes", async (f) => {
+    const x = await api("POST", "/api/totp/recovery", { confirm: f.get("confirm"), code: f.get("code") });
+    await refresh(); d.close(); dlgRecovery(x.codes);
+  }));
+}
+function dlgTotpOff() {
+  const d = openDialog("Désactiver la double authentification", form([
+    h("p", null, "Le mot de passe seul suffira pour se connecter. Les codes de secours seront effacés."), confirmField(), codeField(),
+  ], "Désactiver", async (f) => {
+    await api("POST", "/api/totp/disable", { confirm: f.get("confirm"), code: f.get("code") });
+    await refresh(); d.close(); toast("Double authentification désactivée");
+  }, true));
+}
+function totpSection() {
+  const t = S.totp;
+  return [
+    h("h2", null, "Double authentification (TOTP)"),
+    h("p", null, t ? `Active : un code est demandé à chaque connexion du compte administrateur local. ${t.recovery ? "Il reste " + plural(t.recovery, "code de secours", "codes de secours") : "Il ne reste aucun code de secours"}.`
+      : "Demandez, en plus du mot de passe administrateur local, un code donné par une application de votre téléphone."),
+    S.ldap && h("p", null, "Les comptes de l'annuaire ne sont pas concernés : ils se connectent sans ce code."),
+    S.login ? h("p", null, "Connectez-vous avec le compte administrateur local pour changer ce réglage.")
+      : h("div", { class: "actions" }, t
+        ? [h("button", { class: "btn", onclick: dlgNewRecovery }, "Créer de nouveaux codes de secours"), h("button", { class: "btn danger", onclick: dlgTotpOff }, "Désactiver")]
+        : h("button", { class: "btn main", onclick: dlgTotp }, "Activer")),
+  ];
+}
+
 // ---- Journal et réglages ----
 function pageLog() {
   const cls = { info: "", warn: "soon", error: "bad" };
@@ -683,6 +797,7 @@ function pageSettings() {
       h("div", { class: "actions" },
         h("button", { class: S.pfxDefault ? "btn" : "btn main", onclick: dlgPfxPassword }, S.pfxDefault ? "Changer le mot de passe PFX" : "Définir le mot de passe PFX"),
         S.pfxDefault && h("button", { class: "btn danger", onclick: () => confirmDialog("Supprimer le mot de passe PFX par défaut", "Il faudra en saisir un à chaque export. Les fichiers déjà exportés gardent le leur.", "Supprimer", async () => { await api("DELETE", "/api/pfx-password"); toast("Mot de passe PFX supprimé"); await refresh(); }) }, "Supprimer")),
+      totpSection().flat().filter(Boolean),
       h("h2", null, "Mot de passe administrateur local"), pw)),
   ];
 }
@@ -713,8 +828,28 @@ async function renderLogin() {
     h("h1", { class: "brand" }, logo(), "Certmanager"),
     o.ldap && field("Identifiant", "login", { autocomplete: "username" }, "Celui de l'annuaire. Laissez vide pour le compte administrateur local."),
     field(o.ldap ? "Mot de passe" : "Mot de passe administrateur", "password", { type: "password", required: true, autocomplete: "current-password" }, !o.ldap && local),
-  ], "Se connecter", async (f) => { await api("POST", "/api/login", { login: f.get("login") || "", password: f.get("password") }); await refresh(); })));
+  ], "Se connecter", async (f) => { 
+    const body = { login: f.get("login") || "", password: f.get("password") };
+    const r = await api("POST", "/api/login", body);
+    if (r.totp) renderCode(body); else await refresh();
+  })));
   $app.querySelector("input").focus();
+}
+// Deuxième étape de la connexion, quand la double authentification est active.
+function renderCode(body) {
+  let backup = false;
+  const show = () => {
+    const f = form([
+      h("h1", { class: "brand" }, logo(), "Certmanager"),
+      backup ? field("Code de secours", "code", { required: true, maxlength: 24, placeholder: "XXXX-XXXX-XXXX-XXXX" }, "Chaque code ne sert qu'une fois.")
+        : field("Code à 6 chiffres", "code", { required: true, inputmode: "numeric", autocomplete: "one-time-code", maxlength: 7 }, "Celui affiché par votre application d'authentification."),
+      h("button", { class: "btn plain", type: "button", onclick: () => { backup = !backup; show(); } }, backup ? "Utiliser l'application" : "Utiliser un code de secours"),
+      backup && h("p", { class: "muted" }, "Plus aucun code ? Sur le serveur, lancez « sudo certserver reset-totp »."),
+    ], "Se connecter", async (x) => { await api("POST", "/api/login", { ...body, code: x.get("code") }); await refresh(); });
+    $app.replaceChildren(h("div", { class: "login" }, f));
+    f.querySelector("input").focus();
+  };
+  show();
 }
 window.addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach((d) => d.close()); render(); if (S && onDiscovery()) refresh().catch((e) => toast(e.message)); });
 // Actualisation discrète : jamais pendant une saisie.

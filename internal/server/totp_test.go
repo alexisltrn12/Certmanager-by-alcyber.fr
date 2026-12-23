@@ -78,7 +78,7 @@ func TestTOTPLogin(t *testing.T) {
 		t.Error("le mot de passe seul ne doit pas ouvrir de session", code, out)
 	}
 	now := totpCode(raw, time.Now().Unix()/totpPeriod)
-	if code, out := try("faux", now); code != 403 || out["error"] != "mot de passe incorrect" {
+	if code, out := try("faux", now); code != 403 || out["error"] != "identifiant ou mot de passe incorrect" {
 		t.Error(code, out)
 	}
 	if code, out := try(testPw, now); code != 200 || n.cookie == nil {

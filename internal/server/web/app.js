@@ -91,7 +91,9 @@ async function api(method, path, body) {
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 async function refresh() {
-  S = await api("GET", statePath());
+  const x = await api("GET", statePath());
+  if (x.mustChange) { S = null; renderFirst(); return; }
+  S = x;
   if (outdated() && !document.querySelector("dialog")) location.reload(); else render();
 }
 // Après une mise à jour du serveur, une page restée ouverte est rechargée.
@@ -1057,26 +1059,44 @@ function scene() {
     spots.map((p) => machine(...p))),
     h("p", null, T`Obtient, installe et renouvelle vos certificats TLS.`));
 }
-async function renderLogin() {
+function openGate() {
   document.querySelectorAll("dialog").forEach((d) => d.remove());
   shown = "";
   document.title = "Certmanager";
   $app.replaceChildren(h("div", { class: "login" }, scene(), h("div", { class: "gate" })));
+}
+async function renderLogin() {
+  openGate();
   const o = await api("GET", "/api/login").catch(() => ({}));
   if (S) return;
-  const local = T`Au premier démarrage, il est dans initial-password.txt, sur le serveur.`;
   $app.querySelector(".gate").replaceChildren(form([
     h("h1", { class: "brand" }, logo(), "Certmanager"),
-    o.ldap && field(T`Identifiant`, "login", { autocomplete: "username" }, T`Celui de l'annuaire. Laissez vide pour le compte administrateur local.`),
-    field(o.ldap ? T`Mot de passe` : T`Mot de passe administrateur`, "password", { type: "password", required: true, autocomplete: "current-password" }, !o.ldap && local),
+    field(T`Identifiant`, "login", { required: true, autocomplete: "username", autocapitalize: "none", spellcheck: "false" }, o.ldap && T`Celui de l'annuaire, ou « admin » pour le compte administrateur local.`),
+    field(T`Mot de passe`, "password", { type: "password", required: true, autocomplete: "current-password" }),
   ], T`Se connecter`, async (f) => { 
-    const body = { login: f.get("login") || "", password: f.get("password") };
+    const body = { login: f.get("login"), password: f.get("password") };
     const r = await api("POST", "/api/login", body);
     if (r.totp) renderCode(body); else await refresh();
   }), h("select", { class: "lang", "aria-label": T`Langue`, onchange: (e) => {
     if (!setLang(e.target.value)) toast(T`Ce navigateur ne garde pas les réglages : la langue ne peut pas être changée`);
   } }, Object.entries(LANGS).map(([v, t]) => h("option", { value: v, lang: v, selected: v === LANG }, t))));
   $app.querySelector("input").focus();
+}
+// Première connexion : le mot de passe de départ doit être remplacé avant d'aller plus loin.
+function renderFirst() {
+  openGate();
+  $app.querySelector(".gate").replaceChildren(form([
+    h("h1", { class: "brand" }, logo(), "Certmanager"),
+    h("p", null, T`Première connexion : remplacez le mot de passe de départ par le vôtre.`),
+    h("input", { name: "login", value: "admin", autocomplete: "username", hidden: true }), // pour les gestionnaires de mots de passe
+    field(T`Nouveau mot de passe`, "next", { type: "password", required: true, minlength: 12, autocomplete: "new-password" }, T`12 caractères au minimum.`),
+    field(T`Nouveau mot de passe, encore une fois`, "again", { type: "password", required: true, autocomplete: "new-password" }),
+  ], T`Enregistrer et continuer`, async (f) => {
+    if (f.get("next") !== f.get("again")) throw new Error(T`Les deux nouveaux mots de passe sont différents.`);
+    await api("POST", "/api/password", { next: f.get("next") });
+    await refresh(); toast(T`Mot de passe changé`);
+  }));
+  $app.querySelector("input:not([hidden])").focus();
 }
 // Deuxième étape de la connexion, quand la double authentification est active.
 function renderCode(body) {

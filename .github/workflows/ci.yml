@@ -29,7 +29,7 @@ jobs:
           sed -i 's#image: ghcr.io/.*#image: certmanager:test#' compose.yaml
           echo CERTMANAGER_HOSTNAMES=localhost > .env
           docker compose up -d --wait --wait-timeout 90 || { docker compose logs; exit 1; }
-          docker compose exec -T certmanager test -s /data/initial-password.txt
+          curl -fsSk -H 'X-Certmanager: 1' -d '{"login":"admin","password":"certmanager"}' https://localhost:8443/api/login
   # Une version publiée sans signature priverait tous les agents de cette mise à jour.
   signature:
     if: startsWith(github.ref, 'refs/tags/v')

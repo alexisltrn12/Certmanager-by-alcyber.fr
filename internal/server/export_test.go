@@ -34,7 +34,7 @@ func newTest(t *testing.T) (*Server, *testClient) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.store.Update(func(d *DB) error { d.AdminHash = hashPassword(testPw); return nil })
+	s.store.Update(func(d *DB) error { d.AdminHash, d.MustChange = hashPassword(testPw), false; return nil })
 	c := &testClient{t: t, h: s.routes()}
 	if code, out := c.call("POST", "/api/login", map[string]any{"password": testPw}); code != 200 {
 		t.Fatal(out)

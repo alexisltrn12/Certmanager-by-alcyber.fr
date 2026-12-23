@@ -80,10 +80,13 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/login", reply(s.csrf(s.login)))
 	mux.HandleFunc("GET /api/login", reply(s.loginOptions))
 
+	// Les seules actions permises avant d'avoir changé le mot de passe de départ.
+	signedIn := func(pat string, h handler) { mux.HandleFunc(pat, reply(s.csrf(s.signedIn(h)))) }
+	signedIn("POST /api/logout", s.logout)
+	signedIn("POST /api/password", s.changePassword)
+	signedIn("GET /api/state", s.state)
+
 	admin := func(pat string, h handler) { mux.HandleFunc(pat, reply(s.csrf(s.admin(h)))) }
-	admin("POST /api/logout", s.logout)
-	admin("POST /api/password", s.changePassword)
-	admin("GET /api/state", s.state)
 	admin("POST /api/totp/setup", s.totpSetup)
 	admin("POST /api/totp/enable", s.totpEnable)
 	admin("POST /api/totp/recovery", s.totpRecovery)
@@ -241,6 +244,21 @@ func (s *Server) csrf(h handler) handler {
 }
 
 func (s *Server) admin(h handler) handler {
+	return s.signedIn(func(w http.ResponseWriter, r *http.Request) (any, error) {
+		if s.mustChange(r) {
+			return nil, httpError{403, "changez d'abord le mot de passe de départ"}
+		}
+		return h(w, r)
+	})
+}
+
+// mustChange indique que la session vient du mot de passe de départ, encore à changer.
+func (s *Server) mustChange(r *http.Request) bool {
+	x, _ := s.session(r)
+	return x.login == "" && s.store.View().MustChange
+}
+
+func (s *Server) signedIn(h handler) handler {
 	return func(w http.ResponseWriter, r *http.Request) (any, error) {
 		if _, ok := s.session(r); ok {
 			return h(w, r)
@@ -313,10 +331,15 @@ func (s *Server) dropLDAPSessions() {
 	}
 }
 
-// loginOptions dit à la page de connexion s'il faut demander un identifiant.
+// loginOptions dit à la page de connexion si les comptes d'un annuaire sont acceptés.
 func (s *Server) loginOptions(http.ResponseWriter, *http.Request) (any, error) {
 	return map[string]bool{"ldap": s.store.View().LDAP != nil}, nil
 }
+
+var (
+	errPassword = httpError{403, "mot de passe incorrect"}
+	errLogin    = httpError{403, "identifiant ou mot de passe incorrect"}
+)
 
 func (s *Server) verifyPassword(r *http.Request, pw string) error {
 	ip, key := clientIP(r), limitKey(r)
@@ -332,7 +355,7 @@ func (s *Server) verifyPassword(r *http.Request, pw string) error {
 	<-s.auth.slots
 	if !ok {
 		s.event("warn", "Mot de passe refusé depuis %s", ip)
-		return httpError{403, "mot de passe incorrect"}
+		return errPassword
 	}
 	s.auth.forgive(key)
 	return nil
@@ -344,10 +367,17 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, err
 	}
 	name, err := "", error(nil)
-	if strings.TrimSpace(in.Login) != "" {
-		name, err = s.verifyLDAP(r, in.Login, in.Password)
+	// Un identifiant vide désigne aussi le compte local, comme avant la 1.12.
+	if login := strings.TrimSpace(in.Login); login != "" && !strings.EqualFold(login, adminLogin) {
+		name, err = s.verifyLDAP(r, login, in.Password)
+		if errors.Is(err, errRefused) && s.store.View().LDAP == nil {
+			err = errLogin
+		}
 	} else {
 		err = s.verifyPassword(r, in.Password)
+		if errors.Is(err, errPassword) {
+			err = errLogin
+		}
 		if err == nil && s.TOTPActive() {
 			if strings.TrimSpace(in.Code) == "" {
 				return map[string]bool{"totp": true}, nil // la page demande le code
@@ -394,11 +424,21 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	if len([]rune(in.Next)) < 12 {
 		return nil, bad("le nouveau mot de passe doit compter au moins 12 caractères")
 	}
-	if err := s.verifyPassword(r, in.Current); err != nil {
-		return nil, err
+	// À la première connexion, le mot de passe de départ vient d'être saisi : il n'est pas redemandé.
+	first := s.mustChange(r)
+	if !first {
+		if err := s.verifyPassword(r, in.Current); err != nil {
+			return nil, err
+		}
 	}
 	h := hashPassword(in.Next)
-	if err := s.store.Update(func(d *DB) error { d.AdminHash = h; return nil }); err != nil {
+	if err := s.store.Update(func(d *DB) error {
+		if first && !d.MustChange { // changé entre-temps par une autre session
+			return httpError{401, "connectez-vous"}
+		}
+		d.AdminHash, d.MustChange = h, false
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	// Les autres sessions sont fermées.
@@ -465,6 +505,9 @@ type issuerView struct {
 }
 
 func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if s.mustChange(r) {
+		return map[string]bool{"mustChange": true}, nil
+	}
 	me, _ := s.session(r)
 	db := s.store.View()
 	certs, agents, deps := []certView{}, []agentView{}, []*Deployment{}

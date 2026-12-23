@@ -128,6 +128,7 @@ type Event struct {
 
 type DB struct {
 	AdminHash    string                  `json:"adminHash"`
+	MustChange   bool                    `json:"mustChange,omitempty"` // le mot de passe de départ est encore en place
 	Certificates map[string]*Certificate `json:"certificates"`
 	Trash        map[string]*Trashed     `json:"trash,omitempty"`
 	Agents       map[string]*Agent       `json:"agents"`

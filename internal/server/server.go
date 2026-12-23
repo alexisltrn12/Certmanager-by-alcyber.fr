@@ -31,6 +31,10 @@ const (
 	issueTimeout  = 10 * time.Minute
 	enrollTTL     = time.Hour
 	initialPwFile = "initial-password.txt"
+
+	// Compte local. Le mot de passe de départ est public : rien n'est accessible avant de l'avoir changé.
+	adminLogin = "admin"
+	startPw    = "certmanager"
 )
 
 type Server struct {
@@ -79,7 +83,7 @@ func New(cfg *Config) (*Server, error) {
 		return nil, err
 	}
 	if st.View().AdminHash == "" {
-		if err := s.ResetPassword(); err != nil {
+		if err := st.Update(func(d *DB) error { d.AdminHash, d.MustChange = hashPassword(startPw), true; return nil }); err != nil {
 			return nil, err
 		}
 	}
@@ -87,16 +91,17 @@ func New(cfg *Config) (*Server, error) {
 }
 
 // ResetPassword crée un mot de passe administrateur et l'écrit dans le dossier de données.
+// Il est aléatoire : un serveur déjà en service ne doit pas revenir au mot de passe de départ, connu de tous.
 func (s *Server) ResetPassword() error {
 	pw := newSecret()[:20]
-	if err := s.store.Update(func(d *DB) error { d.AdminHash = hashPassword(pw); return nil }); err != nil {
+	if err := s.store.Update(func(d *DB) error { d.AdminHash, d.MustChange = hashPassword(pw), false; return nil }); err != nil {
 		return err
 	}
 	path := filepath.Join(s.cfg.DataDir, initialPwFile)
 	if err := WriteFileAtomic(path, []byte(pw+"\n"), 0o600); err != nil {
 		return err
 	}
-	log.Printf("Mot de passe administrateur écrit dans %s", path)
+	log.Printf("Mot de passe du compte « %s » écrit dans %s", adminLogin, path)
 	return nil
 }
 
@@ -136,6 +141,9 @@ func (s *Server) Run(ctx context.Context) error {
 		go func() { errc <- h.ListenAndServe() }()
 	}
 	log.Printf("Interface disponible sur %s", s.publicURL())
+	if s.store.View().MustChange {
+		log.Printf("Première connexion : identifiant « %s », mot de passe « %s ». Changez-le tout de suite : il est connu de tous.", adminLogin, startPw)
+	}
 	var err error
 	select {
 	case <-ctx.Done():

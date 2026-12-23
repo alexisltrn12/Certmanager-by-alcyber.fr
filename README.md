@@ -35,10 +35,15 @@ sudo mkdir -p /etc/certmanager
 sudo cp examples/server.json /etc/certmanager/server.json
 sudo nano /etc/certmanager/server.json      # « hostnames » : le nom ou l'IP que les agents utiliseront
 sudo ./certserver install                      # après compilation : ./bin/linux-amd64/certserver
-sudo cat /var/lib/certmanager/initial-password.txt
 ```
 
-Ouvrez `https://votre-serveur:8443` et changez le mot de passe dans « Réglages ». Le navigateur signale une autorité
+Ouvrez `https://votre-serveur:8443` et connectez-vous avec l'identifiant `admin` et le mot de passe `certmanager`.
+Certmanager vous demande aussitôt d'en choisir un autre ; rien n'est accessible avant.
+
+> **Faites-le dès l'installation, avant d'ouvrir l'accès à d'autres réseaux.** Ce mot de passe de départ est public :
+> tant qu'il n'est pas changé, la première personne qui atteint la page peut prendre la main sur le serveur.
+
+Le navigateur signale une autorité
 inconnue : c'est normal, le serveur a créé la sienne. Pour l'éviter, renseignez `tls_cert` et `tls_key`, avec une
 autorité que toutes vos machines reconnaissent déjà.
 
@@ -52,10 +57,10 @@ Il faut Docker avec Compose. Dans un dossier vide, placez [`compose.yaml`](compo
 ```sh
 echo "CERTMANAGER_HOSTNAMES=certs.exemple.fr" > .env     # le nom ou l'IP que les agents utiliseront
 docker compose up -d
-docker compose exec certmanager cat /data/initial-password.txt
 ```
 
-Ouvrez `https://votre-serveur:8443` et changez le mot de passe dans « Réglages ».
+Ouvrez `https://votre-serveur:8443`, connectez-vous avec `admin` et `certmanager`, puis choisissez tout de suite votre mot
+de passe, comme expliqué dans la partie 1.
 
 | Variable | Usage |
 |---|---|
@@ -75,7 +80,8 @@ avant `server.json`. Pour les autres réglages, montez votre propre `server.json
   `docker compose run --rm --no-deps --user 0 --cap-add DAC_OVERRIDE --entrypoint tar certmanager -C /data -cz . > sauvegarde.tar.gz`,
   puis `docker compose start`. Ce fichier contient aussi la clé maîtresse : protégez-le.
 - **Mot de passe perdu** : `docker compose stop`, puis `docker compose run --rm certmanager reset-password` (ou
-  `reset-totp`), puis `docker compose start`.
+  `reset-totp`), puis `docker compose start`. Le nouveau mot de passe s'affiche avec
+  `docker compose exec certmanager cat /data/initial-password.txt`.
 - `docker compose down -v` efface le volume, donc toutes vos clés.
 
 Pour passer une installation existante dans Docker, arrêtez l'ancien service et ses redémarrages automatiques
@@ -188,8 +194,8 @@ Un réglage fait dans l'interface remplace celui de `alerts` dans `server.json`,
    sont suivis, mais pas le groupe principal des comptes (« Utilisateurs du domaine »).
 
 Chaque membre a tous les droits, export des clés privées compris. Un membre retiré du groupe garde sa session ouverte
-8 heures au plus. Le compte administrateur local reste utilisable, même si l'annuaire est en panne : laissez
-l'identifiant vide.
+8 heures au plus. Le compte administrateur local reste utilisable, même si l'annuaire est en panne :
+son identifiant est `admin`. Un compte de l'annuaire qui porte ce nom ne peut donc pas se connecter.
 
 Ces comptes ne passent pas par la double authentification de Certmanager, décrite ci-dessous.
 
@@ -203,7 +209,7 @@ Accès perdu ? Sur le serveur, les données et les certificats étant conservés
 
 ```sh
 sudo certserver reset-totp        # désactive la double authentification
-sudo certserver reset-password    # crée un mot de passe, écrit dans initial-password.txt (dossier de données)
+sudo certserver reset-password    # crée un mot de passe pour « admin », écrit dans initial-password.txt (dossier de données)
 ```
 
 Le service est arrêté quelques secondes, puis relancé. Si vous avez tout perdu, lancez les deux commandes.

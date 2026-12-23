@@ -171,15 +171,16 @@ ni les fichiers PKCS#12 écrits par les agents (`p12_password`).
 ## Langue de l'interface
 
 Français, anglais, espagnol, italien, portugais ou allemand. L'interface suit la langue du navigateur ; changez-la sur la
-page de connexion ou dans « Réglages », puis « Langue ». Le choix est gardé dans le navigateur.
+page de connexion ou dans « Réglages », puis « Apparence ». Le choix est gardé dans le navigateur.
 
 Le journal et les erreurs du serveur sont traduits à l'affichage. Restent en français : les e-mails et le webhook d'alerte,
 `audit.log`, la ligne de commande et cette documentation.
 
 ## Thème clair ou sombre
 
-« Réglages », puis « Thème » : clair, sombre, ou comme l'appareil (par défaut). Le choix est gardé dans le navigateur :
-chaque personne a le sien, et il s'applique aussi à la page de connexion.
+Le bouton « Changer de thème » du menu passe de l'un à l'autre. Dans « Réglages », puis « Apparence », vous pouvez aussi
+suivre l'appareil (par défaut). Le choix est gardé dans le navigateur : chaque personne a le sien, et il s'applique aussi
+à la page de connexion.
 
 ## Mettre à jour le serveur
 

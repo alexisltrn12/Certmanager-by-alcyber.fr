@@ -14,18 +14,45 @@ function h(tag, props, ...kids) {
   el.append(...kids.flat(Infinity).filter((k) => k != null && k !== false));
   return el;
 }
-// Logo tracé dans la page, pour suivre les couleurs du thème clair ou sombre. Même dessin que icon.svg.
-function logo() {
-  const svg = (tag, props, ...kids) => {
-    const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
-    for (const [k, v] of Object.entries(props)) el.setAttribute(k, v);
-    el.append(...kids);
-    return el;
-  };
-  return svg("svg", { class: "logo", viewBox: "16 16 210 224", "aria-hidden": "true" },
-    svg("path", { class: "ring", d: "M194.49 42.89A108 108 0 1 0 213.11 194.49L187.89 174.79A76 76 0 1 1 174.79 68.11ZM202.25 24.84L159.15 80.01L221.92 92.25Z" }),
-    svg("path", { class: "key", d: "M128 88a24 24 0 0 1 12 44.8L147 168H109L116 132.8A24 24 0 0 1 128 88Z" }));
+function svg(tag, props, ...kids) {
+  const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+  for (const [k, v] of Object.entries(props)) el.setAttribute(k, v);
+  el.append(...kids.flat());
+  return el;
 }
+// Logo tracé dans la page, pour suivre les couleurs du thème clair ou sombre. Même dessin que icon.svg.
+const RING = "M194.49 42.89A108 108 0 1 0 213.11 194.49L187.89 174.79A76 76 0 1 1 174.79 68.11ZM202.25 24.84L159.15 80.01L221.92 92.25Z";
+const KEYHOLE = "M128 88a24 24 0 0 1 12 44.8L147 168H109L116 132.8A24 24 0 0 1 128 88Z";
+const logo = () => svg("svg", { class: "logo", viewBox: "16 16 210 224", "aria-hidden": "true" },
+  svg("path", { class: "ring", d: RING }), svg("path", { class: "key", d: KEYHOLE }));
+
+// Icônes au trait, sur une grille de 24.
+const ICONS = {
+  cert: "M12 3l7 3v5c0 4.6-2.9 8-7 10-4.1-2-7-5.4-7-10V6zM9 11.8l2.2 2.2L15.2 10",
+  alert: "M12 4L2.8 20h18.4zM12 10v4.5M12 17.3v.1",
+  clock: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M12 7.5V12l3 2",
+  server: "M4 4h16v7H4zM4 13h16v7H4zM7.5 7.5h.1M7.5 16.5h.1M11 7.5h5.5M11 16.5h5.5",
+  radar: "M12 3a9 9 0 1 0 9 9M12 7.5a4.5 4.5 0 1 0 4.5 4.5M12 12l7-7",
+  deploy: "M12 3v11M7.5 9.8L12 14.3l4.5-4.5M4 16v4.5h16V16",
+  log: "M9 6h11M9 12h11M9 18h11M4.5 6h.1M4.5 12h.1M4.5 18h.1",
+  settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 0 0 0-4.4M9 14.8a2.2 2.2 0 1 0 0 4.4a2.2 2.2 0 0 0 0-4.4",
+  linux: "M3 4.5h18v15H3zM7 9.5l3 2.5-3 2.5M12.5 15H17",
+  windows: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  network: "M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18",
+  mail: "M3 5.5h18v13H3zM3.5 6.5L12 13l8.5-6.5",
+  users: "M9 5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7M2.5 20c0-3.5 2.8-5.5 6.5-5.5s6.5 2 6.5 5.5M16 5.3a3.5 3.5 0 0 1 0 6.4M18.5 15c2 .8 3 2.5 3 5",
+  file: "M6 3h8l5 5v13H6zM14 3v5h5M9.5 14h5M9.5 17h5",
+  phone: "M7 2.5h10v19H7zM11 18.5h2",
+  key: "M8 11.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9M11.3 12.7L20 4M16 8l3 3",
+  look: "M12 3a9 9 0 1 0 0 18c2 0 2-1.5 1.5-2.5c-.6-1.5.3-2.5 2-2.5H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10M7.5 12h.1M9.5 7.8h.1M14.5 7.8h.1",
+  sun: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
+  moon: "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z",
+  out: "M10 4H4v16h6M9.5 12H20M16 8l4 4-4 4",
+  search: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13M15.2 15.2L20.5 20.5",
+  plus: "M12 5v14M5 12h14", arrow: "M4 12h16M14 6l6 6-6 6", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
+};
+const icon = (name, cls = "") => svg("svg", { class: "icon " + cls, viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: ICONS[name] }));
+const tile = (name, cls = "") => h("span", { class: "tile " + cls }, icon(name));
 const $app = document.getElementById("app");
 const DAY = 864e5;
 const fmtDate = (d) => new Date(d).toLocaleDateString(LOCALE, { day: "numeric", month: "long", year: "numeric" });
@@ -80,7 +107,7 @@ const statePath = () => "/api/state" + (onDiscovery() ? "?discovery" : "");
 function openDialog(title, ...content) {
   const d = h("dialog", { "aria-label": title, onclose: () => { d.remove(); if (S) render(); } },
     h("div", { class: "title" }, h("h2", null, title),
-      h("button", { class: "btn plain", type: "button", onclick: () => d.close() }, T`Fermer`)),
+      h("button", { class: "btn plain close", type: "button", "aria-label": T`Fermer`, title: T`Fermer`, onclick: () => d.close() }, icon("close"))),
     ...content);
   document.body.append(d);
   d.showModal();
@@ -159,35 +186,92 @@ function track(c, cls) {
     ren != null && ren >= 0 && ren <= 90 && h("div", { class: "mark", vars: { "--x": pct(ren) } }));
 }
 
-function pageCerts() {
-  const rows = [...S.certs].sort((a, b) => (a.current ? daysLeft(a) : -1) - (b.current ? daysLeft(b) : -1) || a.name.localeCompare(b.name));
-  const manual = rows.filter((c) => c.current && !c.renewAt && daysLeft(c) <= 30).length;
-  const failed = rows.filter((c) => c.lastError).length + S.deployments.filter((d) => d.status === "failed").length;
+// Filtre et recherche de la page Certificats, gardés pendant l'actualisation.
+let certFilter = "", certSearch = "";
+const certStates = [["good", T`En ordre`], ["soon", T`À surveiller`], ["bad", T`Urgent`], ["wait", T`En attente`]];
+const stateOf = (c) => { const [cls] = certState(c); return cls === "muted" ? "wait" : cls; };
+const manualCerts = () => S.certs.filter((c) => c.current && !c.renewAt && daysLeft(c) <= 30).length;
+const failedCerts = () => S.certs.filter((c) => c.lastError).length;
+const failedDeploys = () => S.deployments.filter((d) => d.status === "failed").length;
+
+// L'anneau du logo, avec une part par état.
+function dial(counts, total) {
+  const gap = Object.values(counts).filter(Boolean).length > 1 ? 1.6 : 0;
+  let at = 0;
+  return svg("svg", { class: "dial", viewBox: "0 0 200 200", role: "img", "aria-label": T`État des certificats` + " : " + certStates.filter(([k]) => counts[k]).map(([k, t]) => `${t} ${counts[k]}`).join(", ") },
+    svg("circle", { class: "rest", cx: 100, cy: 100, r: 84 }),
+    certStates.filter(([k]) => counts[k]).map(([k]) => {
+      const part = counts[k] / total * 100;
+      const el = svg("circle", { class: k, cx: 100, cy: 100, r: 84, pathLength: 100, transform: "rotate(-90 100 100)",
+        "stroke-dasharray": `${Math.max(part - gap, .8)} 100`, "stroke-dashoffset": -at });
+      at += part;
+      return el;
+    }),
+    svg("path", { d: KEYHOLE, transform: "translate(-28 -28)" }));
+}
+function statusPanel(rows) {
+  const counts = Object.fromEntries(certStates.map(([k]) => [k, rows.filter((c) => stateOf(c) === k).length]));
+  const manual = manualCerts(), failed = failedCerts() + failedDeploys();
   const todo = [manual && plural(manual, T`certificat à renouveler à la main`, T`certificats à renouveler à la main`),
     failed && plural(failed, T`échec à corriger`, T`échecs à corriger`)].filter(Boolean);
+  if (certFilter && !counts[certFilter]) certFilter = "";
+  return h("section", { class: "status" }, dial(counts, rows.length), h("div", null,
+    h("h2", null, todo.length ? capital(todo.length > 1 ? T`${todo[0]} et ${todo[1]}` : todo[0]) + "." : T`Tout est en ordre.`),
+    h("div", { class: "stats" },
+      certStates.filter(([k]) => k !== "wait" || counts.wait).map(([k, t]) =>
+        h("button", { class: "stat " + k, id: "stat-" + k, "aria-pressed": String(certFilter === k), disabled: !counts[k], onclick: () => { certFilter = certFilter === k ? "" : k; render(); } },
+          h("b", null, String(counts[k])), h("span", null, h("i"), t))),
+      S.agents.length > 0 && h("a", { class: "stat", href: "#serveurs" }, h("b", null, `${S.agents.filter((a) => a.online).length}/${S.agents.length}`), h("span", null, T`Serveurs connectés`)))));
+}
+const stateIcon = { good: "cert", soon: "clock", bad: "alert", muted: "clock" };
+
+function firstSteps() {
+  const step = (name, text, done, btn, fn) => h("div", { class: "sheet step " + (done ? "done" : "") }, tile(done ? "check" : name), h("h3", null, text),
+    h("button", { class: "btn" + (done ? "" : " main"), onclick: fn }, btn));
+  return h("div", { class: "steps" },
+    step("network", T`Sources de certificats`, S.issuers.length > 0, T`Ajouter Cloudflare`, dlgCloudflare),
+    step("cert", T`Certificat`, false, T`Demander un certificat`, dlgIssue),
+    step("server", T`Serveur`, S.agents.length > 0, T`Ajouter un serveur`, dlgEnroll));
+}
+
+function pageCerts() {
+  const rows = [...S.certs].sort((a, b) => (a.current ? daysLeft(a) : -1) - (b.current ? daysLeft(b) : -1) || a.name.localeCompare(b.name));
+  const none = h("p", { class: "none" }, T`Aucun certificat ne correspond à votre recherche.`);
+  const panel = rows.length > 0 && statusPanel(rows);
+  const items = rows.map((c) => {
+    const [cls, txt] = certState(c);
+    return [c, h("button", { class: "row", onclick: () => dlgCert(c.id) },
+      h("div", { class: "who" }, tile(stateIcon[cls], cls), h("div", null, h("b", null, c.name), h("small", null, h("span", null, c.domains.join(", "))))),
+      track(c, cls), h("span", { class: "when " + cls }, txt, c.current && h("small", null, fmtDate(c.current.notAfter))))];
+  });
+  const sift = () => {
+    const q = certSearch.trim().toLowerCase();
+    for (const [c, el] of items) el.hidden = !!certFilter && stateOf(c) !== certFilter || ![c.name, ...c.domains].some((x) => x.toLowerCase().includes(q));
+    none.hidden = items.some(([, el]) => !el.hidden);
+  };
+  sift();
   return [
     h("div", { class: "head" },
-      h("div", null, h("h1", null, T`Certificats`), rows.length > 0 && h("p", null, todo.length ? capital(todo.length > 1 ? T`${todo[0]} et ${todo[1]}` : todo[0]) + "." : T`Tout est en ordre.`)),
+      h("div", null, h("h1", null, T`Certificats`)),
       h("div", { class: "actions" },
         h("button", { class: "btn", onclick: () => dlgImport() }, T`Importer`),
         h("button", { class: "btn", onclick: dlgCSR }, T`Créer une CSR`),
-        h("button", { class: "btn main", onclick: dlgIssue }, T`Demander un certificat`))),
+        h("button", { class: "btn main", onclick: dlgIssue }, icon("plus"), T`Demander un certificat`))),
     rows.length === 0
-      ? h("div", { class: "sheet empty" }, h("h2", null, T`Aucun certificat pour l'instant`),
-          h("p", null, T`Demandez-en un auprès d'une source configurée, importez un fichier PFX ou PEM que vous avez déjà, ou créez une CSR à faire signer.`))
+      ? h("div", null, h("div", { class: "sheet empty" }, h("h2", null, T`Aucun certificat pour l'instant`),
+          h("p", null, T`Demandez-en un auprès d'une source configurée, importez un fichier PFX ou PEM que vous avez déjà, ou créez une CSR à faire signer.`)), firstSteps())
       : h("div", null,
+          panel,
+          h("div", { class: "tools" }, h("div", { class: "search" }, icon("search"),
+            h("input", { type: "search", id: "cert-search", value: certSearch, autocomplete: "off", placeholder: T`Rechercher un nom ou un domaine`, "aria-label": T`Rechercher un nom ou un domaine`,
+              oninput: (e) => { certSearch = e.target.value; sift(); } }))),
           h("div", { class: "sheet" },
             h("div", { class: "row axis" }, h("span", null, T`Certificat`),
               h("div", { class: "scale" }, [[T`Aujourd'hui`, 0], [T`30 jours`, 33.33], [T`60 jours`, 66.67], [T`90 jours`, 100]].map(([t, x]) => {
                 const s = h("span", null, t); s.style.left = x + "%"; return s;
               })),
               h("span", { class: "when" }, T`Validité restante`)),
-            rows.map((c) => {
-              const [cls, txt] = certState(c);
-              return h("button", { class: "row", onclick: () => dlgCert(c.id) },
-                h("div", null, h("b", null, c.name), h("small", null, h("span", null, c.domains.join(", ")))),
-                track(c, cls), h("span", { class: "when " + cls }, txt));
-            })),
+            items.map(([, el]) => el), none),
           rows.some((c) => c.renewAt) && h("p", { class: "legend" }, h("i"), T`Renouvellement automatique prévu`)),
   ];
 }
@@ -258,6 +342,7 @@ function dlgCert(id) {
     e.target.disabled = false;
   } }, label);
   const d = openDialog(c.name, h("div", { class: "stack" },
+    v && h("div", { class: "life" }, h("p", null, h("b", { class: certState(c)[0] }, certState(c)[1]), h("span", { class: "muted" }, T`Expire le ${fmtDate(v.notAfter)}`)), track(c, certState(c)[0])),
     c.lastError && h("p", { class: "notice" }, capital(fromServer(c.lastError))),
     h("dl", null,
       h("dt", null, T`Domaines`), h("dd", null, c.domains.join(", ")),
@@ -347,19 +432,25 @@ function dlgPfxPassword() {
 }
 
 // ---- Serveurs ----
+function agentCard(a) {
+  const deps = S.deployments.filter((d) => d.agentId === a.id), win = a.os === "windows";
+  return h("article", { class: "sheet card" },
+    h("div", { class: "who" }, tile(win ? "windows" : "linux"), h("div", null, h("h2", null, a.name),
+      h("p", null, T`${win ? "Windows" : "Linux"}, agent ${a.version}, ${plural(deps.length, T`certificat installé`, T`certificats installés`)}`))),
+    h("span", { class: "pill " + (a.online ? "good" : "bad") }, a.online ? T`Connecté` : T`Vu le ${fmtTime(a.lastSeen)}`),
+    deps.length > 0 && h("ul", { class: "held" }, deps.map((d) => h("li", null, icon(statusIcon[d.status], statusText[d.status][0]),
+      h("span", { title: statusText[d.status][1] }, `${S.certs.find((c) => c.id === d.certId)?.name}, ${kinds[d.kind][0]}`)))),
+    h("div", { class: "foot" }, h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
+}
 function pageAgents() {
   const rows = [...S.agents].sort((a, b) => a.name.localeCompare(b.name));
   const add = h("div", { class: "actions" }, h("button", { class: "btn", onclick: dlgAgents }, T`Télécharger l'agent`),
-    h("button", { class: "btn main", onclick: dlgEnroll }, T`Ajouter un serveur`));
+    h("button", { class: "btn main", onclick: dlgEnroll }, icon("plus"), T`Ajouter un serveur`));
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Serveurs`), h("p", null, T`Les machines Windows et Linux où l'agent installe vos certificats.`)), rows.length > 0 && add),
-    h("div", { class: "sheet" }, rows.length === 0
-      ? h("div", { class: "empty" }, h("h2", null, T`Aucun serveur relié`), h("p", null, T`« Ajouter un serveur » donne une commande à coller sur la machine : elle télécharge l'agent, l'installe et relie la machine.`), add)
-      : h("ul", { class: "list" }, rows.map((a) => h("li", null,
-          h("div", { class: "grow" }, h("b", null, a.name),
-            h("p", null, T`${a.os === "windows" ? "Windows" : "Linux"}, agent ${a.version}, ${plural(S.deployments.filter((d) => d.agentId === a.id).length, T`certificat installé`, T`certificats installés`)}`)),
-          h("span", { class: "state " + (a.online ? "good" : "bad") }, a.online ? T`Connecté` : T`Vu le ${fmtTime(a.lastSeen)}`),
-          h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`))))),
+    rows.length === 0
+      ? h("div", { class: "sheet empty" }, h("h2", null, T`Aucun serveur relié`), h("p", null, T`« Ajouter un serveur » donne une commande à coller sur la machine : elle télécharge l'agent, l'installe et relie la machine.`), add)
+      : h("div", { class: "cards" }, rows.map(agentCard)),
   ];
 }
 const platforms = [["linux-amd64", "Linux", T`Processeur Intel ou AMD, le cas le plus courant`], ["linux-arm64", "Linux ARM", T`Raspberry Pi, serveurs ARM`], ["windows-amd64", "Windows", T`Windows et Windows Server, 64 bits`]];
@@ -419,6 +510,10 @@ async function dlgEnroll() {
     out));
 }
 
+// Filtres sous forme de boutons : [clé, texte, nombre].
+const chips = (label, id, opts, current, pick) => h("div", { class: "chips", role: "group", "aria-label": label }, opts.map(([k, t, n]) =>
+  h("button", { class: "chip", id: `${id}-${k}`, "aria-pressed": String(k === current), onclick: () => { pick(k); render(); } }, t, h("small", null, String(n)))));
+
 // ---- SSL Discovery ----
 let foundFilter = "all";
 const foundDays = (c) => (new Date(c.notAfter) - new Date(S.now)) / DAY;
@@ -454,9 +549,9 @@ function foundRows(list) {
     // Un port ouvert en dit plus qu'un fichier : c'est ce que voient les visiteurs.
     const ps = [...c.places].sort((a, b) => (b.kind === "port") - (a.kind === "port"));
     return h("button", { class: "row", onclick: () => dlgFound(c) },
-      h("div", null, h("b", null, foundName(c)), h("small", null, h("span", null, `${foundOrigin(c)}, ${foundManaged(c)}`))),
+      h("div", { class: "who" }, tile(stateIcon[cls], cls), h("div", null, h("b", null, foundName(c)), h("small", null, h("span", null, `${foundOrigin(c)}, ${foundManaged(c)}`)))),
       h("div", null, h("span", null, placeText(ps[0])), ps.length > 1 && h("small", null, h("span", null, T`et ${plural(ps.length - 1, T`autre emplacement`, T`autres emplacements`)}`))),
-      h("span", { class: "when " + cls }, txt));
+      h("span", { class: "when " + cls }, txt, h("small", null, fmtDate(c.notAfter))));
   });
 }
 function foundSection(title, src, emptyText, action) {
@@ -479,16 +574,14 @@ function pageDiscovery() {
   const all = [...agents, D.network];
   const uniq = [...new Map(all.flatMap((x) => x.certs).map((c) => [c.fingerprint, c])).values()];
   const count = (k) => uniq.filter(foundFilters[k][1]).length;
-  const filter = h("select", { "aria-label": T`Afficher`, onchange: (e) => { foundFilter = e.target.value; render(); } },
-    Object.entries(foundFilters).map(([k, [t]]) => h("option", { value: k }, `${t} (${count(k)})`)));
-  filter.value = foundFilter;
+  const filter = chips(T`Afficher`, "found", Object.entries(foundFilters).map(([k, [t]]) => [k, t, count(k)]), foundFilter, (k) => { foundFilter = k; });
   const busy = all.some((x) => x.pending);
   return [
     head(h("button", { class: "btn", onclick: dlgNetwork }, D.scan ? T`Régler l'analyse du réseau` : T`Analyser le réseau`),
       h("button", { class: "btn main", disabled: busy || !D.scan && !agents.some((x) => x.supported), onclick: async () => {
         try { await api("POST", "/api/discovery/run"); toast(T`Analyse demandée, résultat d'ici quelques minutes`); await refresh(); } catch (x) { toast(x.message); }
       } }, busy ? T`Analyse en cours…` : T`Tout analyser`)),
-    uniq.length > 0 && h("div", { class: "filter" }, filter),
+    uniq.length > 0 && h("div", { class: "tools" }, filter),
     !agents.length && !D.scan && h("div", { class: "sheet empty" }, h("h2", null, T`Rien à analyser pour l'instant`),
       h("p", null, T`Reliez une machine dans « Serveurs » : l'agent y cherche les certificats. Pour les machines sans agent, utilisez « Analyser le réseau ».`)),
     agents.map((x) => {
@@ -516,6 +609,7 @@ const kinds = {
   nginx: ["Nginx", "file"], apache: ["Apache", "file"], haproxy: ["HAProxy", "file"], files: [T`Fichiers (Tomcat, autre service)`, "file"],
   iis: ["IIS", "win"], rdp: [T`Bureau à distance (RDP)`, "win"], winstore: [T`Magasin de certificats Windows`, "win"],
 };
+const statusIcon = { pending: "clock", ok: "check", failed: "alert" };
 const statusText = { pending: ["soon", T`En attente`], ok: ["good", T`Installé`], failed: ["bad", T`Échec`] };
 
 function deployItem(d, withCert = true) {
@@ -523,10 +617,11 @@ function deployItem(d, withCert = true) {
   const [cls, txt] = statusText[d.status];
   const p = d.params, where = p.site ? T`site ${p.site}` : p.cert_path || p.combined_path || p.p12_path || "";
   return h("li", null,
-    h("div", { class: "grow" }, h("b", null, withCert ? T`${c?.name} sur ${a?.name}` : a?.name),
+    withCert && tile(statusIcon[d.status], cls),
+    h("div", { class: "grow" }, h("div", { class: "route" }, withCert && [h("b", null, c?.name), icon("arrow")], h("b", null, a?.name)),
       h("p", null, [kinds[d.kind][0], where].filter(Boolean).join(", ")),
       d.message && h("p", { class: d.status === "failed" ? "notice" : "" }, capital(fromServer(d.message)))),
-    h("span", { class: "state " + cls }, txt),
+    h("span", { class: "pill " + cls }, txt),
     h("div", { class: "actions" },
       h("button", { class: "btn", type: "button", onclick: async () => { try { await api("POST", `/api/deployments/${d.id}/redeploy`); toast(T`Réinstallation au prochain passage de l'agent`); await refresh(); } catch (x) { toast(x.message); } } }, T`Réinstaller`),
       withCert && h("button", { class: "btn danger", type: "button", onclick: () => confirmDialog(T`Retirer le déploiement`, T`L'agent n'installera plus les prochaines versions. Le certificat en place n'est pas supprimé.`, T`Retirer`, async () => { await api("DELETE", `/api/deployments/${d.id}`); toast(T`Déploiement retiré`); await refresh(); }) }, T`Retirer`)));
@@ -535,7 +630,7 @@ function pageDeploy() {
   const order = { failed: 0, pending: 1, ok: 2 };
   const rows = [...S.deployments].sort((a, b) => order[a.status] - order[b.status] || a.id.localeCompare(b.id));
   const ready = S.agents.length && S.certs.some((c) => c.current);
-  const add = h("button", { class: "btn main", disabled: !ready, onclick: () => dlgDeploy() }, T`Installer un certificat`);
+  const add = h("button", { class: "btn main", disabled: !ready, onclick: () => dlgDeploy() }, icon("plus"), T`Installer un certificat`);
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Déploiements`), h("p", null, T`Quel certificat va sur quel serveur. Chaque nouvelle version est installée automatiquement.`)), rows.length > 0 && add),
     h("div", { class: "sheet" }, rows.length === 0
@@ -735,7 +830,6 @@ function dlgTotpOff() {
 function totpSection() {
   const t = S.totp;
   return [
-    h("h2", null, T`Double authentification (TOTP)`),
     h("p", null, t ? T`Active : un code est demandé à chaque connexion du compte administrateur local.` + " " + (t.recovery ? T`Il reste ${plural(t.recovery, T`code de secours`, T`codes de secours`)}.` : T`Il ne reste aucun code de secours.`)
       : T`Demandez, en plus du mot de passe administrateur local, un code donné par une application de votre téléphone.`),
     S.ldap && h("p", null, T`Les comptes de l'annuaire ne sont pas concernés : ils se connectent sans ce code.`),
@@ -747,18 +841,33 @@ function totpSection() {
 }
 
 // ---- Journal et réglages ----
+let logFilter = "all";
 function pageLog() {
   const cls = { info: "", warn: "soon", error: "bad" };
+  const count = (l) => S.events.filter((e) => l === "all" || e.level === l).length;
+  const today = new Date(S.now), yesterday = new Date(S.now);
+  yesterday.setDate(today.getDate() - 1);
+  const dayName = (d) => d === today.toDateString() ? T`Aujourd'hui` : d === yesterday.toDateString() ? T`Hier` : fmtDate(d);
+  const days = new Map();
+  for (const e of S.events.filter((e) => logFilter === "all" || e.level === logFilter)) {
+    const d = new Date(e.at).toDateString();
+    if (!days.has(d)) days.set(d, []);
+    days.get(d).push(e);
+  }
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Journal`), h("p", null, T`Les 200 derniers événements. L'historique complet est dans audit.log.`))),
-    h("div", { class: "sheet" }, h("ul", { class: "list log" }, S.events.map((e) => h("li", null, h("time", { datetime: e.at }, fmtTime(e.at)), h("span", { class: "grow " + cls[e.level] }, fromServer(e.message)))))),
+    h("div", { class: "tools" }, chips(T`Afficher`, "log", [["all", T`Tous`], ["warn", T`Avertissements`], ["error", T`Erreurs`]].map(([k, t]) => [k, t, count(k)]), logFilter, (k) => { logFilter = k; })),
+    days.size === 0 && h("div", { class: "sheet" }, h("p", { class: "none" }, T`Aucun événement de ce type.`)),
+    [...days].map(([d, list]) => h("section", { class: "day" }, h("h2", null, dayName(d)),
+      h("ul", { class: "sheet list log" }, list.map((e) => h("li", null,
+        h("time", { datetime: e.at }, new Date(e.at).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" })), h("span", { class: "dot " + cls[e.level] }), h("span", { class: "grow " + cls[e.level] }, fromServer(e.message))))))),
   ];
 }
 const themes = [["light", T`Clair`], ["dark", T`Sombre`], ["auto", T`Comme l'appareil`]];
-const themeChoice = () => h("fieldset", { class: "choices", "aria-label": T`Thème` }, themes.map(([v, t]) =>
-  h("label", null, h("input", { type: "radio", name: "theme", value: v, checked: v === theme.get(), onchange: () => {
+const themeChoice = () => h("fieldset", { class: "choices looks", "aria-label": T`Thème` }, themes.map(([v, t]) =>
+  h("label", null, h("span", { class: "look " + v }, h("i")), h("span", { class: "pick" }, h("input", { type: "radio", name: "theme", value: v, checked: v === theme.get(), onchange: () => {
     if (!theme.set(v)) toast(T`Ce navigateur ne garde pas les réglages : le thème reviendra à celui de l'appareil`);
-  } }), t)));
+  } }), t))));
 
 const langChoice = () => h("fieldset", { class: "choices", "aria-label": T`Langue` }, Object.entries(LANGS).map(([v, t]) =>
   h("label", { lang: v }, h("input", { type: "radio", name: "lang", value: v, checked: v === LANG, onchange: (e) => {
@@ -766,11 +875,14 @@ const langChoice = () => h("fieldset", { class: "choices", "aria-label": T`Langu
     toast(T`Ce navigateur ne garde pas les réglages : la langue ne peut pas être changée`);
   } }), t)));
 
+// on : true ou false affiche l'état du réglage, null ne l'affiche pas.
+const card = (name, title, cls, on, ...body) => h("section", { class: "sheet card " + cls },
+  h("div", { class: "who" }, tile(name), h("h2", null, title), on != null && h("span", { class: "pill " + (on ? "good" : "muted") }, on ? T`Activé` : T`Désactivé`)), body);
 function pageSettings() {
   const pw = form([
-    field(T`Mot de passe actuel`, "current", { type: "password", required: true, autocomplete: "current-password" }),
+    h("div", { class: "three" }, field(T`Mot de passe actuel`, "current", { type: "password", required: true, autocomplete: "current-password" }),
     field(T`Nouveau mot de passe`, "next", { type: "password", required: true, minlength: 12, autocomplete: "new-password" }, T`12 caractères au minimum.`),
-    field(T`Nouveau mot de passe, encore une fois`, "again", { type: "password", required: true, autocomplete: "new-password" }),
+    field(T`Nouveau mot de passe, encore une fois`, "again", { type: "password", required: true, autocomplete: "new-password" })),
   ], T`Changer le mot de passe`, async (f, el) => {
     if (f.get("next") !== f.get("again")) throw new Error(T`Les deux nouveaux mots de passe sont différents.`);
     await api("POST", "/api/password", { current: f.get("current"), next: f.get("next") });
@@ -779,71 +891,103 @@ function pageSettings() {
   const types = { cloudflare: T`Let's Encrypt avec Cloudflare`, acme: "ACME", command: T`commande externe`, local_ca: T`autorité interne` };
   return [
     h("div", { class: "head" }, h("h1", null, T`Réglages`)),
-    h("div", { class: "sheet" }, h("div", { class: "empty" },
-      h("h2", null, T`Langue`),
-      h("p", null, T`Ce choix vaut pour ce navigateur seulement.`),
-      langChoice(),
-      h("h2", null, T`Thème`),
-      h("p", null, T`Ce choix vaut pour ce navigateur seulement.`),
-      themeChoice(),
-      h("h2", null, T`Sources de certificats`),
-      S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null,
-        h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${types[i.type]}, mode essai` : types[i.type])),
-        i.type === "cloudflare" && h("div", { class: "actions" },
-          h("button", { class: "btn", onclick: () => dlgToken(i.name) }, T`Changer le jeton`),
-          h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
-      h("button", { class: "btn main", onclick: dlgCloudflare }, T`Ajouter Cloudflare`),
-      h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
-      h("h2", null, T`Notifications`),
-      h("p", null, S.mail ? (S.mail.successes ? T`Les échecs, les expirations proches, les renouvellements et les installations réussis sont envoyés à ${S.mail.to}.` : T`Les échecs et les expirations proches sont envoyés à ${S.mail.to}.`) : T`Recevez un e-mail en cas d'échec ou d'expiration proche.`),
-      S.mail?.fromFile && h("p", null, T`Ce réglage vient de server.json. S'il est modifié ici, c'est celui d'ici qui compte.`),
-      S.webhook && h("p", null, T`Les alertes partent aussi vers le webhook de server.json.`),
-      h("div", { class: "actions" },
-        h("button", { class: S.mail ? "btn" : "btn main", onclick: dlgMail }, S.mail ? T`Modifier` : T`Configurer l'e-mail (SMTP)`),
-        S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast(T`Alerte de test envoyée`); } catch (x) { toast(x.message); } } }, T`Envoyer une alerte de test`),
-        S.mail && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'e-mail`, T`Vous ne recevrez plus de notification par e-mail. Le réglage et son mot de passe seront effacés.`, T`Désactiver`, async () => { await api("DELETE", "/api/mail"); toast(T`E-mail désactivé`); await refresh(); }) }, T`Désactiver`)),
-      h("h2", null, T`Connexion par annuaire (LDAP)`),
-      h("p", null, S.ldap ? T`Relié à ${S.ldap.host}. Accès réservé au groupe ${S.ldap.groupDn}.` : T`Connectez-vous à Certmanager avec un compte Active Directory ou LDAP.`),
-      h("div", { class: "actions" },
-        h("button", { class: S.ldap ? "btn" : "btn main", onclick: dlgLDAP }, S.ldap ? T`Modifier` : T`Relier un annuaire`),
-        S.ldap && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'annuaire`, T`Les comptes de l'annuaire seront déconnectés. Il faudra le mot de passe administrateur local pour revenir.`, T`Désactiver`, async () => {
-          const wasLDAP = !!S.login;
-          await api("DELETE", "/api/ldap"); toast(T`Annuaire désactivé`);
-          if (wasLDAP) { S = null; renderLogin(); } else await refresh();
-        }) }, T`Désactiver`)),
-      h("h2", null, T`Export PFX`),
-      h("p", null, S.pfxDefault ? T`Un mot de passe par défaut est proposé à chaque export PFX.` : T`Définissez un mot de passe par défaut pour ne plus en saisir un à chaque export PFX.`),
-      h("div", { class: "actions" },
-        h("button", { class: S.pfxDefault ? "btn" : "btn main", onclick: dlgPfxPassword }, S.pfxDefault ? T`Changer le mot de passe PFX` : T`Définir le mot de passe PFX`),
-        S.pfxDefault && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer le mot de passe PFX par défaut`, T`Il faudra en saisir un à chaque export. Les fichiers déjà exportés gardent le leur.`, T`Supprimer`, async () => { await api("DELETE", "/api/pfx-password"); toast(T`Mot de passe PFX supprimé`); await refresh(); }) }, T`Supprimer`)),
-      totpSection().flat().filter(Boolean),
-      h("h2", null, T`Mot de passe administrateur local`), pw)),
+    h("div", { class: "settings" },
+      card("look", T`Apparence`, "wide", null,
+        h("p", null, T`Ce choix vaut pour ce navigateur seulement.`),
+        h("h3", null, T`Langue`),
+        langChoice(),
+        h("h3", null, T`Thème`),
+        themeChoice()),
+      card("cert", T`Sources de certificats`, "wide", null,
+        S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null,
+          h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${types[i.type]}, mode essai` : types[i.type])),
+          i.type === "cloudflare" && h("div", { class: "actions" },
+            h("button", { class: "btn", onclick: () => dlgToken(i.name) }, T`Changer le jeton`),
+            h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
+        h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
+        h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgCloudflare }, icon("plus"), T`Ajouter Cloudflare`))),
+      card("mail", T`Notifications`, "", S.alerts,
+        h("p", null, S.mail ? (S.mail.successes ? T`Les échecs, les expirations proches, les renouvellements et les installations réussis sont envoyés à ${S.mail.to}.` : T`Les échecs et les expirations proches sont envoyés à ${S.mail.to}.`) : T`Recevez un e-mail en cas d'échec ou d'expiration proche.`),
+        S.mail?.fromFile && h("p", null, T`Ce réglage vient de server.json. S'il est modifié ici, c'est celui d'ici qui compte.`),
+        S.webhook && h("p", null, T`Les alertes partent aussi vers le webhook de server.json.`),
+        h("div", { class: "actions" },
+          h("button", { class: S.mail ? "btn" : "btn main", onclick: dlgMail }, S.mail ? T`Modifier` : T`Configurer l'e-mail (SMTP)`),
+          S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast(T`Alerte de test envoyée`); } catch (x) { toast(x.message); } } }, T`Envoyer une alerte de test`),
+          S.mail && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'e-mail`, T`Vous ne recevrez plus de notification par e-mail. Le réglage et son mot de passe seront effacés.`, T`Désactiver`, async () => { await api("DELETE", "/api/mail"); toast(T`E-mail désactivé`); await refresh(); }) }, T`Désactiver`))),
+      card("users", T`Connexion par annuaire (LDAP)`, "", !!S.ldap,
+        h("p", null, S.ldap ? T`Relié à ${S.ldap.host}. Accès réservé au groupe ${S.ldap.groupDn}.` : T`Connectez-vous à Certmanager avec un compte Active Directory ou LDAP.`),
+        h("div", { class: "actions" },
+          h("button", { class: S.ldap ? "btn" : "btn main", onclick: dlgLDAP }, S.ldap ? T`Modifier` : T`Relier un annuaire`),
+          S.ldap && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'annuaire`, T`Les comptes de l'annuaire seront déconnectés. Il faudra le mot de passe administrateur local pour revenir.`, T`Désactiver`, async () => {
+            const wasLDAP = !!S.login;
+            await api("DELETE", "/api/ldap"); toast(T`Annuaire désactivé`);
+            if (wasLDAP) { S = null; renderLogin(); } else await refresh();
+          }) }, T`Désactiver`))),
+      card("file", T`Export PFX`, "", !!S.pfxDefault,
+        h("p", null, S.pfxDefault ? T`Un mot de passe par défaut est proposé à chaque export PFX.` : T`Définissez un mot de passe par défaut pour ne plus en saisir un à chaque export PFX.`),
+        h("div", { class: "actions" },
+          h("button", { class: S.pfxDefault ? "btn" : "btn main", onclick: dlgPfxPassword }, S.pfxDefault ? T`Changer le mot de passe PFX` : T`Définir le mot de passe PFX`),
+          S.pfxDefault && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer le mot de passe PFX par défaut`, T`Il faudra en saisir un à chaque export. Les fichiers déjà exportés gardent le leur.`, T`Supprimer`, async () => { await api("DELETE", "/api/pfx-password"); toast(T`Mot de passe PFX supprimé`); await refresh(); }) }, T`Supprimer`))),
+      card("phone", T`Double authentification (TOTP)`, "", !!S.totp, totpSection()),
+      card("key", T`Mot de passe administrateur local`, "wide", null, pw)),
   ];
 }
 
 // ---- Cadre ----
 const pages = { certificats: [T`Certificats`, pageCerts], serveurs: [T`Serveurs`, pageAgents], discovery: ["SSL Discovery", pageDiscovery], deploiements: [T`Déploiements`, pageDeploy], journal: [T`Journal`, pageLog], reglages: [T`Réglages`, pageSettings] };
+const pageIcons = { certificats: "cert", serveurs: "server", discovery: "radar", deploiements: "deploy", journal: "log", reglages: "settings" };
 let shown = "";
 function render() {
   if (!S) return;
   const key = pages[location.hash.slice(1)] ? location.hash.slice(1) : "certificats";
-  const nav = h("header", { class: "top" }, h("div", null,
+  const alerts = { certificats: manualCerts() + failedCerts(), serveurs: S.agents.filter((a) => !a.online).length, deploiements: failedDeploys() };
+  const nav = h("header", { class: "side" },
     h("a", { class: "brand", href: "#certificats", "aria-label": T`Certmanager, accueil` }, logo(), h("span", null, "Certmanager")),
-    h("nav", { "aria-label": T`Pages` }, Object.entries(pages).map(([k, [t]]) => h("a", { href: "#" + k, "aria-current": k === key && "page" }, t))),
-    h("button", { class: "btn plain", onclick: async () => { try { await api("POST", "/api/logout"); } catch { /* session déjà fermée */ } S = null; renderLogin(); } }, T`Se déconnecter`)));
-  const x = document.querySelector("nav")?.scrollLeft || 0;
-  $app.replaceChildren(nav, h("main", null, pages[key][1]()));
-  document.querySelector("nav").scrollLeft = x;
+    h("nav", { "aria-label": T`Pages` }, Object.entries(pages).map(([k, [t]]) => h("a", { class: "item", id: "nav-" + k, href: "#" + k, title: t, "aria-label": alerts[k] ? `${t} (${alerts[k]})` : t, "aria-current": k === key && "page" },
+      icon(pageIcons[k]), h("span", null, t), alerts[k] > 0 && h("span", { class: "badge" }, String(alerts[k]))))),
+    h("div", { class: "account" },
+      h("p", null, h("b", null, S.login || T`Administrateur local`), `Certmanager ${S.agentFiles.version}`),
+      h("button", { id: "theme", title: T`Changer de thème`, "aria-label": T`Changer de thème`, onclick: () => {
+        theme.set(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); render();
+      } }, icon("moon", "to-dark"), icon("sun", "to-light"), h("span", null, T`Changer de thème`)),
+      h("button", { title: T`Se déconnecter`, "aria-label": T`Se déconnecter`, onclick: async () => { try { await api("POST", "/api/logout"); } catch { /* session déjà fermée */ } S = null; renderLogin(); } }, icon("out"), h("span", null, T`Se déconnecter`))));
+  // La page est redessinée en entier : le champ ou le bouton utilisé garde sa place.
+  const used = document.activeElement?.id, caret = used && document.activeElement.selectionStart;
+  $app.replaceChildren(nav, h("main", { class: shown !== key && "enter" }, pages[key][1]()));
+  const again = used && document.getElementById(used);
+  if (again) { again.focus({ preventScroll: true }); if (caret != null) again.setSelectionRange(caret, caret); }
+  document.title = `${pages[key][0]} - Certmanager`;
   if (shown && shown !== key) window.scrollTo(0, 0);
   shown = key;
 }
+// Un cadran de 90 jours autour du logo, et les machines qui reçoivent leurs certificats.
+function scene() {
+  const ticks = Array.from({ length: 90 }, (_, i) => svg("path", { class: "tick" + (i % 30 ? "" : " long"), d: `M400 ${i % 30 ? 122 : 108}V140`, transform: `rotate(${i * 4} 400 400)` }));
+  const machine = (x, y, ok) => svg("g", { class: "machine", transform: `translate(${x} ${y})` },
+    svg("rect", { class: "shade", x: -48, y: -38, width: 112, height: 96, rx: 14 }),
+    svg("rect", { class: "box", x: -56, y: -48, width: 112, height: 96, rx: 14 }),
+    [-34, 6].map((t) => [svg("rect", { class: "lid", x: -44, y: t, width: 88, height: 30, rx: 7 }), svg("rect", { class: "slot", x: -34, y: t + 12, width: 38, height: 6, rx: 3 }), svg("circle", { class: "slot", cx: 30, cy: t + 15, r: 4 })]).flat(),
+    svg("circle", { class: ok ? "ok" : "late", cx: 54, cy: -46, r: 21 }),
+    svg("path", { class: "tock", d: ok ? "M45 -46l6.5 7L63 -53" : "M54 -56v10l7 5" }));
+  const spots = [[118, 214, true], [690, 196, true], [92, 560, false], [716, 540, true]];
+  return h("div", { class: "scene" }, svg("svg", { viewBox: "0 0 800 800", "aria-hidden": "true" },
+    svg("circle", { class: "halo", cx: 400, cy: 400, r: 390 }), svg("circle", { class: "halo", cx: 400, cy: 400, r: 300 }), svg("circle", { class: "halo", cx: 400, cy: 400, r: 215 }),
+    ticks, svg("g", { class: "hand" }, svg("circle", { class: "late", cx: 400, cy: 124, r: 11 })),
+    spots.map(([x, y]) => svg("path", { class: "wire", d: `M${x} ${y}L400 400` })),
+    svg("circle", { class: "box", cx: 400, cy: 400, r: 172 }),
+    svg("g", { transform: "translate(400 400) scale(1.18) translate(-124 -128)" }, svg("path", { class: "ring", d: RING }), svg("path", { class: "key", d: KEYHOLE })),
+    spots.map((p) => machine(...p))),
+    h("p", null, T`Obtient, installe et renouvelle vos certificats TLS.`));
+}
 async function renderLogin() {
   document.querySelectorAll("dialog").forEach((d) => d.remove());
-  $app.replaceChildren(h("div", { class: "login" }));
+  shown = "";
+  document.title = "Certmanager";
+  $app.replaceChildren(h("div", { class: "login" }, scene(), h("div", { class: "gate" })));
   const o = await api("GET", "/api/login").catch(() => ({}));
   if (S) return;
   const local = T`Au premier démarrage, il est dans initial-password.txt, sur le serveur.`;
-  $app.replaceChildren(h("div", { class: "login" }, form([
+  $app.querySelector(".gate").replaceChildren(form([
     h("h1", { class: "brand" }, logo(), "Certmanager"),
     o.ldap && field(T`Identifiant`, "login", { autocomplete: "username" }, T`Celui de l'annuaire. Laissez vide pour le compte administrateur local.`),
     field(o.ldap ? T`Mot de passe` : T`Mot de passe administrateur`, "password", { type: "password", required: true, autocomplete: "current-password" }, !o.ldap && local),
@@ -853,7 +997,7 @@ async function renderLogin() {
     if (r.totp) renderCode(body); else await refresh();
   }), h("select", { class: "lang", "aria-label": T`Langue`, onchange: (e) => {
     if (!setLang(e.target.value)) toast(T`Ce navigateur ne garde pas les réglages : la langue ne peut pas être changée`);
-  } }, Object.entries(LANGS).map(([v, t]) => h("option", { value: v, lang: v, selected: v === LANG }, t)))));
+  } }, Object.entries(LANGS).map(([v, t]) => h("option", { value: v, lang: v, selected: v === LANG }, t))));
   $app.querySelector("input").focus();
 }
 // Deuxième étape de la connexion, quand la double authentification est active.
@@ -867,7 +1011,7 @@ function renderCode(body) {
       h("button", { class: "btn plain", type: "button", onclick: () => { backup = !backup; show(); } }, backup ? T`Utiliser l'application` : T`Utiliser un code de secours`),
       backup && h("p", { class: "muted" }, T`Plus aucun code ? Sur le serveur, lancez « sudo certserver reset-totp ».`),
     ], T`Se connecter`, async (x) => { await api("POST", "/api/login", { ...body, code: x.get("code") }); await refresh(); });
-    $app.replaceChildren(h("div", { class: "login" }, f));
+    $app.querySelector(".gate").replaceChildren(f);
     f.querySelector("input").focus();
   };
   show();
@@ -875,7 +1019,7 @@ function renderCode(body) {
 window.addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach((d) => d.close()); render(); if (S && onDiscovery()) refresh().catch((e) => toast(e.message)); });
 // Actualisation discrète : jamais pendant une saisie.
 setInterval(async () => {
-  if (!S || document.hidden || document.querySelector("dialog") || $app.contains(document.activeElement) && document.activeElement.matches("input, select, button")) return;
+  if (!S || document.hidden || document.querySelector("dialog") || $app.contains(document.activeElement) && document.activeElement.matches("input:not([id]), select, button:not([id])")) return;
   try { S = await api("GET", statePath()); if (document.querySelector("dialog")) return; if (outdated()) location.reload(); else render(); } catch { /* prochain essai dans 10 s */ }
 }, 10000);
 

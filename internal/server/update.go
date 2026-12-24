@@ -24,7 +24,7 @@ const (
 	updateSettle = 10 * time.Minute
 )
 
-// updateCheck retient la dernière version publiée sur GitHub. Rien n'est installé ni téléchargé.
+// updateCheck retient la dernière version publiée sur GitHub. Rien n'est installé ni téléchargé ici : voir server_update.go.
 type updateCheck struct {
 	url string
 

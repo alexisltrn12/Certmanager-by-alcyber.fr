@@ -76,7 +76,7 @@ de passe, comme expliqué dans la partie 1.
 avant `server.json`. Pour les autres réglages, montez votre propre `server.json` comme indiqué dans `compose.yaml`, avec
 `"data_dir": "/data"`. Pour `http-01`, ajoutez-y `"http01_listen": ":80"` et publiez le port 80.
 
-- **Mettre à jour** : `docker compose pull && docker compose up -d`.
+- **Mettre à jour** : [depuis l'interface](#mettre-à-jour-le-serveur), ou `docker compose pull && docker compose up -d --wait`.
 - **Sauvegarder** : réglez la [sauvegarde automatique](#sauvegarde-automatique-et-restauration). Pour une copie à la main :
   `docker compose stop`, puis
   `docker compose run --rm --no-deps --user 0 --cap-add DAC_OVERRIDE --entrypoint tar certmanager -C /data -cz . > sauvegarde.tar.gz`,
@@ -292,7 +292,7 @@ Exemple en JSON :
 
 Pour vos règles, utilisez `event`, qui ne change pas d'une version à l'autre, plutôt que le texte du message. Les plus utiles :
 `login.refused`, `login.success`, `totp.refused`, `totp.disabled`, `totp.reset`, `account.locked`, `password.changed`,
-`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `agent.address_changed`, `agent.clone_blocked`, `agent.relinked`, `ca.replaced_stolen`, `ca.replace_failed`, `deploy.created`, `deploy.retried`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
+`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `agent.address_changed`, `agent.clone_blocked`, `agent.relinked`, `ca.replaced_stolen`, `ca.replace_failed`, `deploy.created`, `deploy.retried`, `site.manage_requested`, `siem.disabled`, `server.update_requested`, `server.update_failed`, `backup.failed`, `backup.disabled`. La liste
 complète est dans [siem_events.go](internal/server/siem_events.go). Selon l'événement s'ajoutent `user`, `srcip`,
 `certificate`, `server`, `source`, `role`, `account`, `api_key`, `address`, `previous` et `reason`.
 
@@ -366,6 +366,7 @@ Les droits de chacun viennent de son groupe dans l'annuaire :
 | Exporter une clé privée, supprimer ou restaurer un certificat | | | oui |
 | Gérer un site déjà en service, le remettre comme avant | | | oui |
 | Relier, retirer ou mettre à jour un serveur, changer les réglages | | | oui |
+| Mettre à jour Certmanager | | | oui |
 
 1. Dans l'annuaire, créez un groupe par rôle utile et un compte de lecture ordinaire. Seul celui des administrateurs est
    obligatoire.
@@ -429,7 +430,7 @@ fermé tant qu'aucune clé API n'existe.
 | Corbeille (mettre, voir, restaurer), mise à jour des agents | | | oui |
 
 **Jamais accessible à une IA**, même avec une clé administrateur : les clés privées, les mots de passe et les jetons, les
-réglages, l'ajout ou le retrait de serveurs, les suppressions définitives, et la création d'installations. Cette dernière
+réglages, la mise à jour de Certmanager, l'ajout ou le retrait de serveurs, les suppressions définitives, et la création d'installations. Cette dernière
 choisit où un agent écrit une clé privée : un texte piégé lu par l'IA pourrait la faire déposer dans un dossier public.
 
 - **Ce qui sort de chez vous** : les noms de vos serveurs et de vos domaines, les chemins des fichiers et les messages du
@@ -494,10 +495,42 @@ suivre l'appareil (par défaut). Le choix est gardé dans le navigateur : chaque
 
 ## Mettre à jour le serveur
 
-Quand une version plus récente est publiée, « Version … disponible » s'affiche en bas du menu ; cliquez dessus pour savoir
-quoi faire. Rien ne s'installe seul. Pour cela, le serveur interroge `api.github.com` toutes les 5 minutes, sans rien envoyer
+Quand une version plus récente est publiée, « Version … disponible » s'affiche en bas du menu. Cliquez dessus, puis sur
+« Mettre à jour maintenant ». Certmanager s'arrête une minute environ ; vos sites, eux, continuent de fonctionner. Rien ne
+s'installe sans ce clic. Pour cela, le serveur interroge `api.github.com` toutes les 5 minutes, sans rien envoyer
 sur votre installation. Pour l'en empêcher : `"check_updates": false` dans `server.json`, ou la variable
 `CERTMANAGER_CHECK_UPDATES=false`.
+
+### Activer le bouton
+
+Il faut Certmanager 1.22.0 ou plus récent et, une seule fois, installer `certupdater`, un petit programme placé à côté. Il faut
+systemd sur la machine. « Réglages », partie « Mise à jour de Certmanager », affiche la commande à copier :
+
+- **Avec Docker**, sur la machine qui héberge Docker, en root : la commande prend `certupdater` dans l'image, puis l'installe.
+  `compose.yaml` doit utiliser l'image `ghcr.io/alexisltrn12/certmanager:latest`, et n'est jamais modifié.
+- **Sans Docker**, dans le dossier de l'archive : `sudo ./certupdater install`.
+
+Pourquoi un programme à part ? Certmanager garde vos clés et répond sur le réseau. Lui donner le contrôle de Docker, ou le droit
+de remplacer son propre programme, reviendrait à donner toute la machine à celui qui le piraterait. `certupdater` a ces
+droits, mais n'ouvre aucun port. Certmanager ne peut lui transmettre qu'un numéro de version, et il n'installe qu'une version plus
+récente, signée par l'auteur du projet.
+
+### Ce qui se passe
+
+1. `certupdater` télécharge la nouvelle version, vérifie sa signature et l'essaie. En cas de refus, rien n'a été arrêté.
+2. Il arrête Certmanager, copie toutes ses données dans `/var/lib/certupdater`, puis démarre la nouvelle version.
+3. Si elle ne répond pas, ou s'arrête aussitôt, il remet l'ancienne version et ses données. L'erreur s'affiche dans l'interface,
+   et une alerte part. Même chose si la machine redémarre au milieu.
+
+L'ancienne version et la copie des données sont gardées sept jours, puis effacées. **La copie contient vos clés**, comme le
+dossier de données ; seul root peut la lire. Pour revenir en arrière pendant ce délai, sur la machine :
+`sudo certupdater rollback --yes`. Ce qui a changé dans Certmanager depuis la mise à jour est alors perdu.
+
+Cette copie reste sur la même machine : elle ne remplace pas la [sauvegarde automatique](#sauvegarde-automatique-et-restauration).
+En cas de souci : `journalctl -u certupdater`. Pour retirer le bouton : `sudo certupdater uninstall`. Si vous déplacez le dossier de
+données ou celui de `compose.yaml`, relancez l'installation de `certupdater`.
+
+### À la main
 
 Faites d'abord une sauvegarde (« Sauvegarder maintenant », dans « Réglages »). Avec Docker, voir « Mettre à jour » dans [la partie Docker](#installer-le-serveur-avec-docker). Sinon, sauvegardez le
 dossier de données, serveur arrêté, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
@@ -720,6 +753,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | OpenLDAP | environnement de test seulement |
 | Mise à jour des agents depuis l'interface | environnement de test seulement (Linux avec systemd), retour arrière compris |
 | Annonce des nouvelles versions | environnement de test seulement, avec et sans Internet |
+| Mise à jour du serveur depuis l'interface | environnement de test seulement (Docker Compose et service systemd, x86-64) : version en panne, signature refusée et arrêt au milieu compris |
 | Mise à jour du serveur Docker sans Internet | pas encore testée |
 | Mise à jour des agents sous Windows | pas encore testée sur une vraie machine |
 | Double authentification (TOTP) | environnement de test seulement |
@@ -756,9 +790,9 @@ go test ./...
 
 `build.sh` place les agents dans `certserver`. Compilé autrement, le serveur ne propose que le lien vers GitHub.
 
-### Signer les agents
+### Signer les programmes
 
-Sans signature, les agents compilés s'installent, mais pas depuis le bouton « Mettre à jour ». Pour signer les vôtres :
+Sans signature, les agents et le serveur compilés s'installent, mais pas depuis les boutons « Mettre à jour ». Pour signer les vôtres :
 
 1. Créez une clé sans phrase secrète, hors du dépôt : `ssh-keygen -t ed25519 -f certmanager-signature`.
 2. Mettez la ligne de `certmanager-signature.pub` dans `internal/signing/release.pub`. Plusieurs clés sont acceptées, pour

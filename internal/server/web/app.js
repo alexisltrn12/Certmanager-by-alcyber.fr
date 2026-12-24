@@ -100,7 +100,7 @@ async function refresh() {
   if (x.mustChange) { S = null; renderFirst(); return; }
   if (x.mustEnroll) { S = null; await renderEnroll(x.login); return; }
   S = x;
-  if (outdated() && !document.querySelector("dialog")) location.reload(); else render();
+  if (outdated() && !document.querySelector("dialog")) location.reload(); else { render(); updateResult(); }
 }
 // Après une mise à jour du serveur, une page restée ouverte est rechargée.
 let version;
@@ -1376,6 +1376,7 @@ function pageSettings() {
         h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
         h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgCloudflare }, icon("plus"), T`Ajouter Cloudflare`))),
       card("safe", T`Sauvegarde automatique`, "wide", !!S.backup, backupSection()),
+      card("deploy", T`Mise à jour de Certmanager`, "wide", S.serverUpdate.ready, updaterSection()),
       S.serverCa && card("server", T`Autorité interne`, "wide", null, serverCASection()),
       card("trash", T`Corbeille des certificats`, "wide", null, trashSection()),
       card("mail", T`Notifications`, "", S.alerts,
@@ -1508,6 +1509,7 @@ function dlgServerCA() {
 const GUIDE = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr#mettre-à-jour-le-serveur";
 function updateButton() {
   const u = S.update;
+  if (S.serverUpdate?.running) return h("button", { id: "update", class: "new", onclick: () => dlgUpdating(S.serverUpdate.version) }, icon("deploy"), h("span", null, T`Mise à jour en cours…`));
   if (!u || !u.version && !u.failed) return null;
   const text = u.version ? T`Version ${u.version} disponible` : T`Mises à jour non vérifiées`;
   return h("button", { id: "update", class: u.version ? "new" : "unknown", title: text, "aria-label": text, onclick: dlgUpdate }, icon(u.version ? "deploy" : "alert"), h("span", null, text));
@@ -1522,13 +1524,82 @@ function dlgUpdate() {
       h("div", { class: "foot" }, link("", GUIDE, T`Mettre à jour sans Internet`), link("main", u.url, T`Voir les versions publiées`))));
     return;
   }
-  openDialog(T`Version ${u.version} disponible`, h("div", { class: "stack" },
-    h("p", null, T`Publiée le ${fmtDate(u.published)}. Vous utilisez la version ${S.agentFiles.version}.`),
+  const x = S.serverUpdate, news = link("", u.url, T`Voir les nouveautés`);
+  const about = h("p", null, T`Publiée le ${fmtDate(u.published)}. Vous utilisez la version ${S.agentFiles.version}.`);
+  if (x.ready) {
+    const d = openDialog(T`Version ${u.version} disponible`, h("div", { class: "stack" }, about,
+      x.error && h("p", { class: "notice" }, h("b", null, T`Le dernier essai a échoué, la version ${S.agentFiles.version} reste en service.`), "\n", capital(fromServer(x.error))),
+      h("p", null, T`Certmanager s'arrête une minute environ. Vos sites continuent de fonctionner pendant ce temps.`),
+      h("p", null, T`Vos données sont copiées juste avant. Si la nouvelle version ne démarre pas, l'ancienne revient toute seule.`)),
+    form([], x.error ? T`Réessayer la mise à jour` : T`Mettre à jour maintenant`, async () => {
+      await api("POST", "/api/server-update", { version: u.version });
+      d.close(); dlgUpdating(u.version);
+    }));
+    d.querySelector("form .foot").prepend(news);
+    return;
+  }
+  openDialog(T`Version ${u.version} disponible`, h("div", { class: "stack" }, about,
+    h("details", null, h("summary", null, T`Mettre à jour d'ici, avec un bouton`), h("div", { class: "stack" }, updaterSetup())),
     h("p", null, T`Sauvegardez d'abord les données de Certmanager.`),
     u.docker ? [h("p", null, T`Ensuite, sur la machine qui héberge Docker, dans le dossier de compose.yaml :`), copyBlock("docker compose pull && docker compose up -d --wait")]
       : h("p", null, T`Ensuite, téléchargez l'archive de votre système et lancez « certserver install » depuis celle-ci.`),
     h("p", { class: "muted" }, T`Cette page se recharge seule une fois le serveur à jour. Les agents se mettent à jour après, dans « Serveurs ».`),
-    h("div", { class: "foot" }, link("", GUIDE, T`Mode d'emploi`), link("main", u.url, T`Voir les nouveautés`))));
+    h("div", { class: "foot" }, link("", GUIDE, T`Mode d'emploi`), news)));
+}
+// Installation du programme de mise à jour : une seule fois, sur la machine du serveur.
+function updaterSetup() {
+  const v = S.agentFiles.version, image = `ghcr.io/alexisltrn12/certmanager:${v}`, bin = "/usr/local/bin/certupdater";
+  return [
+    h("p", null, T`Une commande à lancer une seule fois installe un petit programme à côté de Certmanager. Lui seul a le droit de le remplacer, et il n'accepte que les versions officielles, signées.`),
+    S.docker ? [h("p", null, T`Sur la machine qui héberge Docker, connecté en root :`),
+      copyBlock(`docker run --rm --entrypoint cat ${image} ${bin} > ${bin}.new && chmod 755 ${bin}.new && mv ${bin}.new ${bin} && certupdater install`)]
+      : [h("p", null, T`Sur la machine de Certmanager, dans le dossier de l'archive ${v} :`), copyBlock("sudo ./certupdater install")],
+  ];
+}
+function updaterSection() {
+  const x = S.serverUpdate, u = S.update;
+  return x.ready ? [
+    h("p", null, T`Certmanager ${S.agentFiles.version} se met à jour d'ici, avec un bouton.`),
+    !u && h("p", null, T`La recherche de nouvelles versions est désactivée dans la configuration du serveur : le bouton ne peut pas s'afficher.`),
+    u && h("p", { class: "muted" }, u.version ? T`Version ${u.version} disponible` : u.failed ? T`Mises à jour non vérifiées` : T`Vous serez prévenu dans le menu dès qu'une nouvelle version sort.`),
+    u?.version && h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgUpdate }, T`Mettre à jour`)),
+  ] : updaterSetup();
+}
+// Suivi : le serveur s'arrête en route, et la session avec lui.
+const UPDATED_KEY = "certmanager-update";
+const updateSteps = [["download", T`Télécharger et vérifier la nouvelle version`], ["install", T`Copier les données, puis démarrer la nouvelle version`]];
+function dlgUpdating(target) {
+  const box = h("div", { class: "stack", role: "status" });
+  const d = openDialog(T`Mise à jour en version ${target}`, box);
+  let step = "download";
+  const show = () => {
+    const at = updateSteps.findIndex(([k]) => k === step);
+    box.replaceChildren(h("ul", { class: "list" }, updateSteps.map(([, text], i) => h("li", { "aria-current": i === at && "step" }, icon(i < at ? "check" : i === at ? "clock" : "arrow", i > at ? "muted" : ""), h("div", { class: "grow" }, i === at ? h("b", null, text) : h("span", { class: i > at && "muted" }, text))))),
+      h("p", { class: "muted" }, T`Vous pouvez fermer cette fenêtre : la mise à jour continue. Il faudra vous connecter de nouveau à la fin.`));
+  };
+  show();
+  try { sessionStorage.setItem(UPDATED_KEY, target); } catch { /* stockage refusé : pas de message à la fin */ }
+  const poll = async () => {
+    if (!d.isConnected) return;
+    let r, x;
+    try { r = await fetch("/api/state", { headers: { "X-Certmanager": "1" } }); x = await r.json(); } catch { /* arrêté */ }
+    if (r?.status === 401) { location.reload(); return; } // il a redémarré
+    if (!r?.ok) { step = "install"; }
+    else if (x.serverUpdate?.running) step = !x.serverUpdate.step || x.serverUpdate.step === "download" ? "download" : "install";
+    else { S = x; d.close(); updateResult(); return; } // refusée avant l'arrêt
+    show();
+    setTimeout(poll, 1500);
+  };
+  setTimeout(poll, 1500);
+}
+// Après la reconnexion, dit comment la mise à jour demandée depuis cet onglet s'est terminée.
+function updateResult() {
+  let target = null;
+  try { target = sessionStorage.getItem(UPDATED_KEY); } catch { /* stockage refusé */ }
+  if (!target || !isAdmin() || S.serverUpdate.running) return;
+  sessionStorage.removeItem(UPDATED_KEY);
+  if (S.agentFiles.version === target) toast(T`Certmanager est à jour, en version ${target}`);
+  else if (S.update?.version) dlgUpdate();
 }
 
 // ---- Cadre ----
@@ -1654,7 +1725,7 @@ window.addEventListener("hashchange", () => { document.querySelectorAll("dialog"
 // Actualisation discrète : jamais pendant une saisie.
 setInterval(async () => {
   if (!S || document.hidden || document.querySelector("dialog") || $app.contains(document.activeElement) && document.activeElement.matches("input:not([id]), select, button:not([id])")) return;
-  try { const x = await api("GET", statePath()); if (x.mustChange || x.mustEnroll) { await refresh(); return; } S = x; if (document.querySelector("dialog")) return; if (outdated()) location.reload(); else render(); } catch { /* prochain essai dans 10 s */ }
+  try { const x = await api("GET", statePath()); if (x.mustChange || x.mustEnroll) { await refresh(); return; } S = x; if (document.querySelector("dialog")) return; if (outdated()) location.reload(); else { render(); updateResult(); } } catch { /* prochain essai dans 10 s */ }
 }, 10000);
 
 refresh().catch((e) => { if (!document.querySelector(".login")) { renderLogin(); toast(e.message); } });

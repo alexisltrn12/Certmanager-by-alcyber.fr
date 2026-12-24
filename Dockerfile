@@ -16,6 +16,8 @@ LABEL org.opencontainers.image.source=https://github.com/alexisltrn12/Certmanage
 COPY --from=build /usr/local/go/lib/time/zoneinfo.zip /usr/share/zoneinfo.zip
 ENV ZONEINFO=/usr/share/zoneinfo.zip
 COPY --from=build /src/bin/linux-$TARGETARCH/certserver /usr/local/bin/certserver
+# Ne sert pas dans le conteneur : il s'installe sur la machine, pour les mises à jour depuis l'interface.
+COPY --from=build /src/bin/linux-$TARGETARCH/certupdater /usr/local/bin/certupdater
 COPY --from=build --chown=10001:10001 /out/data /data
 COPY docker/server.json /etc/certmanager/server.json
 COPY LICENSE /usr/share/licenses/certmanager/LICENSE

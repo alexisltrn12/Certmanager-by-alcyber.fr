@@ -1,4 +1,4 @@
-// Package signing vérifie que les agents proposés en mise à jour viennent bien de l'auteur du projet.
+// Package signing vérifie que les programmes proposés en mise à jour viennent bien de l'auteur du projet.
 // La clé privée ne sert qu'à la publication : le serveur central ne l'a jamais.
 package signing
 
@@ -36,6 +36,10 @@ func ParseKeys(text string) []ed25519.PublicKey {
 	}
 	return out
 }
+
+// DockerImage prend la place du système pour signer l'empreinte de l'image Docker. Les programmes du serveur sont signés
+// sous leur nom suivi du système, comme « certserver-linux-amd64 », et les agents sous le système seul.
+const DockerImage = "docker-image"
 
 // message lie la signature à la version et au système : un fichier signé ne peut pas passer pour un autre.
 func message(version, platform, sha256 string) []byte {

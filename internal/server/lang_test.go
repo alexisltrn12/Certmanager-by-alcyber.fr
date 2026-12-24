@@ -100,7 +100,7 @@ var notShown = []string{
 // serverTexts relève dans le code Go les messages que l'interface peut afficher.
 func serverTexts(t *testing.T) map[string]bool {
 	files, _ := filepath.Glob("*.go")
-	for _, p := range []string{"../pki/*.go", "../discover/*.go", "../agent/*.go"} {
+	for _, p := range []string{"../pki/*.go", "../discover/*.go", "../agent/*.go", "../updater/*.go"} {
 		more, _ := filepath.Glob(p)
 		files = append(files, more...)
 	}
@@ -118,7 +118,7 @@ func serverTexts(t *testing.T) map[string]bool {
 		}
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" || f == "mcp.go" || f == "restore.go" { // messages de démarrage, en console, ou réponses aux IA
+		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" || f == "mcp.go" || f == "restore.go" || f == "../updater/install.go" { // messages de démarrage, en console, ou réponses aux IA
 			continue
 		}
 		tree, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)

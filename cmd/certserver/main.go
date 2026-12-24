@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"certmanager/internal/proto"
 	"certmanager/internal/server"
 	"certmanager/internal/service"
 
@@ -32,6 +33,7 @@ const usage = `Usage : certserver <commande> [--config server.json]
                      certserver restore --from FICHIER --check
   install          installe et démarre le service système
   uninstall        retire le service (les données restent)
+  version          affiche la version
 `
 
 func main() {
@@ -106,6 +108,10 @@ func restore(from, to, keyFile string, check bool) error {
 }
 
 func run(cmd, cfgPath string) error {
+	if cmd == "version" {
+		fmt.Println(proto.AgentVersion)
+		return nil
+	}
 	svc := service.Service{Name: "certserver", Description: "Certmanager - serveur central"}
 	if cmd == "uninstall" {
 		return svc.Uninstall()

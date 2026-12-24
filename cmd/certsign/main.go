@@ -1,11 +1,16 @@
-// certsign signe les agents pendant la publication d'une version (voir build.sh).
-// Usage : certsign <dossier des agents>, avec la clé privée dans CERTMANAGER_SIGNING_KEY.
+// certsign signe les programmes pendant la publication d'une version (voir build.sh et la CI).
+// La clé privée est dans CERTMANAGER_SIGNING_KEY.
+//
+//	certsign <dossier>              signe les agents du dossier, nommés d'après leur système
+//	certsign <système> <programme>  signe un programme du serveur, certserver ou certupdater
+//	certsign image <empreinte>      écrit sur la sortie la signature d'une image Docker
 package main
 
 import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -21,11 +26,20 @@ import (
 
 func main() {
 	log.SetFlags(0)
-	if len(os.Args) != 2 {
-		log.Fatal("Usage : certsign <dossier des agents>")
+	key, err := parseKey(os.Getenv("CERTMANAGER_SIGNING_KEY"))
+	switch {
+	case err != nil:
+	case len(os.Args) == 2:
+		err = signAgents(key, os.Args[1])
+	case len(os.Args) == 3 && os.Args[1] == "image":
+		err = signImage(key, os.Args[2])
+	case len(os.Args) == 3:
+		err = signFile(key, os.Args[2], filepath.Base(os.Args[2])+"-"+os.Args[1])
+	default:
+		err = errors.New("arguments incorrects, voir le début de cmd/certsign/main.go")
 	}
-	if err := run(os.Args[1], os.Getenv("CERTMANAGER_SIGNING_KEY")); err != nil {
-		log.Fatal("Signature des agents : ", err)
+	if err != nil {
+		log.Fatal("Signature : ", err)
 	}
 }
 
@@ -46,11 +60,41 @@ func parseKey(text string) (ed25519.PrivateKey, error) {
 	return *key, nil
 }
 
-func run(dir, text string) error {
-	key, err := parseKey(text)
+func sign(key ed25519.PrivateKey, id, sum string) (string, error) {
+	sig := signing.Sign(key, proto.AgentVersion, id, sum)
+	if !signing.Verify(proto.AgentVersion, id, sum, sig) {
+		return "", errors.New("CERTMANAGER_SIGNING_KEY ne correspond à aucune clé de internal/signing/release.pub")
+	}
+	return sig, nil
+}
+
+func signImage(key ed25519.PrivateKey, digest string) error {
+	sum, ok := strings.CutPrefix(digest, "sha256:")
+	if b, err := hex.DecodeString(sum); !ok || err != nil || len(b) != sha256.Size {
+		return errors.New("empreinte d'image incorrecte")
+	}
+	sig, err := sign(key, signing.DockerImage, sum)
 	if err != nil {
 		return err
 	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]string{"digest": digest, "signature": sig})
+}
+
+func signFile(key ed25519.PrivateKey, path, id string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	h := sha256.Sum256(data)
+	sig, err := sign(key, id, hex.EncodeToString(h[:]))
+	if err != nil {
+		return err
+	}
+	fmt.Printf("%s signé, version %s\n", id, proto.AgentVersion)
+	return os.WriteFile(path+".sig", []byte(sig+"\n"), 0o644)
+}
+
+func signAgents(key ed25519.PrivateKey, dir string) error {
 	files, err := filepath.Glob(filepath.Join(dir, "*-*"))
 	if err != nil || len(files) == 0 {
 		return fmt.Errorf("aucun agent dans %s", dir)
@@ -60,20 +104,9 @@ func run(dir, text string) error {
 		if strings.Contains(id, ".") {
 			continue
 		}
-		data, err := os.ReadFile(f)
-		if err != nil {
+		if err := signFile(key, f, id); err != nil {
 			return err
 		}
-		h := sha256.Sum256(data)
-		sum := hex.EncodeToString(h[:])
-		sig := signing.Sign(key, proto.AgentVersion, id, sum)
-		if !signing.Verify(proto.AgentVersion, id, sum, sig) {
-			return errors.New("CERTMANAGER_SIGNING_KEY ne correspond à aucune clé de internal/signing/release.pub")
-		}
-		if err := os.WriteFile(f+".sig", []byte(sig+"\n"), 0o644); err != nil {
-			return err
-		}
-		fmt.Printf("%s signé, version %s\n", id, proto.AgentVersion)
 	}
 	return nil
 }

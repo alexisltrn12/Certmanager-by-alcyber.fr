@@ -121,6 +121,7 @@ func (s *Server) api() []action {
 		{"POST /api/agents/update", roleAdmin, s.agentUpdate},
 		{"POST /api/agents/{id}/address", roleAdmin, s.agentAddress},
 		{"POST /api/agents/{id}/machine", roleAdmin, s.agentMachine},
+		{"POST /api/server-update", roleAdmin, s.serverUpdate},
 		{"POST /api/server-ca/replace", roleAdmin, s.serverCAReplace},
 		{"POST /api/server-ca/relink", roleAdmin, s.relinkCreate},
 		{"POST /api/pfx-password", roleAdmin, s.pfxPasswordSave},
@@ -672,6 +673,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["backup"] = s.backupView(db, time.Now())
 		out["web"], out["docker"] = webViewOf(db), inDocker()
 		out["serverCa"] = s.serverCAView(db)
+		out["serverUpdate"] = s.serverUpdateView(time.Now())
 		if s.cfg.CheckUpdates {
 			out["update"] = s.update.view(time.Now())
 		}

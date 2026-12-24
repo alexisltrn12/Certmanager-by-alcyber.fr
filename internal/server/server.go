@@ -57,6 +57,7 @@ type Server struct {
 	caFiles    sync.Mutex // une sauvegarde ne lit pas ses fichiers pendant leur écriture
 	caNextTry  time.Time
 	update     *updateCheck
+	updateOp   sync.Mutex // une seule demande de mise à jour à la fois
 	mcpSchemas *mcp.SchemaCache
 	siem       *siemState
 	backup     *backupRunner
@@ -124,12 +125,13 @@ func (s *Server) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.ctx = ctx
-	s.wg.Add(5)
+	s.wg.Add(6)
 	go func() { defer s.wg.Done(); s.notifier(ctx) }()
 	go func() { defer s.wg.Done(); s.scheduler(ctx) }()
 	go func() { defer s.wg.Done(); s.watchAccounts(ctx) }()
 	go func() { defer s.wg.Done(); s.siemRun(ctx) }()
 	go func() { defer s.wg.Done(); s.backupRun(ctx) }()
+	go func() { defer s.wg.Done(); s.watchUpdate(ctx) }()
 
 	if s.cfg.CheckUpdates {
 		s.wg.Add(1)

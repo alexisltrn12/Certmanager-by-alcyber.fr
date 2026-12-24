@@ -78,14 +78,16 @@ jobs:
           gh release upload "$GITHUB_REF_NAME" certmanager-*.zip SHA256SUMS --clobber
   image:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, docker, signature]
+    needs: release
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # ajoute la signature de l'image à la version
       packages: write
     steps:
       - uses: actions/checkout@v4
-      - name: Publier l'image Docker (x86-64 et ARM64)
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - name: Publier l'image Docker (x86-64 et ARM64), puis sa signature
         env:
           GH_TOKEN: ${{ github.token }}
           CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
@@ -93,4 +95,8 @@ jobs:
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr A-Z a-z)/certmanager"
           docker buildx create --use
-          docker buildx build --platform linux/amd64,linux/arm64 --secret id=signing_key,env=CERTMANAGER_SIGNING_KEY -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" --push .
+          docker buildx build --platform linux/amd64,linux/arm64 --secret id=signing_key,env=CERTMANAGER_SIGNING_KEY -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" --metadata-file image.json --push .
+          [ -z "$CERTMANAGER_SIGNING_KEY" ] || {
+            go run ./cmd/certsign image "$(jq -r '."containerimage.digest"' image.json)" > certmanager-image.json
+            gh release upload "$GITHUB_REF_NAME" certmanager-image.json --clobber
+          }

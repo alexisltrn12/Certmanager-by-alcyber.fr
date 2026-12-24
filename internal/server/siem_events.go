@@ -118,6 +118,11 @@ var eventKinds = map[string]eventKind{
 	"Adresse de l'interface retirée par %s":                                               {"settings.web_removed", []string{"user"}},
 	"Alerte non envoyée : %v":                                                             {"alert.not_sent", []string{"reason"}},
 
+	// Mise à jour du serveur lui-même
+	"Mise à jour de Certmanager en version %s demandée par %s":  {"server.update_requested", []string{"version", "user"}},
+	"Mise à jour de Certmanager en version %s réussie":          {"server.updated", []string{"version"}},
+	"Échec de la mise à jour de Certmanager en version %s : %v": {"server.update_failed", []string{"version", "reason"}},
+
 	// Sauvegarde
 	"Sauvegarde automatique vers %s réglée par %s": {"backup.changed", nil},
 	"Nouvelle clé de restauration %s choisie par %s : gardez aussi l'ancienne, nécessaire pour les sauvegardes déjà faites": {"backup.key_changed", nil},

@@ -18,10 +18,15 @@ rm -f internal/server/agents/*.sig
 if [ -n "${CERTMANAGER_SIGNING_KEY:-}" ]; then
   go run ./cmd/certsign internal/server/agents
 else
-  echo "CERTMANAGER_SIGNING_KEY absente : agents non signés"
+  echo "CERTMANAGER_SIGNING_KEY absente : programmes non signés"
 fi
 for t in $targets; do
   os=${t%/*} arch=${t#*/}
-  [ "$os" != linux ] || build "$os" "$arch" "bin/$os-$arch/" certserver
+  [ "$os" = linux ] || continue
+  for p in certserver certupdater; do
+    build "$os" "$arch" "bin/$os-$arch/" "$p"
+    rm -f "bin/$os-$arch/$p.sig"
+    [ -z "${CERTMANAGER_SIGNING_KEY:-}" ] || go run ./cmd/certsign "$os-$arch" "bin/$os-$arch/$p"
+  done
 done
 (cd bin && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS)

@@ -7,7 +7,7 @@ list() { # système, programmes
   os=$1; shift
   GOOS=$os go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' "$@"
 }
-{ list linux ./cmd/certserver ./cmd/certagent; list windows ./cmd/certagent; } | sort -u |
+{ list linux ./cmd/certserver ./cmd/certagent ./cmd/certupdater; list windows ./cmd/certagent; } | sort -u |
 while read -r mod dir; do
   for f in "$dir"/LICENSE* "$dir"/COPYING*; do
     [ -f "$f" ] || continue

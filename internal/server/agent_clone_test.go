@@ -245,3 +245,26 @@ func TestCloneLimits(t *testing.T) {
 		t.Error("copies jamais oubliées")
 	}
 }
+
+// La commande « Relier à nouveau » est la même pour toutes les machines : une copie ne doit pas en profiter.
+func TestCloneRelink(t *testing.T) {
+	s, c, a, _ := cloneSetup(t)
+	want(t, a.sync(c), 200, "")
+	s.store.Update(func(d *DB) error {
+		st := d.serverCA()
+		st.Relink = append(st.Relink, Token{hashToken("code"), time.Now().Add(time.Hour)})
+		d.ServerCA = &st
+		return nil
+	})
+	relink := func(f fakeAgent) int {
+		code, _ := agentFrom(c, f.ip, "POST", "/agent/v1/relink", proto.RelinkRequest{Token: "code", Version: proto.AgentVersion, Machine: &f.id})
+		return code
+	}
+	b := *a
+	b.id.MACs = []string{"z"}
+	want(t, relink(b), 409, "copie")
+	want(t, relink(*a), 200, "originale")
+	if s.store.View().Agents["n"].Machine != nil {
+		t.Error("l'ancienne machine de référence est restée")
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"io"
 	"log"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
@@ -107,15 +106,12 @@ type updateView struct {
 	Published *time.Time `json:"published"`
 	URL       string     `json:"url"`
 	Failed    bool       `json:"failed"` // GitHub ne répond pas
-	Docker    bool       `json:"docker"`
 }
-
-var inDocker = sync.OnceValue(func() bool { _, err := os.Stat("/.dockerenv"); return err == nil })
 
 func (u *updateCheck) view(now time.Time) updateView {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	v := updateView{URL: releasesURL, Docker: inDocker(), Failed: u.failed && now.Sub(u.okAt) > updateStale}
+	v := updateView{URL: releasesURL, Failed: u.failed && now.Sub(u.okAt) > updateStale}
 	if signing.Newer(u.version, proto.AgentVersion) { // refuse aussi un numéro mal écrit
 		v.Version, v.Published, v.URL = u.version, &u.published, releasesURL+"/tag/v"+u.version
 	}

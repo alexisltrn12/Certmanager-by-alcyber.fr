@@ -686,7 +686,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
 		out["keys"], out["siem"] = keysView(db), s.siemView(db)
 		out["backup"], out["backupReminder"] = s.backupView(db, time.Now()), db.Backup == nil && !db.BackupQuiet
-		out["web"], out["docker"] = webViewOf(db), inDocker()
+		out["web"] = webViewOf(db)
 		out["serverCa"] = s.serverCAView(db)
 		out["serverUpdate"] = s.serverUpdateView(time.Now())
 		if s.cfg.CheckUpdates {

@@ -197,7 +197,7 @@ func TestBackupRestore(t *testing.T) {
 
 	to := filepath.Join(t.TempDir(), "data")
 	var out bytes.Buffer
-	if err := RestoreBackup(&out, bytes.NewReader(raw), "# Certmanager\n"+key+"\nRestaurer : certserver", to); err != nil {
+	if err := restoreData(&out, bytes.NewReader(raw), "# Certmanager\n"+key+"\nRestaurer : certserver", to); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out.String(), "1 certificat(s), 1 serveur(s)") {
@@ -233,9 +233,18 @@ func TestBackupRestore(t *testing.T) {
 		t.Error(st.Error)
 	}
 
-	if err := RestoreBackup(io.Discard, bytes.NewReader(raw), key, to); err == nil || !strings.Contains(err.Error(), "n'est pas vide") {
+	if err := restoreData(io.Discard, bytes.NewReader(raw), key, to); err == nil || !strings.Contains(err.Error(), "n'est pas vide") {
 		t.Error("restauration par-dessus des données :", err)
 	}
+}
+
+// restoreData restaure les données seules, sans les fichiers de Docker Compose.
+func restoreData(w io.Writer, r io.Reader, key, dir string) error {
+	c, err := unpackBackup(r, key, dir, "", func(*backupContent, string) error { return nil })
+	if err == nil {
+		c.describe(w)
+	}
+	return err
 }
 
 // Le rappel de la page d'accueil se masque, et revient si la sauvegarde est réglée puis désactivée.
@@ -295,7 +304,7 @@ func TestBackupBadFiles(t *testing.T) {
 		"clé illisible":       {raw, key[:30], "clé de restauration illisible"},
 	} {
 		to := filepath.Join(t.TempDir(), "data")
-		err := RestoreBackup(io.Discard, bytes.NewReader(x.b), x.key, to)
+		err := restoreData(io.Discard, bytes.NewReader(x.b), x.key, to)
 		if err == nil || !strings.Contains(err.Error(), x.want) {
 			t.Errorf("%s : %v", name, err)
 		}

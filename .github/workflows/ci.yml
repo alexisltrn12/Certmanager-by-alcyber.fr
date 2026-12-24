@@ -89,17 +89,16 @@ jobs:
       - run: ./build.sh
         env:
           CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
-      - name: Publier les binaires
+      - name: Publier les agents
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           for d in linux-amd64 linux-arm64 windows-amd64; do
-            if [ "$d" = windows-amd64 ]; then # l'agent seul : le serveur est réservé à Linux
+            rm -f "bin/$d/certserver" "bin/$d/certupdater" # l'agent seul : le serveur est dans l'image Docker
+            cp README.md "bin/$d/"
+            if [ "$d" = windows-amd64 ]; then
               mkdir "bin/$d/examples"
-              cp README.md "bin/$d/"
               cp examples/action-exchange.ps1 "bin/$d/examples/"
-            else
-              cp -r README.md compose.yaml examples "bin/$d/"
             fi
             [ ! -f LICENSE ] || cp LICENSE "bin/$d/"
             ./licences.sh "bin/$d/licences"

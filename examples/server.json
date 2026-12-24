@@ -1,7 +1,6 @@
 {
   "listen": ":8443",
-  "hostnames": ["certs.exemple.fr"],
-  "data_dir": "/var/lib/certmanager",
+  "data_dir": "/data",
   "http01_listen": ":80",
   "issuers": [
     { "name": "Autorité interne", "type": "local_ca", "days": 90 },

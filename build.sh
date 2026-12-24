@@ -1,5 +1,5 @@
 #!/bin/sh
-# Compile dans bin/ le serveur pour Linux et l'agent pour Linux et Windows.
+# Compile dans bin/ l'agent pour Linux et Windows, puis les programmes du serveur, que Dockerfile met dans l'image.
 set -eu
 cd "$(dirname "$0")"
 build() { # système, processeur, sortie, programme
@@ -25,8 +25,6 @@ for t in $targets; do
   [ "$os" = linux ] || continue
   for p in certserver certupdater; do
     build "$os" "$arch" "bin/$os-$arch/" "$p"
-    rm -f "bin/$os-$arch/$p.sig"
-    [ -z "${CERTMANAGER_SIGNING_KEY:-}" ] || go run ./cmd/certsign "$os-$arch" "bin/$os-$arch/$p"
   done
 done
 (cd bin && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS)

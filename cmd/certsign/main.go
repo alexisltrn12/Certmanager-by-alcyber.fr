@@ -1,9 +1,8 @@
 // certsign signe les programmes pendant la publication d'une version (voir build.sh et la CI).
 // La clé privée est dans CERTMANAGER_SIGNING_KEY.
 //
-//	certsign <dossier>              signe les agents du dossier, nommés d'après leur système
-//	certsign <système> <programme>  signe un programme du serveur, certserver ou certupdater
-//	certsign image <empreinte>      écrit sur la sortie la signature d'une image Docker
+//	certsign <dossier>          signe les agents du dossier, nommés d'après leur système
+//	certsign image <empreinte>  écrit sur la sortie la signature d'une image Docker
 package main
 
 import (
@@ -33,8 +32,6 @@ func main() {
 		err = signAgents(key, os.Args[1])
 	case len(os.Args) == 3 && os.Args[1] == "image":
 		err = signImage(key, os.Args[2])
-	case len(os.Args) == 3:
-		err = signFile(key, os.Args[2], filepath.Base(os.Args[2])+"-"+os.Args[1])
 	default:
 		err = errors.New("arguments incorrects, voir le début de cmd/certsign/main.go")
 	}

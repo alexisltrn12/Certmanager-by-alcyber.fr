@@ -57,12 +57,12 @@ func run(cmd, container string, yes bool) error {
 		if !yes {
 			return errors.New("ce qui a changé dans Certmanager depuis la mise à jour sera perdu ; ajoutez --yes pour confirmer")
 		}
-		u, err := updater.Load()
-		if err != nil {
+		if _, err := updater.Load(); err != nil {
 			return err
 		}
-		return svc.Offline(u.Dir(), func() error {
-			if u, err = updater.Load(); err != nil { // relu une fois le service arrêté
+		return svc.Offline(func() error {
+			u, err := updater.Load() // relu une fois le service arrêté
+			if err != nil {
 				return err
 			}
 			if err := u.GoBack(context.Background()); err != nil {

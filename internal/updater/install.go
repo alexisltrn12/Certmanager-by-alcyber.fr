@@ -20,11 +20,10 @@ import (
 )
 
 const (
-	ConfigPath   = "/etc/certupdater.json"
-	imageSource  = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr"
-	stateDir     = "/var/lib/certupdater"
-	serverConfig = "/etc/certmanager/server.json"
-	releases     = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/download"
+	ConfigPath  = "/etc/certupdater.json"
+	imageSource = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr"
+	stateDir    = "/var/lib/certupdater"
+	releases    = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/download"
 )
 
 // settle : une version qui répond puis s'arrête aussitôt n'est pas gardée.
@@ -37,10 +36,7 @@ type Config struct {
 	DataDir  string   `json:"data_dir"`
 	Releases string   `json:"releases"`
 	Image    string   `json:"image"`
-	Compose  *compose `json:"compose,omitempty"`
-	Unit     *unit    `json:"unit,omitempty"`
-
-	preparing string
+	Compose  *compose `json:"compose"`
 }
 
 func Service() service.Service {
@@ -56,15 +52,11 @@ func Load() (*Updater, error) {
 	if err := json.Unmarshal(b, c); err != nil {
 		return nil, fmt.Errorf("%s : %w", ConfigPath, err)
 	}
-	u := &Updater{dir: stateDir, data: c.DataDir, bin: Service().Bin()}
-	switch {
-	case c.Compose != nil:
-		c.Compose.conf, u.t = c, c.Compose
-	case c.Unit != nil:
-		c.Unit.conf, u.t = c, c.Unit
-	default:
+	if c.Compose == nil {
 		return nil, fmt.Errorf("%s est incomplet : relancez « certupdater install »", ConfigPath)
 	}
+	c.Compose.conf = c
+	u := &Updater{dir: stateDir, data: c.DataDir, bin: Service().Bin(), t: c.Compose}
 	return u, u.load()
 }
 
@@ -84,26 +76,13 @@ func Install(ctx context.Context, container string) error {
 			c.Releases, c.Image = old.Releases, old.Image
 		}
 	}
-	_, err := run(ctx, "systemctl", "is-active", "--quiet", unitName)
-	if direct := err == nil && container == ""; direct {
-		err = findUnit(c)
-	} else {
-		err = findCompose(ctx, c, container)
-	}
-	if err != nil {
+	if err := findCompose(ctx, c, container); err != nil {
 		return err
 	}
-	var t target = c.Unit
-	if c.Compose != nil {
-		t = c.Compose
-	}
-	if c.Unit != nil {
-		c.Unit.conf = c
-	}
-	if err := t.check(ctx); err != nil {
+	if err := c.Compose.check(ctx); err != nil {
 		return err
 	}
-	if _, err := t.version(ctx); err != nil {
+	if _, err := c.Compose.version(ctx); err != nil {
 		return fmt.Errorf("Certmanager doit d'abord être mis à jour à la main en version 1.22.0 ou plus récente : %w", err)
 	}
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
@@ -161,7 +140,7 @@ func findCompose(ctx context.Context, conf *Config, id string) error {
 	c := &compose{Project: l("project"), Service: l("service"), Dir: l("project.working_dir"), Files: list("project.config_files"),
 		EnvFiles: list("project.environment_file"), conf: conf}
 	if c.Project == "" || c.Service == "" || c.Dir == "" || len(c.Files) == 0 {
-		return errors.New("ce conteneur n'a pas été lancé avec Docker Compose : suivez « Installer le serveur avec Docker » dans la documentation")
+		return errors.New("ce conteneur n'a pas été lancé avec Docker Compose : suivez « Installer étape par étape » dans la documentation")
 	}
 	for _, f := range append([]string{c.Dir}, append(c.Files, c.EnvFiles...)...) {
 		if _, err := os.Stat(f); err != nil || !filepath.IsAbs(f) {
@@ -172,29 +151,6 @@ func findCompose(ctx context.Context, conf *Config, id string) error {
 		return errors.New("le dossier /data du conteneur n'est pas enregistré sur la machine : ajoutez-le dans « volumes »")
 	}
 	conf.Compose = c
-	return nil
-}
-
-func findUnit(c *Config) error {
-	b, err := os.ReadFile(serverConfig)
-	if err != nil {
-		return err
-	}
-	in := struct {
-		Listen  string `json:"listen"`
-		DataDir string `json:"data_dir"`
-	}{":8443", "data"}
-	if err := json.Unmarshal(b, &in); err != nil {
-		return fmt.Errorf("%s : %w", serverConfig, err)
-	}
-	if !filepath.IsAbs(in.DataDir) {
-		in.DataDir = filepath.Join(filepath.Dir(serverConfig), in.DataDir)
-	}
-	if _, err := os.Stat(filepath.Join(in.DataDir, "certmanager.db")); err != nil {
-		return fmt.Errorf("données de Certmanager introuvables : %w", err)
-	}
-	c.DataDir = in.DataDir
-	c.Unit = &unit{Bin: service.Service{Name: unitName}.Bin(), Listen: in.Listen}
 	return nil
 }
 
@@ -213,7 +169,6 @@ func Uninstall() error {
 
 // fetch télécharge un fichier publié avec une version.
 func (c *Config) fetch(ctx context.Context, version, name string, limit int64) ([]byte, error) {
-	c.preparing = version
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, "GET", c.Releases+"/v"+version+"/"+name, nil)

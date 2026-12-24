@@ -35,7 +35,7 @@ const (
 // ErrRestart : une nouvelle version de certupdater est en place, systemd la relance.
 var ErrRestart = errors.New("redémarrage pour changer de version")
 
-// target est la façon dont certserver est installé : Docker Compose ou service systemd.
+// target est l'installation de certserver, avec Docker Compose. Les tests la remplacent.
 type target interface {
 	// check vérifie que l'installation est toujours celle qui a été enregistrée.
 	check(ctx context.Context) error
@@ -73,9 +73,6 @@ type Updater struct {
 	t    target
 	st   state
 }
-
-// Dir est le dossier réservé à certupdater.
-func (u *Updater) Dir() string { return u.dir }
 
 func (u *Updater) statePath() string { return filepath.Join(u.dir, "state.json") }
 func (u *Updater) copyPath() string  { return filepath.Join(u.dir, "donnees") }

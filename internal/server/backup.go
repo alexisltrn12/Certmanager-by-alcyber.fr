@@ -438,7 +438,7 @@ type backupView struct {
 	State       *BackupState `json:"state"`
 	Running     string       `json:"running"`
 	Next        time.Time    `json:"next"`
-	Compose     string       `json:"compose"` // yes | shared | no ; vide sans Docker
+	Compose     string       `json:"compose"` // yes | shared | no ; vide pendant un essai
 }
 
 // recoveryID est un nom court pour la clé de restauration, affiché dans l'interface et dans le fichier téléchargé.
@@ -458,7 +458,7 @@ func (s *Server) backupView(db *DB, now time.Time) *backupView {
 		v.Compose = "shared"
 	} else if x != nil {
 		v.Compose = "yes"
-	} else if inDocker() {
+	} else {
 		v.Compose = "no"
 	}
 	s.backup.mu.Lock()

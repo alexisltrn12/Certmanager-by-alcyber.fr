@@ -37,8 +37,8 @@ func ParseKeys(text string) []ed25519.PublicKey {
 	return out
 }
 
-// DockerImage prend la place du système pour signer l'empreinte de l'image Docker. Les programmes du serveur sont signés
-// sous leur nom suivi du système, comme « certserver-linux-amd64 », et les agents sous le système seul.
+// DockerImage prend la place du système pour signer l'empreinte de l'image Docker. Les agents sont
+// signés sous le système seul, comme « linux-amd64 ».
 const DockerImage = "docker-image"
 
 // message lie la signature à la version et au système : un fichier signé ne peut pas passer pour un autre.

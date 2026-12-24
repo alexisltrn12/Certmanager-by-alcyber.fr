@@ -1,7 +1,7 @@
 // Package proto décrit les messages échangés entre l'agent et le serveur.
 package proto
 
-const AgentVersion = "1.24.1"
+const AgentVersion = "1.25.0"
 
 type EnrollRequest struct {
 	Token   string `json:"token"`

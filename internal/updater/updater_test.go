@@ -3,8 +3,6 @@
 package updater
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
@@ -15,7 +13,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -25,7 +22,7 @@ import (
 	"certmanager/internal/signing"
 )
 
-// fake remplace Docker ou systemd et note l'ordre des étapes.
+// fake remplace Docker et note l'ordre des étapes.
 type fake struct {
 	data, current, next, old string
 	calls                    []string
@@ -213,36 +210,10 @@ func TestSignatures(t *testing.T) {
 	defer func(k []ed25519.PublicKey) { signing.Keys = k }(signing.Keys)
 	signing.Keys = []ed25519.PublicKey{pub}
 
-	dir, body := "linux-"+runtime.GOARCH, []byte("programme")
-	h := sha256.Sum256(body)
+	h := sha256.Sum256([]byte("image"))
 	sum := hex.EncodeToString(h[:])
-	archive := func(sig string) []byte {
-		var b bytes.Buffer
-		z := zip.NewWriter(&b)
-		for n, c := range map[string]string{"certserver": string(body), "certserver.sig": sig + "\n"} {
-			w, _ := z.Create(dir + "/" + n)
-			w.Write([]byte(c))
-		}
-		z.Close()
-		return b.Bytes()
-	}
-	good := signing.Sign(key, "1.23.0", "certserver-"+dir, sum)
-	if b, err := extract(archive(good), "1.23.0", "certserver"); err != nil || !bytes.Equal(b, body) {
-		t.Error(err)
-	}
-	for name, a := range map[string][]byte{
-		"autre clé":     archive(signing.Sign(other, "1.23.0", "certserver-"+dir, sum)),
-		"autre version": archive(signing.Sign(key, "1.22.0", "certserver-"+dir, sum)),
-		"agent":         archive(signing.Sign(key, "1.23.0", dir, sum)),
-		"sans":          archive(""),
-		"illisible":     []byte("PK"),
-	} {
-		if _, err := extract(a, "1.23.0", "certserver"); err == nil {
-			t.Errorf("%s : accepté", name)
-		}
-	}
 
-	// Image Docker : refusée avant tout appel à Docker si la signature ne convient pas.
+	// Refusée avant tout appel à Docker si la signature ne convient pas.
 	var answer any
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v1.23.0/certmanager-image.json" {
@@ -256,7 +227,7 @@ func TestSignatures(t *testing.T) {
 	for name, in := range map[string]imageInfo{
 		"autre clé":         {"sha256:" + sum, signing.Sign(other, "1.23.0", signing.DockerImage, sum)},
 		"autre version":     {"sha256:" + sum, signing.Sign(key, "1.22.0", signing.DockerImage, sum)},
-		"programme":         {"sha256:" + sum, good},
+		"agent":             {"sha256:" + sum, signing.Sign(key, "1.23.0", "linux-amd64", sum)},
 		"sans empreinte":    {"latest", signing.Sign(key, "1.23.0", signing.DockerImage, "latest")},
 		"signature absente": {"sha256:" + sum, ""},
 	} {

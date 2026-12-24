@@ -318,7 +318,7 @@ func TestServerCABackup(t *testing.T) {
 	}
 	s.Close()
 	dir := filepath.Join(t.TempDir(), "data")
-	if err := RestoreBackup(io.Discard, &b, id.String(), dir); err != nil {
+	if err := restoreData(io.Discard, &b, id.String(), dir); err != nil {
 		t.Fatal(err)
 	}
 	s2, err := New(&Config{DataDir: dir, Listen: ":8443", Hostnames: []string{"certs.exemple.fr"}})

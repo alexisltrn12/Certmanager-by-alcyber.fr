@@ -15,7 +15,6 @@ type Service struct {
 	WinName     string
 	Description string
 	Args        []string
-	User        string   // Linux : compte système créé au besoin ; vide pour root
 	PrivateDirs []string // réservés au service (et aux administrateurs)
 	LogFile     string   // utilisé quand Windows lance le service, sans console
 }

@@ -93,7 +93,7 @@ func (c *backupContent) checkDocker() error {
 		return errDamaged(fmt.Errorf("server.json : %w", err))
 	}
 	if path.Clean(conf.DataDir) != dockerData {
-		return errors.New("cette sauvegarde vient d'un Certmanager installé sans Docker. Suivez « Restaurer », partie « Sans Docker », dans la documentation. Rien n'a été restauré")
+		return errors.New("cette sauvegarde vient d'un Certmanager installé sans Docker : seules les versions 1.24 et antérieures savent la restaurer. Rien n'a été restauré")
 	}
 	return nil
 }

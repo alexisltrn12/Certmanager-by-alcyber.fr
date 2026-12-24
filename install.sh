@@ -81,12 +81,6 @@ prepare() {
   trap 'exit 1' HUP INT TERM
 }
 
-not_direct() {
-  if systemctl is-active --quiet certserver 2>/dev/null; then
-    stop "Certmanager fonctionne déjà sur cette machine, sans Docker. Voir $SOURCE#mettre-à-jour-le-serveur"
-  fi
-}
-
 pull() {
   say "Téléchargement de Certmanager…"
   docker pull --quiet "$IMAGE" >/dev/null || stop "le téléchargement a échoué. Vérifiez l'accès à Internet, puis relancez cette commande."
@@ -222,7 +216,6 @@ restore_trial() {
 }
 
 restore_real() {
-  not_direct
   [ -z "$(docker ps --quiet --filter "label=org.opencontainers.image.source=$SOURCE")" ] ||
     stop "Certmanager fonctionne déjà sur cette machine : rien n'a été touché. Pour seulement essayer la sauvegarde, ajoutez --test."
   [ -z "$(ls -A "$DIR" 2>/dev/null)" ] ||
@@ -279,7 +272,6 @@ main() {
     *) restore_usage; exit 2 ;;
   esac
   prepare
-  not_direct
   need_docker
 
   running=$(docker ps --quiet --filter "label=org.opencontainers.image.source=$SOURCE")

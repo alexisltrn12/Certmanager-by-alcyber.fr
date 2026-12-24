@@ -85,7 +85,7 @@ func TestCAKeys(t *testing.T) {
 	}
 
 	restored := filepath.Join(t.TempDir(), "data")
-	if err := RestoreBackup(io.Discard, bytes.NewReader(saved), id.String(), restored); err != nil {
+	if err := restoreData(io.Discard, bytes.NewReader(saved), id.String(), restored); err != nil {
 		t.Fatal(err)
 	}
 	c2 := &Config{DataDir: restored, Listen: ":8443", Hostnames: []string{"localhost"}}

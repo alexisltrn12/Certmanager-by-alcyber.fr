@@ -1,6 +1,6 @@
 //go:build linux
 
-// Le serveur ne fonctionne que sous Linux ; l'agent existe aussi pour Windows.
+// Le serveur ne s'installe qu'avec Docker (voir Dockerfile et install.sh). L'agent, lui, s'installe directement sur les machines.
 package main
 
 import (
@@ -29,13 +29,10 @@ const usage = `Usage : certserver <commande> [--config server.json]
   check-config     vérifie la configuration
   reset-password   crée un nouveau mot de passe administrateur
   reset-totp       désactive la double authentification du compte administrateur
-  restore          restaure une sauvegarde automatique, ou la contrôle sans rien écrire :
-                     certserver restore --from FICHIER --to DOSSIER_DE_DONNÉES
+  restore          contrôle une sauvegarde automatique, sans rien écrire :
                      certserver restore --from FICHIER --check
                      FICHIER peut aussi être un dossier, \\serveur\partage\dossier ou sftp://utilisateur@serveur/dossier
-                     Avec Docker, utilisez plutôt : install.sh restore
-  install          installe et démarre le service système
-  uninstall        retire le service (les données restent)
+                     Pour restaurer, sur la machine qui héberge Docker : install.sh restore
   version          affiche la version
 `
 
@@ -51,7 +48,6 @@ func main() {
 	case "restore":
 		var o restoreOptions
 		fs.StringVar(&o.from, "from", "", "sauvegarde à restaurer (.tar.gz.age)")
-		fs.StringVar(&o.to, "to", "", "dossier de données à créer, vide ou inexistant")
 		fs.StringVar(&o.keyFile, "key-file", "", "fichier contenant la clé de restauration ; sinon, elle est demandée")
 		fs.BoolVar(&o.check, "check", false, "contrôle la sauvegarde sans rien restaurer")
 		fs.StringVar(&o.docker, "docker", "", "dossier d'installation Docker à créer (utilisé par install.sh)")
@@ -74,17 +70,6 @@ func main() {
 	if err := run(os.Args[1], *cfgPath); err != nil {
 		log.Fatal("Erreur : ", err)
 	}
-}
-
-func dedicated(dir string) error {
-	list, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	if _, err := os.Stat(filepath.Join(dir, "master.key")); len(list) > 0 && err != nil {
-		return fmt.Errorf("data_dir (%s) contient d'autres fichiers : choisissez un dossier vide", dir)
-	}
-	return nil
 }
 
 type terminal struct{}
@@ -115,19 +100,13 @@ func (terminal) Ask(question string, secret bool) (string, error) {
 }
 
 type restoreOptions struct {
-	from, to, keyFile, docker string
-	check, trial              bool
+	from, keyFile, docker string
+	check, trial          bool
 }
 
 func restore(o restoreOptions) error {
-	uses := 0
-	for _, x := range []bool{o.to != "", o.check, o.docker != ""} {
-		if x {
-			uses++
-		}
-	}
-	if o.from == "" || uses != 1 {
-		return errors.New("indiquez --from FICHIER, avec soit --to DOSSIER, soit --check")
+	if o.from == "" || o.check == (o.docker != "") {
+		return errors.New("indiquez --from FICHIER et --check. Pour restaurer, lancez install.sh restore sur la machine qui héberge Docker")
 	}
 	if st, err := os.Stat(o.from); server.RemoteBackup(o.from) || err == nil && st.IsDir() {
 		tmp, err := os.MkdirTemp("", "certmanager-")
@@ -150,17 +129,10 @@ func restore(o restoreOptions) error {
 		if _, err := f.Seek(0, io.SeekStart); err != nil {
 			return err
 		}
-		switch {
-		case o.check:
+		if o.check {
 			return server.CheckBackup(os.Stdout, f, key)
-		case o.docker != "":
-			return server.RestoreDocker(os.Stdout, f, key, server.DockerRestore{Dir: o.docker, Compose: "/usr/share/certmanager/compose.yaml", Trial: o.trial})
 		}
-		to, err := filepath.Abs(o.to)
-		if err != nil {
-			return err
-		}
-		return service.KeepOwner(to, func() error { return server.RestoreBackup(os.Stdout, f, key, to) })
+		return server.RestoreDocker(os.Stdout, f, key, server.DockerRestore{Dir: o.docker, Compose: "/usr/share/certmanager/compose.yaml", Trial: o.trial})
 	}
 	if o.keyFile != "" {
 		key, err := os.ReadFile(o.keyFile)
@@ -193,10 +165,6 @@ func run(cmd, cfgPath string) error {
 		fmt.Println(proto.AgentVersion)
 		return nil
 	}
-	svc := service.Service{Name: "certserver", Description: "Certmanager - serveur central"}
-	if cmd == "uninstall" {
-		return svc.Uninstall()
-	}
 	abs, err := filepath.Abs(cfgPath)
 	if err != nil {
 		return err
@@ -209,46 +177,28 @@ func run(cmd, cfgPath string) error {
 	case "check-config":
 		fmt.Println("Configuration valide.")
 		return nil
-	case "reset-password", "reset-totp":
-		// Le serveur garde sa base en mémoire : il est arrêté le temps de la modifier.
-		return svc.Offline(cfg.DataDir, func() error {
-			s, err := server.New(cfg)
-			if err != nil {
+	case "reset-password", "reset-totp": // conteneur arrêté : le serveur garde sa base en mémoire
+		s, err := server.New(cfg)
+		if err != nil {
+			return err
+		}
+		defer s.Close()
+		if cmd == "reset-totp" {
+			if err := s.ResetTOTP(); err != nil {
 				return err
 			}
-			defer s.Close()
-			if cmd == "reset-totp" {
-				if err := s.ResetTOTP(); err != nil {
-					return err
-				}
-				fmt.Println("Double authentification désactivée. Le mot de passe seul suffit pour se connecter.")
-				return nil
-			}
-			if err := s.ResetPassword(); err != nil {
-				return err
-			}
-			if s.TOTPActive() {
-				fmt.Println("La double authentification reste active. Si vous avez aussi perdu votre application et vos codes de secours, lancez : certserver reset-totp")
-			}
+			fmt.Println("Double authentification désactivée. Le mot de passe seul suffit pour se connecter.")
 			return nil
-		})
-	case "install":
-		// L'installation change les droits de ces dossiers : ils doivent être dédiés.
-		if abs != defaultConfig {
-			return fmt.Errorf("placez d'abord la configuration dans %s", defaultConfig)
 		}
-		if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		if err := s.ResetPassword(); err != nil {
 			return err
 		}
-		if err := dedicated(cfg.DataDir); err != nil {
-			return err
+		if s.TOTPActive() {
+			fmt.Println("La double authentification reste active. Si vous avez aussi perdu votre application et vos codes de secours, lancez aussi : docker compose run --rm certmanager reset-totp")
 		}
-		svc.Args = []string{"run", "--config", abs}
-		svc.User = "certmanager"
-		svc.PrivateDirs = []string{cfg.DataDir, filepath.Dir(abs)}
-		return svc.Install()
+		return nil
 	case "run":
-		return svc.Run(func(ctx context.Context) error {
+		return service.Service{}.Run(func(ctx context.Context) error {
 			s, err := server.New(cfg)
 			if err != nil {
 				return err

@@ -5,9 +5,9 @@
   </picture>
 </h1>
 
-Un serveur central, sous Linux ou Docker, gère vos certificats TLS. Un agent, sur chaque machine Windows ou Linux, les installe et les remplace.
+Un serveur central, dans Docker, gère vos certificats TLS. Un agent, installé directement sur chaque machine Windows ou Linux, les installe et les remplace.
 
-*Self-hosted TLS certificate manager: a central server (Linux or Docker) plus Windows/Linux agents. The interface is available in English, French, Spanish, Italian, Portuguese and German; the documentation is in French.*
+*Self-hosted TLS certificate manager: a central server (Docker) plus Windows/Linux agents. The interface is available in English, French, Spanish, Italian, Portuguese and German; the documentation is in French.*
 
 ```
  Sources                    certserver                       certagent
@@ -22,7 +22,7 @@ L'agent appelle le serveur en HTTPS. Aucun port n'est à ouvrir sur les machines
 
 ## 1. Installer le serveur
 
-Sur la machine Linux qui servira de serveur, en root :
+Le serveur s'installe avec Docker, sur une machine Linux. En root :
 
 ```sh
 curl -fsSL https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/latest/download/install.sh | sh
@@ -45,33 +45,9 @@ Le navigateur signale une autorité
 inconnue : c'est normal, le serveur a créé la sienne. Pour l'éviter, donnez un vrai nom à l'interface, comme expliqué
 dans « [Ouvrir l'interface sans alerte](#ouvrir-linterface-sans-alerte-du-navigateur) ».
 
-Pour installer vous-même, étape par étape, suivez l'une des deux parties suivantes : [avec Docker](#installer-le-serveur-avec-docker)
-ou [sans Docker](#installer-le-serveur-sans-docker). Les agents s'installent toujours directement sur les machines à équiper.
+### Installer étape par étape
 
-### Installer le serveur sans Docker
-
-Téléchargez l'archive de votre système dans les [Releases](../../releases). Celles de Linux contiennent le serveur, l'agent
-et les exemples de configuration ; celle de Windows ne contient que l'agent. Pour les compiler vous-même, voir « Compiler ».
-
-Depuis le dossier de l'archive décompressée (`linux-amd64` ou `linux-arm64`) :
-
-```sh
-sudo mkdir -p /etc/certmanager
-sudo cp examples/server.json /etc/certmanager/server.json
-sudo nano /etc/certmanager/server.json      # « hostnames » : le nom ou l'IP que les agents utiliseront
-sudo ./certserver install                      # après compilation : ./bin/linux-amd64/certserver
-```
-
-Connectez-vous ensuite comme indiqué plus haut, et choisissez tout de suite votre mot de passe. Pour le bouton de mise à jour, une
-commande de plus suffit : `sudo ./certupdater install`.
-
-Le serveur ne s'installe que sous Linux ou avec Docker. La 1.18.0 est la dernière version du serveur pour Windows : pour en
-partir, faites une [sauvegarde](#sauvegarde-automatique-et-restauration), arrêtez l'ancien serveur, puis restaurez-la sous
-Linux avec le même nom et le même port. Vos machines Windows restent gérées par l'agent.
-
-### Installer le serveur avec Docker
-
-Il faut Docker avec Compose. Dans un dossier vide, placez [`compose.yaml`](compose.yaml), puis :
+Sans la commande unique, il faut Docker avec Compose. Dans un dossier vide, placez [`compose.yaml`](compose.yaml), puis :
 
 ```sh
 echo "CERTMANAGER_HOSTNAMES=certs.exemple.fr" > .env     # le nom ou l'IP que les agents utiliseront
@@ -92,7 +68,7 @@ de passe, comme expliqué au début de la partie 1. Pour le bouton de mise à jo
 
 `compose.yaml` ne transmet que la première et la dernière : ajoutez les autres sous `environment`. Ces variables passent
 avant `server.json`. Pour les autres réglages, montez votre propre `server.json` comme indiqué dans `compose.yaml`, avec
-`"data_dir": "/data"`. Pour `http-01`, ajoutez-y `"http01_listen": ":80"` et publiez le port 80.
+`"data_dir": "/data"` ([exemple](examples/server.json)). Pour `http-01`, ajoutez-y `"http01_listen": ":80"` et publiez le port 80.
 
 - **Mettre à jour** : [depuis l'interface](#mettre-à-jour-le-serveur), ou `docker compose pull && docker compose up -d --wait`.
 - **Sauvegarder** : réglez la [sauvegarde automatique](#sauvegarde-automatique-et-restauration). Pour une copie à la main :
@@ -103,20 +79,6 @@ avant `server.json`. Pour les autres réglages, montez votre propre `server.json
   `reset-totp`), puis `docker compose start`. Le nouveau mot de passe s'affiche avec
   `docker compose exec certmanager cat /data/initial-password.txt`.
 - `docker compose down -v` efface le volume, donc toutes vos clés.
-
-Pour passer une installation existante dans Docker, arrêtez l'ancien service et ses redémarrages automatiques
-(`sudo systemctl disable --now certserver`), gardez le même nom dans `CERTMANAGER_HOSTNAMES`, puis copiez ses données
-avant le premier démarrage :
-
-```sh
-docker compose create
-sudo docker compose run --rm --no-deps --user 0 --cap-add CHOWN --cap-add DAC_OVERRIDE --entrypoint sh \
-  -v /var/lib/certmanager:/ancien:ro certmanager -c 'cp -r /ancien/. /data/ && chown -R 10001:10001 /data'
-docker compose up -d
-```
-
-Si votre `server.json` déclare des sources ou des alertes, montez-le aussi, avec `data_dir` changé en `/data`. Les agents
-continuent de fonctionner sans changement si le nom et le port restent les mêmes.
 
 ### Ouvrir l'interface sans alerte du navigateur
 
@@ -132,10 +94,7 @@ agents gardent leur adresse et le certificat interne, même s'ils utilisent le m
 **Sans numéro de port**, il faut ouvrir le port 443. Il doit être libre : si Nginx l'occupe déjà, gardez 8443 ou suivez
 « [Derrière Nginx](#derrière-nginx-ou-un-autre-proxy) ».
 
-- Avec Docker, retirez le `#` devant `"443:8443"` et `"80:8443"` dans `compose.yaml`, puis lancez `docker compose up -d`.
-- Sans Docker, ajoutez `"web_listen": ":443"` dans `server.json`, puis redémarrez le service.
-
-Indiquez ensuite 443 comme port de l'adresse. Le port 8443 reste nécessaire aux agents.
+Retirez le `#` devant `"443:8443"` et `"80:8443"` dans `compose.yaml`, puis lancez `docker compose up -d`. Indiquez ensuite 443 comme port de l'adresse. Le port 8443 reste nécessaire aux agents.
 
 Une adresse tapée en `http://` est renvoyée vers `https://`, sur tous ces ports. Avant de retirer cette adresse, vérifiez que
 vous pouvez ouvrir Certmanager par son adresse IP : un navigateur qui a connu le vrai certificat refuse ensuite l'autre, sans
@@ -335,7 +294,7 @@ sauvegardes sont inutilisables. Avec elle et une sauvegarde, on obtient toutes v
 |---|---|
 | Autre serveur ou NAS, en SFTP | un compte réservé et un dossier existant ; mot de passe ou clé SSH. L'empreinte de la machine est vérifiée à chaque fois |
 | Partage Windows ou Samba | l'adresse du partage, comme `\\nas\sauvegardes\certmanager`, un dossier existant et un compte réservé, avec le droit d'écrire. Les échanges sont signés ; SMB 1 n'est pas pris en charge |
-| Dossier monté | un partage réseau déjà monté sur le serveur, où Certmanager peut écrire (avec Docker : dans `volumes`, compte 10001) |
+| Dossier monté | un partage réseau déjà monté sur la machine, ajouté dans `volumes` (`compose.yaml`), où le compte 10001 peut écrire |
 
 - **Vérification** : après chaque envoi, Certmanager relit la sauvegarde à destination, la déchiffre, contrôle la base et
   essaie chaque clé privée. Une sauvegarde mauvaise compte comme un échec et n'efface pas les précédentes.
@@ -347,7 +306,7 @@ sauvegardes sont inutilisables. Avec elle et une sauvegarde, on obtient toutes v
 - **Durée** : la dernière sauvegarde de chaque jour est gardée, 30 jours par défaut.
 - **Contre un rançongiciel** : le serveur peut effacer ses sauvegardes, donc un pirate qui le contrôle aussi. Activez les
   instantanés (snapshots) sur le NAS, ou copiez-y les fichiers ailleurs.
-- **`compose.yaml` et `.env`** (Docker) : compris depuis la 1.24, si le [bouton de mise à jour](#activer-le-bouton) est
+- **`compose.yaml` et `.env`** : compris depuis la 1.24, si le [bouton de mise à jour](#activer-le-bouton) est
   activé. Le conteneur ne voit pas ces fichiers : c'est `certupdater` qui en dépose une copie dans le dossier de données, à
   chaque changement. Si votre `compose.yaml` décrit aussi d'autres services, rien n'est copié, pour ne pas donner leurs mots de
   passe à Certmanager. « Réglages » dit ce qu'il en est ; s'ils ne sont pas compris, gardez-en une copie.
@@ -376,7 +335,7 @@ Ce qui a changé depuis la dernière sauvegarde est perdu : un certificat import
 machine ajoutée entre-temps est à relier de nouveau. L'ancien serveur doit être arrêté. Gardez le même nom et le même port :
 les agents se reconnectent alors seuls.
 
-**Avec Docker**, sur la nouvelle machine, en root :
+Sur la nouvelle machine, en root :
 
 ```sh
 curl -fsSL https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/latest/download/install.sh | sh -s -- restore
@@ -389,11 +348,7 @@ sauvegarde faite avant la 1.24, sans `compose.yaml`, celui d'origine est repris 
 
 Pour ne pas répondre aux questions : `--from ADRESSE`, `--key-file FICHIER` et `--yes`.
 
-**Sans Docker** : `sudo ./certserver restore --from sauvegarde.tar.gz.age --to /var/lib/certmanager`, remettez `server.json` dans
-`/etc/certmanager`, puis `sudo ./certserver install`. `--from` accepte aussi un dossier, un partage Windows ou une adresse `sftp://`.
-
-Rien n'est écrit si la sauvegarde est abîmée, si la clé n'est pas la bonne ou si le dossier n'est pas vide. Avec `--check` à la
-place de `--to`, `certserver restore` contrôle la sauvegarde sans rien restaurer. Le format est celui
+Rien n'est écrit si la sauvegarde est abîmée, si la clé n'est pas la bonne ou si le dossier n'est pas vide. Le format est celui
 d'[age](https://age-encryption.org) : en dernier recours, `age -d -i cle.txt sauvegarde.tar.gz.age | tar xz` suffit.
 
 Revenir à une version antérieure à la 1.17 efface ce réglage.
@@ -441,14 +396,18 @@ Un compte de l'annuaire change de téléphone dans « Réglages ». S'il a aussi
 réinitialise sa double authentification dans « Comptes de l'annuaire ». Tant qu'un compte n'a pas activé la sienne, celui
 qui connaît son mot de passe peut le faire à sa place : l'activation est notée dans le journal.
 
-Accès perdu au compte administrateur local ? Sur le serveur, les données et les certificats étant conservés :
+Accès perdu au compte administrateur local ? Sur la machine qui héberge Docker, en root. Les données et les certificats sont conservés :
 
 ```sh
-sudo certserver reset-totp        # désactive la double authentification
-sudo certserver reset-password    # crée un mot de passe pour « admin », écrit dans initial-password.txt (dossier de données)
+cd /opt/certmanager               # le dossier de compose.yaml
+docker compose stop
+docker compose run --rm certmanager reset-totp        # désactive la double authentification
+docker compose run --rm certmanager reset-password    # crée un mot de passe pour « admin »
+docker compose start
+docker compose exec certmanager cat /data/initial-password.txt    # l'affiche
 ```
 
-Le service est arrêté quelques secondes, puis relancé. Si vous avez tout perdu, lancez les deux commandes.
+Si vous n'avez perdu que l'un des deux, ne lancez que la commande `run` qui correspond.
 
 ## Interroger Certmanager avec une IA (MCP)
 
@@ -547,18 +506,16 @@ sur votre installation. Pour l'en empêcher : `"check_updates": false` dans `ser
 ### Activer le bouton
 
 Si vous avez installé Certmanager avec la commande unique, c'est déjà fait. Sinon, la même commande suffit pour une installation
-Docker déjà en service : elle ne fait alors rien d'autre. Vous pouvez aussi suivre les étapes ci-dessous.
+déjà en service : elle ne fait alors rien d'autre. Vous pouvez aussi suivre les étapes ci-dessous.
 
 Il faut Certmanager 1.22.0 ou plus récent et, une seule fois, installer `certupdater`, un petit programme placé à côté. Il faut
-systemd sur la machine. « Réglages », partie « Mise à jour de Certmanager », affiche la commande à copier :
+systemd sur la machine. « Réglages », partie « Mise à jour de Certmanager », affiche la commande à lancer sur la
+machine qui héberge Docker, en root : elle prend `certupdater` dans l'image, puis l'installe. `compose.yaml` doit utiliser l'image
+`ghcr.io/alexisltrn12/certmanager:latest`, et n'est jamais modifié.
 
-- **Avec Docker**, sur la machine qui héberge Docker, en root : la commande prend `certupdater` dans l'image, puis l'installe.
-  `compose.yaml` doit utiliser l'image `ghcr.io/alexisltrn12/certmanager:latest`, et n'est jamais modifié.
-- **Sans Docker**, dans le dossier de l'archive : `sudo ./certupdater install`.
-
-Pourquoi un programme à part ? Certmanager garde vos clés et répond sur le réseau. Lui donner le contrôle de Docker, ou le droit
-de remplacer son propre programme, reviendrait à donner toute la machine à celui qui le piraterait. `certupdater` a ces
-droits, mais n'ouvre aucun port. Certmanager ne peut lui transmettre qu'un numéro de version, et il n'installe qu'une version plus
+Pourquoi un programme à part ? Certmanager garde vos clés et répond sur le réseau. Lui donner le contrôle de Docker
+reviendrait à donner toute la machine à celui qui le piraterait. `certupdater` a ce
+contrôle, mais n'ouvre aucun port. Certmanager ne peut lui transmettre qu'un numéro de version, et il n'installe qu'une version plus
 récente, signée par l'auteur du projet.
 
 ### Ce qui se passe
@@ -578,10 +535,14 @@ données ou celui de `compose.yaml`, relancez l'installation de `certupdater`.
 
 ### À la main
 
-Faites d'abord une sauvegarde (« Sauvegarder maintenant », dans « Réglages »). Avec Docker, voir « Mettre à jour » dans [la partie Docker](#installer-le-serveur-avec-docker). Sinon, sauvegardez le
-dossier de données, serveur arrêté, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
-configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour, mais l'onglet
-« SSL Discovery » demande des agents 1.2.0.
+Faites d'abord une sauvegarde (« Sauvegarder maintenant », dans « Réglages »). Puis, dans le dossier de `compose.yaml`, en root :
+
+```sh
+docker compose pull && docker compose up -d --wait
+```
+
+Les données et la configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour, mais
+l'onglet « SSL Discovery » demande des agents 1.2.0.
 
 ### Sans accès à Internet
 
@@ -589,19 +550,18 @@ Certmanager fonctionne sans Internet, sauf pour demander et renouveler des certi
 Let's Encrypt. Le menu affiche alors « Mises à jour non vérifiées » : regardez les [versions publiées](../../releases)
 depuis un autre appareil.
 
-- **Sans Docker** : téléchargez l'archive sur cet appareil, copiez-la sur le serveur, puis `sudo ./certserver install`.
-- **Avec Docker** : sur une machine reliée à Internet, préparez l'image (`linux/arm64` pour un serveur ARM) :
+Sur une machine reliée à Internet, préparez l'image (`linux/arm64` pour un serveur ARM) :
 
-  ```sh
-  docker pull --platform linux/amd64 ghcr.io/alexisltrn12/certmanager:latest
-  docker save -o certmanager.tar ghcr.io/alexisltrn12/certmanager:latest
-  ```
+```sh
+docker pull --platform linux/amd64 ghcr.io/alexisltrn12/certmanager:latest
+docker save -o certmanager.tar ghcr.io/alexisltrn12/certmanager:latest
+```
 
-  Copiez `certmanager.tar` sur le serveur, puis, dans le dossier de `compose.yaml`, sans `docker compose pull` :
+Copiez `certmanager.tar` sur le serveur, puis, dans le dossier de `compose.yaml`, sans `docker compose pull` :
 
-  ```sh
-  docker load -i certmanager.tar && docker compose up -d --wait
-  ```
+```sh
+docker load -i certmanager.tar && docker compose up -d --wait
+```
 
 Les agents prennent ensuite leur mise à jour sur le serveur : ils n'ont pas besoin d'Internet.
 
@@ -765,14 +725,14 @@ bloquent alors tout le monde pendant un quart d'heure, et le journal n'indique p
    }
    ```
 
-2. Dans `server.json`, déclarez l'adresse d'où le proxy se connecte, puis redémarrez le service :
+2. Dans `compose.yaml`, sous `environment`, déclarez l'adresse d'où le proxy se connecte, puis lancez `docker compose up -d` :
 
-   ```json
-   "trusted_proxies": ["127.0.0.1"]
+   ```yaml
+   CERTMANAGER_TRUSTED_PROXIES: 172.18.0.1
    ```
 
-   Avec Docker et un proxy installé sur la même machine, c'est en général l'adresse de la passerelle du réseau Docker :
-   le journal de Certmanager l'affiche à la connexion.
+   Si le proxy est installé sur la même machine, c'est en général l'adresse de la passerelle du réseau Docker : le journal
+   de Certmanager l'affiche à la connexion.
 
 N'y mettez que des proxys : une adresse déclarée ici peut se faire passer pour n'importe quel visiteur. Fermez aussi le
 port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtre de Nginx.
@@ -799,9 +759,9 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | OpenLDAP | environnement de test seulement |
 | Mise à jour des agents depuis l'interface | environnement de test seulement (Linux avec systemd), retour arrière compris |
 | Annonce des nouvelles versions | environnement de test seulement, avec et sans Internet |
-| Mise à jour du serveur depuis l'interface | environnement de test seulement (Docker Compose et service systemd, x86-64) : version en panne, signature refusée et arrêt au milieu compris |
+| Mise à jour du serveur depuis l'interface | environnement de test seulement (Docker Compose, x86-64) : version en panne, signature refusée et arrêt au milieu compris |
 | Installation en une commande | environnement de test seulement (Debian avec systemd, x86-64) ; l'installation de Docker par cette commande n'a pas encore été essayée |
-| Mise à jour du serveur Docker sans Internet | pas encore testée |
+| Mise à jour du serveur sans Internet | pas encore testée |
 | Mise à jour des agents sous Windows | pas encore testée sur une vraie machine |
 | Double authentification (TOTP) | environnement de test seulement |
 | Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |
@@ -836,11 +796,12 @@ go test ./...
 ./build.sh
 ```
 
-`build.sh` place les agents dans `certserver`. Compilé autrement, le serveur ne propose que le lien vers GitHub.
+`build.sh` place les agents dans `certserver`. Compilé autrement, le serveur ne propose que le lien vers GitHub. Pour construire
+l'image du serveur, remplacez la ligne `image` par `build: .` dans `compose.yaml`, puis lancez `docker compose up -d --build`.
 
 ### Signer les programmes
 
-Sans signature, les agents et le serveur compilés s'installent, mais pas depuis les boutons « Mettre à jour ». Pour signer les vôtres :
+Sans signature, les agents et l'image que vous construisez s'installent, mais pas depuis les boutons « Mettre à jour ». Pour signer les vôtres :
 
 1. Créez une clé sans phrase secrète, hors du dépôt : `ssh-keygen -t ed25519 -f certmanager-signature`.
 2. Mettez la ligne de `certmanager-signature.pub` dans `internal/signing/release.pub`. Plusieurs clés sont acceptées, pour

@@ -1470,9 +1470,8 @@ function webSection() {
     c && h("p", null, T`Certificat : ${c.name}` + (c.current ? ` (${certState(c)[1]})` : "")),
     h("details", null, h("summary", null, T`Ouvrir sans numéro de port`), h("div", { class: "stack" },
       h("p", null, T`Le port 443 doit être libre sur cette machine. Si Nginx ou un autre programme l'utilise déjà, gardez :8443.`),
-      S.docker ? [h("p", null, T`Dans compose.yaml, ajoutez ces lignes sous « ports ». La seconde renvoie http:// vers https://.`), copyBlock('      - "443:8443"\n      - "80:8443"'),
-        h("p", null, T`Puis, dans le même dossier :`), copyBlock("docker compose up -d --wait")]
-        : [h("p", null, T`Ajoutez cette ligne dans server.json, puis redémarrez le service :`), copyBlock('"web_listen": ":443",')],
+      h("p", null, T`Dans compose.yaml, ajoutez ces lignes sous « ports ». La seconde renvoie http:// vers https://.`), copyBlock('      - "443:8443"\n      - "80:8443"'),
+      h("p", null, T`Puis, dans le même dossier :`), copyBlock("docker compose up -d --wait"),
       h("p", null, T`Gardez le port 8443 : vos agents l'utilisent. Indiquez ensuite 443 comme port de l'adresse.`))),
     h("div", { class: "actions" },
       h("button", { class: w ? "btn" : "btn main", onclick: dlgWeb }, w ? T`Modifier` : T`Choisir une adresse`),
@@ -1558,8 +1557,7 @@ function dlgUpdate() {
   openDialog(T`Version ${u.version} disponible`, h("div", { class: "stack" }, about,
     h("details", null, h("summary", null, T`Mettre à jour d'ici, avec un bouton`), h("div", { class: "stack" }, updaterSetup())),
     h("p", null, T`Sauvegardez d'abord les données de Certmanager.`),
-    u.docker ? [h("p", null, T`Ensuite, sur la machine qui héberge Docker, dans le dossier de compose.yaml :`), copyBlock("docker compose pull && docker compose up -d --wait")]
-      : h("p", null, T`Ensuite, téléchargez l'archive de votre système et lancez « certserver install » depuis celle-ci.`),
+    h("p", null, T`Ensuite, sur la machine qui héberge Docker, dans le dossier de compose.yaml :`), copyBlock("docker compose pull && docker compose up -d --wait"),
     h("p", { class: "muted" }, T`Cette page se recharge seule une fois le serveur à jour. Les agents se mettent à jour après, dans « Serveurs ».`),
     h("div", { class: "foot" }, link("", GUIDE, T`Mode d'emploi`), news)));
 }
@@ -1568,9 +1566,8 @@ function updaterSetup() {
   const v = S.agentFiles.version, image = `ghcr.io/alexisltrn12/certmanager:${v}`, bin = "/usr/local/bin/certupdater";
   return [
     h("p", null, T`Une commande à lancer une seule fois installe un petit programme à côté de Certmanager. Lui seul a le droit de le remplacer, et il n'accepte que les versions officielles, signées.`),
-    S.docker ? [h("p", null, T`Sur la machine qui héberge Docker, connecté en root :`),
-      copyBlock(`docker run --rm --entrypoint cat ${image} ${bin} > ${bin}.new && chmod 755 ${bin}.new && mv ${bin}.new ${bin} && certupdater install`)]
-      : [h("p", null, T`Sur la machine de Certmanager, dans le dossier de l'archive ${v} :`), copyBlock("sudo ./certupdater install")],
+    h("p", null, T`Sur la machine qui héberge Docker, connecté en root :`),
+    copyBlock(`docker run --rm --entrypoint cat ${image} ${bin} > ${bin}.new && chmod 755 ${bin}.new && mv ${bin}.new ${bin} && certupdater install`),
   ];
 }
 function updaterSection() {
@@ -1732,7 +1729,7 @@ function renderCode(body) {
       backup ? field(T`Code de secours`, "code", { required: true, maxlength: 24, placeholder: "XXXX-XXXX-XXXX-XXXX" }, T`Chaque code ne sert qu'une fois.`)
         : field(T`Code à 6 chiffres`, "code", { required: true, inputmode: "numeric", autocomplete: "one-time-code", maxlength: 7 }, T`Celui affiché par votre application d'authentification.`),
       h("button", { class: "btn plain", type: "button", onclick: () => { backup = !backup; show(); } }, backup ? T`Utiliser l'application` : T`Utiliser un code de secours`),
-      backup && h("p", { class: "muted" }, body.login.trim().toLowerCase() === "admin" ? T`Plus aucun code ? Sur le serveur, lancez « sudo certserver reset-totp ».`
+      backup && h("p", { class: "muted" }, body.login.trim().toLowerCase() === "admin" ? T`Plus aucun code ? Voir « Double authentification (TOTP) » dans la documentation.`
         : T`Plus aucun code ? Demandez à un administrateur de réinitialiser votre double authentification, dans « Réglages ».`),
     ], T`Se connecter`, async (x) => { await api("POST", "/api/login", { ...body, code: x.get("code") }); await refresh(); });
     $app.querySelector(".gate").replaceChildren(f);

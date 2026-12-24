@@ -106,7 +106,12 @@ func (s Service) Offline(dir string, fn func() error) (err error) {
 		}
 		defer func() { err = errors.Join(err, command("systemctl", "start", s.Name)) }()
 	}
-	if st, e := os.Stat(dir); e == nil && root {
+	return KeepOwner(dir, fn)
+}
+
+// KeepOwner rend au propriétaire de dir les fichiers que fn y crée, quand la commande est lancée par root.
+func KeepOwner(dir string, fn func() error) (err error) {
+	if st, e := os.Stat(dir); e == nil && os.Geteuid() == 0 {
 		if u, ok := st.Sys().(*syscall.Stat_t); ok {
 			defer func() {
 				err = errors.Join(err, command("chown", "-R", fmt.Sprintf("%d:%d", u.Uid, u.Gid), dir))

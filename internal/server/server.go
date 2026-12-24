@@ -55,6 +55,7 @@ type Server struct {
 	update     *updateCheck
 	mcpSchemas *mcp.SchemaCache
 	siem       *siemState
+	backup     *backupRunner
 	wg         sync.WaitGroup
 	ctx        context.Context
 }
@@ -66,7 +67,7 @@ func New(cfg *Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, store: st, disco: openDiscovery(st.conn), issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
 		auth: newAuth(), update: newUpdateCheck(), mcpSchemas: mcp.NewSchemaCache(),
-		siem: &siemState{wake: make(chan struct{}, 1)}, ctx: context.Background()}
+		siem: &siemState{wake: make(chan struct{}, 1)}, backup: &backupRunner{jobs: make(chan backupJob, 1)}, ctx: context.Background()}
 	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return nil, err
 	}
@@ -119,11 +120,12 @@ func (s *Server) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.ctx = ctx
-	s.wg.Add(4)
+	s.wg.Add(5)
 	go func() { defer s.wg.Done(); s.notifier(ctx) }()
 	go func() { defer s.wg.Done(); s.scheduler(ctx) }()
 	go func() { defer s.wg.Done(); s.watchAccounts(ctx) }()
 	go func() { defer s.wg.Done(); s.siemRun(ctx) }()
+	go func() { defer s.wg.Done(); s.backupRun(ctx) }()
 
 	if s.cfg.CheckUpdates {
 		s.wg.Add(1)

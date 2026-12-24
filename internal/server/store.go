@@ -144,8 +144,11 @@ type DB struct {
 	Accounts     map[string]*Account     `json:"accounts,omitempty"` // comptes de l'annuaire, par identifiant stable
 	APIKeys      []APIKey                `json:"apiKeys,omitempty"`
 	SIEM         *SIEMSettings           `json:"siem,omitempty"`
-	SIEMPos      int64                   `json:"siemPos,omitempty"`    // octets d'audit.log déjà envoyés
-	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
+	SIEMPos      int64                   `json:"siemPos,omitempty"` // octets d'audit.log déjà envoyés
+	Backup       *BackupSettings         `json:"backup,omitempty"`
+	BackupState  *BackupState            `json:"backupState,omitempty"`
+	BackupSSHEnc string                  `json:"backupSshEnc,omitempty"` // clé SSH du serveur, pour déposer les sauvegardes
+	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"`   // mot de passe PFX par défaut
 }
 
 // Store garde l'état dans une base SQLite, avec une copie en mémoire pour la lecture.
@@ -231,6 +234,10 @@ func (s *Store) loadKey(dir string, fresh bool) error {
 	if err != nil {
 		return err
 	}
+	return s.setKey(key)
+}
+
+func (s *Store) setKey(key []byte) error {
 	block, err := aes.NewCipher(key)
 	if err != nil {
 		return err
@@ -258,6 +265,10 @@ func masterKey(dir string, fresh bool) ([]byte, error) {
 			return nil, err
 		}
 	}
+	return parseMasterKey(enc)
+}
+
+func parseMasterKey(enc string) ([]byte, error) {
 	k, err := base64.StdEncoding.DecodeString(strings.TrimSpace(enc))
 	if err != nil || len(k) != 32 {
 		return nil, errors.New("clé maîtresse invalide : il faut 32 octets encodés en base64")

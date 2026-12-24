@@ -89,6 +89,18 @@ var eventKinds = map[string]eventKind{
 	"Textes des e-mails modifiés par %s":                                                  {"settings.mail_texts_changed", nil},
 	"Alerte non envoyée : %v":                                                             {"alert.not_sent", []string{"reason"}},
 
+	// Sauvegarde
+	"Sauvegarde automatique vers %s réglée par %s": {"backup.changed", nil},
+	"Nouvelle clé de restauration %s choisie par %s : gardez aussi l'ancienne, nécessaire pour les sauvegardes déjà faites": {"backup.key_changed", nil},
+	"Sauvegarde automatique désactivée par %s":                                          {"backup.disabled", nil},
+	"Sauvegarde %s envoyée et vérifiée : %d certificat(s), %d serveur(s)":               {"backup.done", nil},
+	"Sauvegarde non faite, nouvel essai à %s : %v":                                      {"backup.retry", []string{"", "reason"}},
+	"Aucune sauvegarde n'a réussi depuis %d essais : %v":                                {"backup.failed", []string{"", "reason"}},
+	"Sauvegarde faite, mais une clé privée est déjà illisible sur ce serveur pour : %s": {"backup.unreadable_keys", nil},
+	"Anciennes sauvegardes non effacées : %v":                                           {"backup.cleanup_failed", []string{"reason"}},
+	"Restauration de %s testée avec succès par %s : %d certificat(s), %d serveur(s)":    {"backup.restore_tested", nil},
+	"Échec du test de restauration demandé par %s : %v":                                 {"backup.restore_test_failed", []string{"", "reason"}},
+
 	// Envoi vers le SIEM lui-même
 	"Envoi du journal vers le SIEM %s réglé par %s":     {"siem.changed", nil},
 	"Envoi du journal vers le SIEM %s désactivé par %s": {"siem.disabled", nil},

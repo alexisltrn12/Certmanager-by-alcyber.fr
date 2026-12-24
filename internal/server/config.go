@@ -29,6 +29,8 @@ type Config struct {
 	// Adresses des proxys (Nginx…) placés devant le serveur : eux seuls peuvent annoncer l'adresse du visiteur.
 	TrustedProxies []string `json:"trusted_proxies"`
 	proxies        []netip.Prefix
+
+	path string // emplacement de ce fichier, pour le sauvegarder
 }
 
 // IssuerConfig décrit une source de certificats. Elle ne se règle que dans ce
@@ -90,6 +92,7 @@ func LoadConfig(path string) (*Config, error) {
 	if c.DataDir == "" {
 		c.DataDir = "data"
 	}
+	c.path = filepath.Join(base, filepath.Base(path))
 	abs(&c.DataDir)
 	abs(&c.TLSCert)
 	abs(&c.TLSKey)

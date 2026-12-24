@@ -91,7 +91,8 @@ var notShown = []string{
 	"clé maîtresse", "base %s illisible", "agent non enrôlé", "agent.json", "le serveur a répondu", "l'empreinte ne correspond pas",
 	"--server doit", "cet agent est déjà enrôlé", "SSL Discovery : ", "Certmanager", "la source %q existe à la fois",
 	"agent inconnu ou révoqué", "trop d'actions avec cette clé API", "agent révoqué", "nom ou système invalide", "code d'enrôlement invalide", "un serveur nommé",
-	"redémarrage pour changer de version", "<%d>1 ", "M%d", "bytes ", "curl", "linux", "-----",
+	"redémarrage pour changer de version", "<%d>1 ", "M%d", "%s : contenu modifié", "%s : fichier inattendu", "fichier en trop", "integrity_check", "clé relevée", "réglage modifié pendant la sauvegarde",
+	"bytes ", "curl", "linux", "-----",
 }
 
 // serverTexts relève dans le code Go les messages que l'interface peut afficher.
@@ -115,7 +116,7 @@ func serverTexts(t *testing.T) map[string]bool {
 		}
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" || f == "mcp.go" { // messages de démarrage, en console, ou réponses aux IA
+		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" || f == "mcp.go" || f == "restore.go" { // messages de démarrage, en console, ou réponses aux IA
 			continue
 		}
 		tree, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)

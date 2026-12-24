@@ -46,6 +46,7 @@ const ICONS = {
   sun: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
   moon: "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z",
   trash: "M4 6.5h16M9 6.5V3.5h6v3M6 6.5l1 14h10l1-14M10 10.5v6M14 10.5v6",
+  safe: "M4 4h16v14H4zM6.5 18v2.5M17.5 18v2.5M12 8a3 3 0 1 0 0 6a3 3 0 0 0 0-6M12 11h.1M17 9.5v3",
   out: "M10 4H4v16h6M9.5 12H20M16 8l4 4-4 4",
   search: "M10.5 4a6.5 6.5 0 1 0 0 13a6.5 6.5 0 0 0 0-13M15.2 15.2L20.5 20.5",
   plus: "M12 5v14M5 12h14", arrow: "M4 12h16M14 6l6 6-6 6", close: "M6 6l12 12M18 6L6 18", check: "M5 12.5l4.5 4.5L19 7.5",
@@ -895,6 +896,106 @@ function siemSection() {
   ];
 }
 
+// ---- Sauvegarde ----
+const backupKeyText = (k) => T`Clé de restauration Certmanager ${k.keyId} (${location.host})\n\n${k.key}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer : certserver restore --from SAUVEGARDE.tar.gz.age --to NOUVEAU_DOSSIER_DE_DONNÉES\n`;
+
+// Première étape : la destination. draft garde la saisie quand on revient de la seconde.
+async function dlgBackup(draft) {
+  let prep;
+  try { prep = draft?.prep || await api("POST", "/api/backup/prepare"); } catch (x) { toast(x.message); return; }
+  const m = draft || S.backup || { kind: "sftp", port: 22, auth: "password", hour: 2, keep: 30 };
+  const pick = (label, name, opts) => { const el = select(label, name, opts, { onchange: () => sync() }); el.querySelector("select").value = m[name] || opts[0][0]; return el; };
+  const kind = pick(T`Destination`, "kind", [["sftp", T`Autre serveur ou NAS, en SFTP`], ["folder", T`Dossier monté sur ce serveur`]]);
+  const auth = pick(T`Connexion`, "auth", [["password", T`Mot de passe`], ["key", T`Clé SSH de Certmanager`]]);
+  const host = field(T`Serveur`, "host", { value: m.host || "", placeholder: "nas.exemple.local" });
+  const port = field(T`Port`, "port", { type: "number", min: 1, max: 65535, value: String(m.port || 22) });
+  const user = field(T`Utilisateur`, "user", { value: m.user || "" }, T`De préférence un compte réservé aux sauvegardes.`);
+  const pass = field(T`Mot de passe`, "password", { type: "password", autocomplete: "new-password", value: m.password || "" }, S.backup?.auth === "password" ? T`Laissez vide pour garder l'actuel.` : T`Il est chiffré ici et ne sera plus affiché.`);
+  const sshKey = h("div", { class: "stack" }, h("p", null, T`Ajoutez cette ligne aux clés autorisées de cet utilisateur (fichier authorized_keys) :`), copyBlock(prep.sshKey));
+  const sftp = h("div", { class: "stack" }, h("div", { class: "two" }, host, port, user, auth), pass, sshKey);
+  const dir = field(T`Dossier`, "dir", { required: true, value: m.dir || "" }, " ");
+  function sync() {
+    const isSFTP = kind.querySelector("select").value === "sftp", byKey = auth.querySelector("select").value === "key";
+    sftp.hidden = !isSFTP; pass.hidden = byKey; sshKey.hidden = !byKey;
+    for (const f of [host, port, user]) f.querySelector("input").required = isSFTP;
+    dir.querySelector("input").placeholder = isSFTP ? "/sauvegardes/certmanager" : "/sauvegardes";
+    dir.querySelector("small").textContent = isSFTP ? T`Il doit déjà exister sur l'autre machine.` : T`Un partage réseau déjà monté, pas un disque de ce serveur. Avec Docker, ajoutez-le aussi dans « volumes » (compose.yaml).`;
+  }
+  sync();
+  const d = openDialog(T`Sauvegarde automatique`, form([
+    h("p", { class: "muted" }, T`Chaque jour, une copie chiffrée de tout Certmanager part sur une autre machine : base, clés privées, autorités internes, configuration et journal.`),
+    kind, sftp, dir,
+    h("div", { class: "two" },
+      select(T`Heure (celle du serveur)`, "hour", Array.from({ length: 24 }, (_, i) => [String(i), `${String(i).padStart(2, "0")}:00`])),
+      field(T`Jours de sauvegarde à garder`, "keep", { type: "number", min: 2, max: 3650, required: true, value: String(m.keep) }, T`Les plus anciennes sont effacées ensuite.`)),
+    S.backup && h("label", { class: "check" }, h("input", { type: "checkbox", name: "renew", checked: !!m.renew }), T`Créer une nouvelle clé de restauration`),
+  ], T`Continuer`, async (f) => {
+    const o = { ...Object.fromEntries(f), port: Number(f.get("port")), hour: Number(f.get("hour")), keep: Number(f.get("keep")), renew: !S.backup || f.has("renew"), prep };
+    if (o.kind === "sftp") Object.assign(o, await api("POST", "/api/backup/host", { host: o.host, port: o.port }));
+    d.close(); dlgBackupKey(o);
+  }));
+  d.querySelector("select[name=hour]").value = String(m.hour);
+}
+// Seconde étape : l'empreinte de la machine et la clé de restauration.
+function dlgBackupKey(o) {
+  const known = o.kind === "sftp" && S.backup?.hostKey === o.hostKey, k = o.prep;
+  const d = openDialog(T`Vérifier et enregistrer`, form([
+    o.kind === "sftp" && !known && h("div", { class: "stack" }, h("h3", null, T`Empreinte de ${o.host}`),
+      h("p", null, T`Comparez-la avec celle affichée par cette machine, pour être sûr de parler à la bonne :`), h("pre", null, o.fingerprint),
+      h("p", null, T`Sous Linux, lancez-y :`), h("pre", null, `ssh-keygen -lf ${o.file}`),
+      h("label", { class: "check" }, h("input", { type: "checkbox", required: true }), T`C'est la même empreinte`)),
+    o.renew && h("div", { class: "stack" }, h("h3", null, T`Clé de restauration ${k.keyId}`),
+      h("p", { class: "notice" }, T`Gardez cette clé hors de ce serveur, par exemple dans votre coffre de mots de passe. Certmanager ne la garde pas : si vous la perdez, les sauvegardes sont inutilisables.`),
+      S.backup && h("p", null, T`Gardez aussi l'ancienne : elle reste nécessaire pour les sauvegardes déjà faites.`),
+      copyBlock(k.key),
+      h("div", { class: "foot" }, h("button", { class: "btn", type: "button", onclick: () => download(`certmanager-cle-de-restauration-${k.keyId}.txt`, backupKeyText(k), "text/plain") }, T`Télécharger`)),
+      field(T`Recollez la clé depuis l'endroit où vous l'avez gardée`, "recoveryKey", { required: true, spellcheck: "false" }, T`Pour vérifier qu'elle est bien gardée.`)),
+    confirmField(),
+    h("button", { class: "btn plain", type: "button", onclick: () => { d.close(); dlgBackup(o); } }, T`Revenir à la destination`),
+  ], T`Essayer et enregistrer`, async (f) => {
+    const { prep, renew, fingerprint, file, ...body } = o;
+    await api("POST", "/api/backup", { ...body, recoveryKey: f.get("recoveryKey") || "", confirm: f.get("confirm") });
+    await refresh(); d.close(); toast(T`Réglages enregistrés, la première sauvegarde est en cours`);
+  }));
+}
+function dlgBackupCheck() {
+  const d = openDialog(T`Tester la restauration`, form([
+    h("p", null, T`Certmanager reprend la dernière sauvegarde à destination, l'ouvre avec votre clé et vérifie chaque clé privée. Vos données actuelles ne changent pas.`),
+    field(T`Clé de restauration ${S.backup.keyId}`, "key", { type: "password", required: true, autocomplete: "off" }, T`Elle sert à ce test, puis elle est oubliée.`),
+  ], T`Lancer le test`, async (f) => {
+    await api("POST", "/api/backup/check", { key: f.get("key") });
+    await refresh(); d.close();
+  }));
+}
+let backupTimer;
+function backupSection() {
+  const b = S.backup;
+  if (!b) return [
+    h("p", { class: "notice error" }, T`Aucune sauvegarde automatique. Si ce serveur est perdu, toutes vos clés privées le sont aussi.`),
+    h("div", { class: "actions" }, h("button", { class: "btn main", onclick: () => dlgBackup() }, T`Régler la sauvegarde`)),
+  ];
+  const x = b.state || {}, has = (t) => t && new Date(t).getFullYear() > 2000;
+  clearTimeout(backupTimer);
+  if (b.running) backupTimer = setTimeout(() => { if (S && !document.querySelector("dialog")) refresh().catch(() => {}); }, 2000);
+  const size = (n) => n < 1e6 ? T`${Math.ceil(n / 1e3)} Ko` : T`${(n / 1e6).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} Mo`;
+  return [
+    h("p", null, T`Chaque jour à ${String(b.hour).padStart(2, "0")}:00 vers ${b.kind === "sftp" ? `${b.host}:${b.dir}` : b.dir}, avec ${b.keep} jours gardés.`),
+    b.running ? h("p", { role: "status" }, b.running === "check" ? T`Test de restauration en cours…` : T`Sauvegarde en cours…`) : null,
+    x.error && h("p", { class: "notice error" }, T`Dernier essai en échec, le ${fmtTime(x.lastTry)} : ${fromServer(x.error)}`),
+    h("p", null, has(x.lastOk) ? T`Dernière sauvegarde le ${fmtTime(x.lastOk)} (${size(x.size)}), relue et vérifiée à destination.` : T`Aucune sauvegarde réussie pour l'instant.`,
+      !b.running && [" ", T`Prochaine le ${fmtTime(b.next)}.`]),
+    x.checkErr && h("p", { class: "notice error" }, T`Le dernier test de restauration a échoué : ${fromServer(x.checkErr)}`),
+    has(x.checkedAt) ? h("p", null, T`Restauration testée avec votre clé le ${fmtTime(x.checkedAt)} : ${x.certs} certificat(s), ${x.agents} serveur(s).`)
+      : h("p", null, T`Restauration jamais testée avec votre clé ${b.keyId}. Faites-le une fois, puis de temps en temps.`),
+    !S.alerts && h("p", { class: "notice" }, T`Aucune alerte n'est réglée : personne ne sera prévenu si une sauvegarde échoue. Réglez l'e-mail dans « Notifications ».`),
+    h("div", { class: "actions" },
+      h("button", { class: "btn", disabled: !!b.running, onclick: async () => { try { await api("POST", "/api/backup/run"); await refresh(); } catch (e) { toast(e.message); } } }, T`Sauvegarder maintenant`),
+      h("button", { class: "btn", disabled: !!b.running || !has(x.lastOk), onclick: dlgBackupCheck }, T`Tester la restauration`),
+      h("button", { class: "btn", onclick: () => dlgBackup() }, T`Modifier`),
+      h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver la sauvegarde`, T`Certmanager ne sera plus sauvegardé. Les sauvegardes déjà faites restent à destination.`, T`Désactiver`, async () => { await api("DELETE", "/api/backup"); toast(T`Sauvegarde désactivée`); await refresh(); }) }, T`Désactiver`)),
+  ];
+}
+
 // ---- Double authentification ----
 const codeField = (label = T`Code de l'application, ou code de secours`) => field(label, "code", { required: true, autocomplete: "one-time-code", maxlength: 24 });
 function qrCode(size, path) {
@@ -1122,6 +1223,7 @@ function pageSettings() {
             h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
         h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
         h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgCloudflare }, icon("plus"), T`Ajouter Cloudflare`))),
+      card("safe", T`Sauvegarde automatique`, "wide", !!S.backup, backupSection()),
       card("trash", T`Corbeille des certificats`, "wide", null, trashSection()),
       card("mail", T`Notifications`, "", S.alerts,
         h("p", null, S.mail ? (S.mail.successes ? T`Les échecs, les expirations proches, les renouvellements et les installations réussis sont envoyés à ${S.mail.to}.` : T`Les échecs et les expirations proches sont envoyés à ${S.mail.to}.`) : T`Recevez un e-mail en cas d'échec ou d'expiration proche.`),

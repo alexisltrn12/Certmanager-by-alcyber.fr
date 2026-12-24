@@ -121,6 +121,12 @@ func (s *Server) api() []action {
 		{"POST /api/mail/texts", roleAdmin, s.mailTextsSave},
 		{"POST /api/siem", roleAdmin, s.siemSave},
 		{"DELETE /api/siem", roleAdmin, s.siemDelete},
+		{"POST /api/backup/prepare", roleAdmin, s.backupPrepare},
+		{"POST /api/backup/host", roleAdmin, s.backupHost},
+		{"POST /api/backup", roleAdmin, s.backupSave},
+		{"DELETE /api/backup", roleAdmin, s.backupDelete},
+		{"POST /api/backup/run", roleAdmin, s.backupNow},
+		{"POST /api/backup/check", roleAdmin, s.backupCheck},
 		{"POST /api/ldap", roleAdmin, s.ldapSave},
 		{"DELETE /api/ldap", roleAdmin, s.ldapDelete},
 		{"DELETE /api/accounts/{id}", roleAdmin, s.accountReset},
@@ -642,6 +648,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["mail"], out["mailTexts"] = s.mailView(), s.mailTextsView()
 		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
 		out["keys"], out["siem"] = keysView(db), s.siemView(db)
+		out["backup"] = s.backupView(db, time.Now())
 		if s.cfg.CheckUpdates {
 			out["update"] = s.update.view(time.Now())
 		}

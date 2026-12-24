@@ -76,7 +76,8 @@ avant `server.json`. Pour les autres réglages, montez votre propre `server.json
 `"data_dir": "/data"`. Pour `http-01`, ajoutez-y `"http01_listen": ":80"` et publiez le port 80.
 
 - **Mettre à jour** : `docker compose pull && docker compose up -d`.
-- **Sauvegarder** : `docker compose stop`, puis
+- **Sauvegarder** : réglez la [sauvegarde automatique](#sauvegarde-automatique-et-restauration). Pour une copie à la main :
+  `docker compose stop`, puis
   `docker compose run --rm --no-deps --user 0 --cap-add DAC_OVERRIDE --entrypoint tar certmanager -C /data -cz . > sauvegarde.tar.gz`,
   puis `docker compose start`. Ce fichier contient aussi la clé maîtresse : protégez-le.
 - **Mot de passe perdu** : `docker compose stop`, puis `docker compose run --rm certmanager reset-password` (ou
@@ -225,16 +226,72 @@ enregistré que si l'envoi réussit. L'historique n'est pas envoyé.
 Exemple en JSON :
 
 ```json
-{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.16.0"}
+{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.17.0"}
 ```
 
 Pour vos règles, utilisez `event`, qui ne change pas d'une version à l'autre, plutôt que le texte du message. Les plus utiles :
 `login.refused`, `login.success`, `totp.refused`, `totp.disabled`, `totp.reset`, `account.locked`, `password.changed`,
-`cert.key_exported`, `apikey.created`, `agent.token_created`, `agent.added`, `deploy.created`, `siem.disabled`. La liste
+`cert.key_exported`, `apikey.created`, `agent.token_created`, `agent.added`, `deploy.created`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
 complète est dans [siem_events.go](internal/server/siem_events.go). Selon l'événement s'ajoutent `user`, `srcip`,
 `certificate`, `server`, `source`, `role`, `account`, `api_key` et `reason`.
 
 Revenir à une version antérieure à la 1.16 efface ce réglage.
+
+## Sauvegarde automatique et restauration
+
+« Réglages », puis « Régler la sauvegarde ». Chaque jour, une copie chiffrée part sur une autre machine, sans arrêter
+Certmanager. Elle contient tout ce qu'il faut pour le remonter : base, `master.key`, autorités internes (dont celle que les
+agents reconnaissent), `server.json`, variables d'environnement et `audit.log`.
+
+**La clé de restauration** s'affiche une seule fois, au moment du réglage. Gardez-la hors du serveur, dans un coffre de
+mots de passe. Le serveur ne l'enregistre pas : il sait chiffrer une sauvegarde, pas la relire. **Sans cette clé, les
+sauvegardes sont inutilisables. Avec elle et une sauvegarde, on obtient toutes vos clés privées.**
+
+| Destination | À prévoir |
+|---|---|
+| Autre serveur ou NAS, en SFTP | un compte réservé et un dossier existant ; mot de passe ou clé SSH. L'empreinte de la machine est vérifiée à chaque fois |
+| Dossier monté | un partage réseau déjà monté sur le serveur, où Certmanager peut écrire (avec Docker : dans `volumes`, compte 10001) |
+
+- **Vérification** : après chaque envoi, Certmanager relit la sauvegarde à destination, la déchiffre, contrôle la base et
+  essaie chaque clé privée. Une sauvegarde mauvaise compte comme un échec et n'efface pas les précédentes.
+- **Test de restauration** : « Tester la restauration » refait ce contrôle avec votre clé. Faites-le après le réglage, puis de
+  temps en temps : c'est la seule preuve que vous avez gardé la bonne clé.
+- **Échec** : nouvel essai après 5 puis 10 minutes, puis toutes les heures. Une alerte part au troisième échec, puis environ une
+  fois par jour, si l'e-mail ou le webhook est réglé. Un partage qui n'est plus monté est reconnu, grâce au fichier caché
+  `.certmanager-…` posé à destination : ne le supprimez pas.
+- **Durée** : la dernière sauvegarde de chaque jour est gardée, 30 jours par défaut.
+- **Contre un rançongiciel** : le serveur peut effacer ses sauvegardes, donc un pirate qui le contrôle aussi. Activez les
+  instantanés (snapshots) sur le NAS, ou copiez-y les fichiers ailleurs.
+- **Non compris** : `compose.yaml` et les scripts `dns_hook` ou `command`. Gardez-en une copie. La restauration rappelle le nom
+  de ces scripts.
+
+### Restaurer
+
+Ce qui a changé depuis la dernière sauvegarde est perdu : un certificat importé entre-temps est à importer de nouveau, une
+machine ajoutée entre-temps est à relier de nouveau. L'ancien serveur doit être arrêté. Gardez le même nom et le même port :
+les agents se reconnectent alors seuls.
+
+**Avec Docker**, sur la nouvelle machine, avec la sauvegarde copiée dans `/root/sauvegarde.tar.gz.age` :
+
+```sh
+mkdir -p /opt/certmanager/data && chown 10001:10001 /opt/certmanager/data
+docker run --rm -it --network none --user 0 -v /opt/certmanager:/opt/certmanager \
+  -v /root/sauvegarde.tar.gz.age:/sauvegarde.age:ro ghcr.io/alexisltrn12/certmanager:latest \
+  restore --from /sauvegarde.age --to /opt/certmanager/data
+```
+
+La clé de restauration est demandée. Le dossier `a-remettre-en-place` contient ensuite `server.json` et les variables :
+remettez-les à côté de votre `compose.yaml`, qui doit monter `./data` sur `/data`, effacez ce dossier, puis lancez
+`docker compose up -d --wait`.
+
+**Sans Docker** : `sudo ./certserver restore --from sauvegarde.tar.gz.age --to /var/lib/certmanager`, remettez `server.json` dans
+`/etc/certmanager`, puis `sudo ./certserver install`.
+
+Rien n'est écrit si la sauvegarde est abîmée, si la clé n'est pas la bonne ou si le dossier n'est pas vide. Avec `--check` à la
+place de `--to`, la commande contrôle la sauvegarde sans rien restaurer. Le format est celui
+d'[age](https://age-encryption.org) : en dernier recours, `age -d -i cle.txt sauvegarde.tar.gz.age | tar xz` suffit.
+
+Revenir à une version antérieure à la 1.17 efface ce réglage.
 
 ## Connexion par annuaire (Active Directory, LDAP)
 
@@ -367,7 +424,7 @@ quoi faire. Rien ne s'installe seul. Pour cela, le serveur interroge `api.github
 sur votre installation. Pour l'en empêcher : `"check_updates": false` dans `server.json`, ou la variable
 `CERTMANAGER_CHECK_UPDATES=false`.
 
-Avec Docker, voir « Mettre à jour » dans [la partie Docker](#installer-le-serveur-avec-docker). Sinon, sauvegardez le
+Faites d'abord une sauvegarde (« Sauvegarder maintenant », dans « Réglages »). Avec Docker, voir « Mettre à jour » dans [la partie Docker](#installer-le-serveur-avec-docker). Sinon, sauvegardez le
 dossier de données, serveur arrêté, puis lancez `sudo ./certserver install` depuis la nouvelle archive. Les données et la
 configuration sont conservées. Les agents déjà installés continuent de fonctionner sans mise à jour, mais l'onglet
 « SSL Discovery » demande des agents 1.2.0.
@@ -440,7 +497,8 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
   séparer des données, donnez-la dans la variable `CERTMANAGER_MASTER_KEY`.
 - Les données sont dans `certmanager.db` (SQLite), réservée au serveur tant qu'il tourne. Gardez-la sur un disque local,
   pas sur un partage réseau.
-- **Sauvegardez tout le dossier de données, `master.key` compris, serveur arrêté.** Sans elle, les clés privées sont perdues. Celui qui
+- **Réglez la [sauvegarde automatique](#sauvegarde-automatique-et-restauration).** À la main, copiez tout le dossier de données,
+  `master.key` compris, serveur arrêté. Sans elle, les clés privées sont perdues. Celui qui
   possède les deux peut tout lire : protégez cette sauvegarde.
 - Les clés de l'autorité interne (`ca-*.key`) et de `server-ca.key` ne sont pas chiffrées : seuls les droits du
   dossier les protègent.
@@ -505,6 +563,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |
 | Accès pour une IA (MCP) | environnement de test seulement |
 | Envoi du journal vers un SIEM | environnement de test seulement (rsyslog), pas encore essayé avec un SIEM du commerce |
+| Sauvegarde et restauration | environnement de test seulement (OpenSSH en SFTP, Docker), avec perte complète du serveur ; pas encore essayé avec un NAS du commerce ni sous Windows |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).

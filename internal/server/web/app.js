@@ -259,6 +259,15 @@ function firstSteps() {
     step("server", T`Serveur`, S.agents.length > 0, T`Ajouter un serveur`, dlgEnroll));
 }
 
+// Affiché tant que la sauvegarde n'est ni réglée, ni déclarée faite autrement.
+function backupReminder() {
+  return S.backupReminder && h("section", { class: "notice remind", "aria-label": T`Sauvegarde automatique` },
+    h("p", null, T`Aucune sauvegarde automatique. Si ce serveur est perdu, toutes vos clés privées le sont aussi.`),
+    h("div", { class: "actions" },
+      h("button", { class: "btn main", onclick: () => dlgBackup() }, T`Régler la sauvegarde`),
+      h("button", { class: "btn", onclick: async () => { try { await api("DELETE", "/api/backup/reminder"); await refresh(); toast(T`Rappel masqué. La sauvegarde se règle toujours dans « Réglages ».`); } catch (x) { toast(x.message); } } }, T`J'ai déjà une sauvegarde`)));
+}
+
 function pageCerts() {
   const rows = [...S.certs].sort((a, b) => (a.current ? daysLeft(a) : -1) - (b.current ? daysLeft(b) : -1) || a.name.localeCompare(b.name));
   const none = h("p", { class: "none" }, T`Aucun certificat ne correspond à votre recherche.`);
@@ -282,6 +291,7 @@ function pageCerts() {
         h("button", { class: "btn", onclick: () => dlgImport() }, T`Importer`),
         h("button", { class: "btn", onclick: dlgCSR }, T`Créer une CSR`),
         h("button", { class: "btn main", onclick: dlgIssue }, icon("plus"), T`Demander un certificat`))),
+    backupReminder(),
     rows.length === 0
       ? h("div", null, h("div", { class: "sheet empty" }, h("h2", null, T`Aucun certificat pour l'instant`),
           canOperate() && h("p", null, T`Demandez-en un auprès d'une source configurée, importez un fichier PFX ou PEM que vous avez déjà, ou créez une CSR à faire signer.`)), firstSteps())

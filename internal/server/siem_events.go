@@ -127,6 +127,7 @@ var eventKinds = map[string]eventKind{
 	"Sauvegarde automatique vers %s réglée par %s": {"backup.changed", nil},
 	"Nouvelle clé de restauration %s choisie par %s : gardez aussi l'ancienne, nécessaire pour les sauvegardes déjà faites": {"backup.key_changed", nil},
 	"Sauvegarde automatique désactivée par %s":                                          {"backup.disabled", nil},
+	"Rappel de sauvegarde masqué par %s":                                                {"backup.reminder_hidden", nil},
 	"Sauvegarde %s envoyée et vérifiée : %d certificat(s), %d serveur(s)":               {"backup.done", nil},
 	"Sauvegarde non faite, nouvel essai à %s : %v":                                      {"backup.retry", []string{"", "reason"}},
 	"Aucune sauvegarde n'a réussi depuis %d essais : %v":                                {"backup.failed", []string{"", "reason"}},

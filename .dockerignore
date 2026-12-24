@@ -7,5 +7,6 @@
 !build.sh
 !licences.sh
 !LICENSE
+!compose.yaml
 internal/server/agents/linux-*
 internal/server/agents/windows-*

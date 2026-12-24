@@ -238,6 +238,33 @@ func TestBackupRestore(t *testing.T) {
 	}
 }
 
+// Le rappel de la page d'accueil se masque, et revient si la sauvegarde est réglée puis désactivée.
+func TestBackupReminder(t *testing.T) {
+	s, c := newTest(t)
+	want := func(when string, on bool) {
+		t.Helper()
+		if _, out := c.call("GET", "/api/state", nil); out["backupReminder"] != on {
+			t.Errorf("%s : rappel %v", when, out["backupReminder"])
+		}
+	}
+	want("au départ", true)
+	if code, out := c.call("DELETE", "/api/backup/reminder", nil); code != 200 {
+		t.Fatal(out)
+	}
+	want("masqué", false)
+	if ev := s.store.View().Events; ev[len(ev)-1].Message != "Rappel de sauvegarde masqué par l'administrateur local" {
+		t.Error("journal :", ev[len(ev)-1].Message)
+	}
+	_, out := c.call("POST", "/api/backup/prepare", nil)
+	if code, out := c.call("POST", "/api/backup", folderInput(t.TempDir(), out["key"].(string))); code != 200 {
+		t.Fatal(out)
+	}
+	want("réglée", false)
+	s.runBackupJob(t)
+	c.call("DELETE", "/api/backup", nil)
+	want("désactivée", true)
+}
+
 func TestBackupBadFiles(t *testing.T) {
 	s, _, dir, key := newBackup(t)
 	s.runBackupJob(t)

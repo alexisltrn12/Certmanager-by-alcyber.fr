@@ -20,13 +20,38 @@ L'agent appelle le serveur en HTTPS. Aucun port n'est à ouvrir sur les machines
 > **Projet jeune, sans audit de sécurité externe.** Essayez-le d'abord sur une machine de test, gardez l'interface sur
 > votre réseau interne et lisez « Ce qui a été testé » avant de l'utiliser en production.
 
-Deux façons d'installer le serveur : directement sur la machine (partie 1) ou [avec Docker](#installer-le-serveur-avec-docker).
-Les agents, eux, s'installent toujours directement sur les machines à équiper.
+## 1. Installer le serveur
+
+Sur la machine Linux qui servira de serveur, en root :
+
+```sh
+curl -fsSL https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/latest/download/install.sh | sh
+```
+
+Si vous n'êtes pas root, terminez la commande par `| sudo sh`. Si `curl` manque : `apt install curl`.
+
+La commande demande le nom ou l'adresse IP du serveur, puis fait tout : elle installe Certmanager avec Docker dans
+`/opt/certmanager`, le démarre et active le [bouton de mise à jour](#mettre-à-jour-le-serveur). S'il manque Docker, elle
+propose de l'installer. Vous pouvez [la lire](install.sh) avant de la lancer. La relancer ne change ni vos réglages, ni
+vos données. Pour qu'elle ne pose pas de question, donnez le nom d'avance : `| CERTMANAGER_HOSTNAMES=certs.exemple.fr sh`.
+
+Ouvrez ensuite `https://votre-serveur:8443` et connectez-vous avec l'identifiant `admin` et le mot de passe `certmanager`.
+Certmanager vous demande aussitôt d'en choisir un autre ; rien n'est accessible avant.
+
+> **Faites-le dès l'installation, avant d'ouvrir l'accès à d'autres réseaux.** Ce mot de passe de départ est public :
+> tant qu'il n'est pas changé, la première personne qui atteint la page peut prendre la main sur le serveur.
+
+Le navigateur signale une autorité
+inconnue : c'est normal, le serveur a créé la sienne. Pour l'éviter, donnez un vrai nom à l'interface, comme expliqué
+dans « [Ouvrir l'interface sans alerte](#ouvrir-linterface-sans-alerte-du-navigateur) ».
+
+Pour installer vous-même, étape par étape, suivez l'une des deux parties suivantes : [avec Docker](#installer-le-serveur-avec-docker)
+ou [sans Docker](#installer-le-serveur-sans-docker). Les agents s'installent toujours directement sur les machines à équiper.
+
+### Installer le serveur sans Docker
 
 Téléchargez l'archive de votre système dans les [Releases](../../releases). Celles de Linux contiennent le serveur, l'agent
 et les exemples de configuration ; celle de Windows ne contient que l'agent. Pour les compiler vous-même, voir « Compiler ».
-
-## 1. Installer le serveur (Linux)
 
 Depuis le dossier de l'archive décompressée (`linux-amd64` ou `linux-arm64`) :
 
@@ -37,15 +62,8 @@ sudo nano /etc/certmanager/server.json      # « hostnames » : le nom ou l'IP q
 sudo ./certserver install                      # après compilation : ./bin/linux-amd64/certserver
 ```
 
-Ouvrez `https://votre-serveur:8443` et connectez-vous avec l'identifiant `admin` et le mot de passe `certmanager`.
-Certmanager vous demande aussitôt d'en choisir un autre ; rien n'est accessible avant.
-
-> **Faites-le dès l'installation, avant d'ouvrir l'accès à d'autres réseaux.** Ce mot de passe de départ est public :
-> tant qu'il n'est pas changé, la première personne qui atteint la page peut prendre la main sur le serveur.
-
-Le navigateur signale une autorité
-inconnue : c'est normal, le serveur a créé la sienne. Pour l'éviter, donnez un vrai nom à l'interface, comme expliqué
-dans « [Ouvrir l'interface sans alerte](#ouvrir-linterface-sans-alerte-du-navigateur) ».
+Connectez-vous ensuite comme indiqué plus haut, et choisissez tout de suite votre mot de passe. Pour le bouton de mise à jour, une
+commande de plus suffit : `sudo ./certupdater install`.
 
 Le serveur ne s'installe que sous Linux ou avec Docker. La 1.18.0 est la dernière version du serveur pour Windows : pour en
 partir, faites une [sauvegarde](#sauvegarde-automatique-et-restauration), arrêtez l'ancien serveur, puis restaurez-la sous
@@ -61,7 +79,7 @@ docker compose up -d
 ```
 
 Ouvrez `https://votre-serveur:8443`, connectez-vous avec `admin` et `certmanager`, puis choisissez tout de suite votre mot
-de passe, comme expliqué dans la partie 1.
+de passe, comme expliqué au début de la partie 1. Pour le bouton de mise à jour, voir « [Activer le bouton](#activer-le-bouton) ».
 
 | Variable | Usage |
 |---|---|
@@ -300,7 +318,8 @@ Revenir à une version antérieure à la 1.16 efface ce réglage.
 
 ## Sauvegarde automatique et restauration
 
-« Réglages », puis « Régler la sauvegarde ». Chaque jour, une copie chiffrée part sur une autre machine, sans arrêter
+« Réglages », puis « Régler la sauvegarde ». Tant que ce n'est pas fait, un rappel s'affiche sur la page « Certificats ». Si vous
+sauvegardez déjà cette machine autrement, cliquez sur « J'ai déjà une sauvegarde » : il disparaît. Chaque jour, une copie chiffrée part sur une autre machine, sans arrêter
 Certmanager. Elle contient tout ce qu'il faut pour le remonter : base, `master.key`, autorités internes (dont celle que les
 agents reconnaissent), `server.json`, variables d'environnement et `audit.log`.
 
@@ -502,6 +521,9 @@ sur votre installation. Pour l'en empêcher : `"check_updates": false` dans `ser
 `CERTMANAGER_CHECK_UPDATES=false`.
 
 ### Activer le bouton
+
+Si vous avez installé Certmanager avec la commande unique, c'est déjà fait. Sinon, la même commande suffit pour une installation
+Docker déjà en service : elle ne fait alors rien d'autre. Vous pouvez aussi suivre les étapes ci-dessous.
 
 Il faut Certmanager 1.22.0 ou plus récent et, une seule fois, installer `certupdater`, un petit programme placé à côté. Il faut
 systemd sur la machine. « Réglages », partie « Mise à jour de Certmanager », affiche la commande à copier :
@@ -754,6 +776,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Mise à jour des agents depuis l'interface | environnement de test seulement (Linux avec systemd), retour arrière compris |
 | Annonce des nouvelles versions | environnement de test seulement, avec et sans Internet |
 | Mise à jour du serveur depuis l'interface | environnement de test seulement (Docker Compose et service systemd, x86-64) : version en panne, signature refusée et arrêt au milieu compris |
+| Installation en une commande | environnement de test seulement (Debian avec systemd, x86-64) ; l'installation de Docker par cette commande n'a pas encore été essayée |
 | Mise à jour du serveur Docker sans Internet | pas encore testée |
 | Mise à jour des agents sous Windows | pas encore testée sur une vraie machine |
 | Double authentification (TOTP) | environnement de test seulement |

@@ -30,6 +30,15 @@ jobs:
           echo CERTMANAGER_HOSTNAMES=localhost > .env
           docker compose up -d --wait --wait-timeout 90 || { docker compose logs; exit 1; }
           curl -fsSk -H 'X-Certmanager: 1' -d '{"login":"admin","password":"certmanager"}' https://localhost:8443/api/login
+          docker compose down -v
+      - name: Installer avec la commande unique, puis la relancer
+        run: |
+          sed 's#^  docker pull .*##' install.sh > /tmp/install.sh
+          docker tag certmanager:test ghcr.io/alexisltrn12/certmanager:latest
+          sudo CERTMANAGER_HOSTNAMES=localhost sh < /tmp/install.sh
+          systemctl is-active certupdater
+          curl -fsSk -o /dev/null https://localhost:8443/
+          sudo sh < /tmp/install.sh
   # Une version publiée sans signature priverait tous les agents de cette mise à jour.
   signature:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -100,3 +109,5 @@ jobs:
             go run ./cmd/certsign image "$(jq -r '."containerimage.digest"' image.json)" > certmanager-image.json
             gh release upload "$GITHUB_REF_NAME" certmanager-image.json --clobber
           }
+          # En dernier : la commande d'installation prend l'image qui vient d'être publiée.
+          gh release upload "$GITHUB_REF_NAME" install.sh --clobber

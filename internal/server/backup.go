@@ -618,7 +618,7 @@ func (s *Server) backupSave(_ http.ResponseWriter, r *http.Request) (any, error)
 		if o := d.Backup; o == nil || o.where() != c.where() || o.Recipient != c.Recipient {
 			d.BackupState = nil // les résultats de l'ancienne destination ne disent rien de la nouvelle
 		}
-		d.Backup = c
+		d.Backup, d.BackupQuiet = c, false // si elle est désactivée un jour, le rappel revient
 		return nil
 	}); err != nil {
 		return nil, err
@@ -672,6 +672,18 @@ func (s *Server) backupDelete(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	s.eventBy(r, "warn", "Sauvegarde automatique désactivée par %s", s.who(r))
+	return nil, nil
+}
+
+// backupReminderHide masque le rappel de la page d'accueil, pour tous les administrateurs.
+func (s *Server) backupReminderHide(_ http.ResponseWriter, r *http.Request) (any, error) {
+	if db := s.store.View(); db.BackupQuiet || db.Backup != nil {
+		return nil, nil
+	}
+	if err := s.store.Update(func(d *DB) error { d.BackupQuiet = true; return nil }); err != nil {
+		return nil, err
+	}
+	s.eventBy(r, "warn", "Rappel de sauvegarde masqué par %s", s.who(r))
 	return nil, nil
 }
 

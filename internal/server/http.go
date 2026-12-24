@@ -138,6 +138,7 @@ func (s *Server) api() []action {
 		{"DELETE /api/backup", roleAdmin, s.backupDelete},
 		{"POST /api/backup/run", roleAdmin, s.backupNow},
 		{"POST /api/backup/check", roleAdmin, s.backupCheck},
+		{"DELETE /api/backup/reminder", roleAdmin, s.backupReminderHide},
 		{"POST /api/ldap", roleAdmin, s.ldapSave},
 		{"DELETE /api/ldap", roleAdmin, s.ldapDelete},
 		{"DELETE /api/accounts/{id}", roleAdmin, s.accountReset},
@@ -670,7 +671,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["mail"], out["mailTexts"] = s.mailView(), s.mailTextsView()
 		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
 		out["keys"], out["siem"] = keysView(db), s.siemView(db)
-		out["backup"] = s.backupView(db, time.Now())
+		out["backup"], out["backupReminder"] = s.backupView(db, time.Now()), db.Backup == nil && !db.BackupQuiet
 		out["web"], out["docker"] = webViewOf(db), inDocker()
 		out["serverCa"] = s.serverCAView(db)
 		out["serverUpdate"] = s.serverUpdateView(time.Now())

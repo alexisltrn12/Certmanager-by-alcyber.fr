@@ -161,6 +161,7 @@ type DB struct {
 	Backup       *BackupSettings         `json:"backup,omitempty"`
 	BackupState  *BackupState            `json:"backupState,omitempty"`
 	BackupSSHEnc string                  `json:"backupSshEnc,omitempty"` // clé SSH du serveur, pour déposer les sauvegardes
+	BackupQuiet  bool                    `json:"backupQuiet,omitempty"`  // rappel masqué : sauvegarde faite autrement
 	Web          *WebSettings            `json:"web,omitempty"`
 	ServerCA     *ServerCAState          `json:"serverCa,omitempty"`
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut

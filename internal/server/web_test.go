@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -239,4 +240,23 @@ var errAuthority = errors.New("refus de l'autorité")
 func samePublic(leaf *x509.Certificate, k any) bool {
 	p, ok := k.(*ecdsa.PrivateKey)
 	return ok && p.PublicKey.Equal(leaf.PublicKey)
+}
+
+// Dans app.js, une seconde fonction du même nom remplace la première sans erreur : en 1.24.0,
+// le bouton « Mettre à jour » de chaque serveur avait disparu ainsi.
+func TestUniqueFunctionNames(t *testing.T) {
+	b, err := webFS.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, m := range regexp.MustCompile(`(?m)^(?:async )?function\*? *([\w$]+)`).FindAllStringSubmatch(string(b), -1) {
+		if seen[m[1]] {
+			t.Errorf("deux fonctions %s dans app.js", m[1])
+		}
+		seen[m[1]] = true
+	}
+	if len(seen) < 50 {
+		t.Errorf("%d fonctions trouvées : la recherche ne lit plus app.js", len(seen))
+	}
 }

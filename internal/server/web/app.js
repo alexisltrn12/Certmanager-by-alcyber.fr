@@ -1524,7 +1524,7 @@ function dlgServerCA() {
 
 // ---- Nouvelle version du serveur ----
 const GUIDE = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr#mettre-à-jour-le-serveur";
-function updateButton() {
+function serverUpdateButton() {
   const u = S.update;
   if (S.serverUpdate?.running) return h("button", { id: "update", class: "new", onclick: () => dlgUpdating(S.serverUpdate.version) }, icon("deploy"), h("span", null, T`Mise à jour en cours…`));
   if (!u || !u.version && !u.failed) return null;
@@ -1633,7 +1633,7 @@ function render() {
       icon(pageIcons[k]), h("span", null, t), alerts[k] > 0 && h("span", { class: "badge" }, String(alerts[k]))))),
     h("div", { class: "account" },
       h("p", null, h("b", null, S.login || T`Administrateur local`), S.login && [ROLES[S.role], h("br")], `Certmanager ${S.agentFiles.version}`),
-      updateButton(),
+      serverUpdateButton(),
       h("button", { id: "theme", title: T`Changer de thème`, "aria-label": T`Changer de thème`, onclick: () => {
         theme.set(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); render();
       } }, icon("moon", "to-dark"), icon("sun", "to-light"), h("span", null, T`Changer de thème`)),

@@ -287,12 +287,12 @@ enregistré que si l'envoi réussit. L'historique n'est pas envoyé.
 Exemple en JSON :
 
 ```json
-{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.20.0"}
+{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.21.0"}
 ```
 
 Pour vos règles, utilisez `event`, qui ne change pas d'une version à l'autre, plutôt que le texte du message. Les plus utiles :
 `login.refused`, `login.success`, `totp.refused`, `totp.disabled`, `totp.reset`, `account.locked`, `password.changed`,
-`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `agent.address_changed`, `deploy.created`, `deploy.retried`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
+`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `agent.address_changed`, `agent.relinked`, `ca.replaced_stolen`, `ca.replace_failed`, `deploy.created`, `deploy.retried`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
 complète est dans [siem_events.go](internal/server/siem_events.go). Selon l'événement s'ajoutent `user`, `srcip`,
 `certificate`, `server`, `source`, `role`, `account`, `api_key`, `address`, `previous` et `reason`.
 
@@ -564,6 +564,41 @@ vue après la mise à jour en 1.20 sert de référence. Derrière un proxy, déc
 [`trusted_proxies`](#derrière-nginx-ou-un-autre-proxy), sinon tous les agents semblent avoir la même adresse. Une copie
 utilisée depuis la même adresse, par exemple derrière la même box, n'est pas détectée.
 
+## Remplacement de l'autorité interne
+
+Au premier démarrage, Certmanager crée sa propre autorité, valable dix ans. Elle prouve aux agents qu'ils parlent bien à ce
+serveur. Elle se remplace sans relier les machines à nouveau (serveur et agents 1.21.0 ou plus récents).
+
+- **Tout seul** : un an avant la fin, le serveur crée la nouvelle autorité et l'envoie aux agents, sur la liaison que
+  l'ancienne protège encore. Il change quand tous la connaissent, ou au bout de 30 jours.
+- **Machines éteintes, agents anciens** : après le changement, le serveur présente aussi la nouvelle autorité signée par
+  l'ancienne. Ces machines restent donc reliées jusqu'à la fin de l'ancienne. Mettez-les à jour d'ici là : leur liste est
+  dans « Réglages », partie « Autorité interne », et une alerte part 60 jours avant.
+- **Après la fin de l'ancienne** : « Relier à nouveau » donne une commande à lancer sur la machine. Son nom, ses sites et ses
+  réglages sont gardés.
+- **À la main** : « Remplacer maintenant », puis « Remplacement normal ».
+
+L'ancienne autorité est oubliée 90 jours après le changement, une fois tous les agents prêts. Une sauvegarde plus ancienne
+que cela remettrait en service une autorité que les agents ne reconnaissent plus : il faudrait les relier à nouveau.
+
+**Si l'autorité a été volée**, choisissez « Elle a été volée, ou je le crains ». Le voleur peut se faire passer pour le
+serveur : rien ne peut plus être envoyé aux agents de façon sûre. Certmanager change donc d'autorité aussitôt et suspend
+l'accès de toutes les machines. Lancez ensuite la commande affichée sur chacune : la même sert pour toutes, pendant 7 jours, et
+peut passer par votre outil de déploiement (Ansible, GPO…). Les sites continuent de fonctionner, mais leurs certificats ne
+sont plus renouvelés tant que la machine n'est pas reliée. Dans l'ordre :
+
+1. sécurisez le serveur, sinon la nouvelle autorité peut être volée aussi ;
+2. remplacez l'autorité, puis reliez les machines ;
+3. remplacez les certificats de vos sites, dont les clés ont pu être lues ;
+4. faites une nouvelle sauvegarde : les précédentes contiennent l'autorité volée.
+
+Si vous avez ajouté `server-ca.crt` dans un navigateur, un proxy ou un autre programme, ajoutez-y aussi la nouvelle version du
+fichier : avant la fin de l'ancienne, ou tout de suite en cas de vol. Ce remplacement ne concerne pas les sources `local_ca`,
+ni un serveur qui utilise votre propre certificat (`tls_cert`).
+
+Revenir à une version antérieure à la 1.21 après un remplacement : les agents qui ne connaissent pas encore la nouvelle
+autorité ne pourront plus se connecter, et les accès suspendus sont rétablis.
+
 ## Réglages de l'agent
 
 `/etc/certagent/agent.json` ou `C:\ProgramData\CertAgent\agent.json`. Redémarrez le service après une modification.
@@ -666,6 +701,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Contrôle avant installation | environnement de test seulement (Nginx sous Ubuntu) ; pas encore testé sous Windows |
 | Révocation | environnement de test seulement (Pebble, l'autorité d'essai de Let's Encrypt) |
 | Chiffrement des clés des autorités internes, alerte sur l'adresse des agents | environnement de test seulement (passage de la 1.19 à la 1.20 sous Linux, avec un agent 1.19 relié) |
+| Remplacement de l'autorité interne | environnement de test seulement (Linux, agents 1.20 et 1.21, vol compris) ; pas encore testé sous Windows |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).

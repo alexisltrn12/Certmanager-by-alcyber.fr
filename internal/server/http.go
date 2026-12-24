@@ -120,6 +120,7 @@ func (s *Server) api() []action {
 		{"DELETE /api/agents/{id}", roleAdmin, s.agentDelete},
 		{"POST /api/agents/update", roleAdmin, s.agentUpdate},
 		{"POST /api/agents/{id}/address", roleAdmin, s.agentAddress},
+		{"POST /api/agents/{id}/machine", roleAdmin, s.agentMachine},
 		{"POST /api/pfx-password", roleAdmin, s.pfxPasswordSave},
 		{"DELETE /api/pfx-password", roleAdmin, s.pfxPasswordDelete},
 		{"POST /api/alerts/test", roleAdmin, s.alertTest},
@@ -165,7 +166,7 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
 	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
-	mux.HandleFunc("POST /agent/v1/sync", reply(s.agent(s.agentSync)))
+	mux.HandleFunc("POST "+syncPath, reply(s.agent(s.agentSync)))
 	mux.HandleFunc("GET /agent/v1/check", reply(s.agent(func(*Agent, *http.Request) (any, error) { return nil, nil })))
 	mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
 	mux.HandleFunc("POST /agent/v1/deployments/{id}/report", reply(s.agent(s.agentReport)))
@@ -604,6 +605,7 @@ type agentView struct {
 	Address string       `json:"address"`
 	// Adresses nouvelles, à confirmer par un administrateur.
 	NewAddresses []AgentAddress `json:"newAddresses"`
+	Clones       []cloneView    `json:"clones"`
 }
 
 type issuerView struct {
@@ -638,7 +640,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	for _, a := range db.Agents {
 		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor, upgrade(a), a.Update, s.manageable(db, a.ID),
-			a.address(), a.pendingAddresses()})
+			a.address(), a.pendingAddresses(), a.cloneViews()})
 	}
 	for _, d := range db.Deployments {
 		deps = append(deps, d)
@@ -1144,8 +1146,14 @@ func (s *Server) agent(h agentHandler) handler {
 		if a == nil || secret == "" || a.SecretHash != hashToken(secret) {
 			return nil, httpError{401, "agent inconnu ou révoqué"}
 		}
-		if err := s.noteAddress(a, r); err != nil {
-			return nil, err
+		// Le passage principal contrôle la machine lui-même : c'est là que le ticket change.
+		if r.URL.Path != syncPath {
+			if !a.holds(r.Header.Get(proto.TicketHeader)) {
+				return nil, errClone
+			}
+			if err := s.noteAddress(a, r); err != nil {
+				return nil, err
+			}
 		}
 		return h(a, r)
 	}
@@ -1185,6 +1193,7 @@ func (s *Server) agentEnroll(_ http.ResponseWriter, r *http.Request) (any, error
 		}
 		d.Tokens = slices.Delete(d.Tokens, i, i+1)
 		d.Agents[a.ID] = a
+		d.forgetClone(in.Machine)
 		return nil
 	})
 	if err != nil {
@@ -1204,6 +1213,12 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 	in.Version, in.Hooks = clip(in.Version, 50), in.Hooks[:min(len(in.Hooks), 100)]
 	for i, h := range in.Hooks {
 		in.Hooks[i] = clip(h, 200)
+	}
+	if err := s.checkMachine(a, in.Machine, r); err != nil {
+		return nil, err
+	}
+	if err := s.noteAddress(a, r); err != nil {
+		return nil, err
 	}
 	back := false
 	var done *AgentUpdate

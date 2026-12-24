@@ -54,6 +54,7 @@ type Config struct {
 	bin         string // programme du service ; vide si l'agent ne doit pas se mettre à jour
 	scanRequest int
 	nextScan    time.Time
+	unsaved     *machineState // machine.json, tant qu'il ne peut pas être écrit
 }
 
 func DefaultDir() string {
@@ -112,6 +113,14 @@ func (c *Config) httpClient() (*http.Client, error) {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirection refusée") }}, nil
 }
 
+// apiError est un refus expliqué par le serveur.
+type apiError struct {
+	code int
+	msg  string
+}
+
+func (e *apiError) Error() string { return e.msg }
+
 func call(ctx context.Context, cli *http.Client, c *Config, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -128,6 +137,9 @@ func call(ctx context.Context, cli *http.Client, c *Config, method, path string,
 	req.Header.Set("Content-Type", "application/json")
 	if c.AgentID != "" {
 		req.Header.Set("Authorization", "Bearer "+c.AgentID+"."+c.Secret)
+		if st := c.machine(); st.Ticket != "" {
+			req.Header.Set(proto.TicketHeader, st.Ticket)
+		}
 	}
 	resp, err := cli.Do(req)
 	if err != nil {
@@ -141,7 +153,7 @@ func call(ctx context.Context, cli *http.Client, c *Config, method, path string,
 	if resp.StatusCode != 200 {
 		var e struct{ Error string }
 		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			return errors.New(e.Error)
+			return &apiError{resp.StatusCode, e.Error}
 		}
 		return fmt.Errorf("le serveur a répondu %s", resp.Status)
 	}
@@ -194,7 +206,7 @@ func Enroll(dir, server, token, name, fingerprint string, force bool) error {
 		return errors.New("--server doit commencer par https://")
 	}
 	path := filepath.Join(dir, "agent.json")
-	if _, err := os.Stat(path); err == nil && !force {
+	if _, err := os.Stat(path); err == nil && !force && !readMachine(dir).Blocked { // une copie n'a rien à perdre
 		return fmt.Errorf("cet agent est déjà enrôlé (%s) ; ajoutez --force pour recommencer", path)
 	}
 	c := &Config{Server: server, IntervalSec: 60, AllowedPaths: defaultPaths(), Hooks: map[string]Hook{}, dir: dir}
@@ -231,11 +243,12 @@ func Enroll(dir, server, token, name, fingerprint string, force bool) error {
 	}
 	var resp proto.EnrollResponse
 	if err := call(context.Background(), cli, c, "POST", "/agent/v1/enroll", proto.EnrollRequest{Token: token, Name: name,
-		OS: runtime.GOOS, Arch: runtime.GOARCH, Version: proto.AgentVersion}, &resp); err != nil {
+		OS: runtime.GOOS, Arch: runtime.GOARCH, Version: proto.AgentVersion, Machine: thisMachine()}, &resp); err != nil {
 		return err
 	}
 	c.AgentID, c.Secret = resp.AgentID, resp.Secret
 	os.Remove(filepath.Join(dir, "state.json"))
+	os.Remove(machinePath(dir))
 	if err := saveJSON(path, c); err != nil {
 		return err
 	}
@@ -312,7 +325,9 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 		}
 	}
 	var sync proto.SyncResponse
-	if err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus(), Target: c.target(), OldGone: gone}, &sync); err != nil {
+	err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus(), Target: c.target(), OldGone: gone, Machine: c.identity()}, &sync)
+	c.synced(err)
+	if err != nil {
 		return err
 	}
 	c.confirmUpdate()

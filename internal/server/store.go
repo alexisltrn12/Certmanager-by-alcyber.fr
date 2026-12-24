@@ -94,6 +94,9 @@ type Agent struct {
 
 	Addresses []AgentAddress `json:"addresses,omitempty"` // la dernière utilisée à la fin
 
+	Machine *Machine `json:"machine,omitempty"` // seule machine admise avec cet accès ; nil avant l'agent 1.21
+	Clones  []Clone  `json:"clones,omitempty"`  // autres machines qui s'en servent
+
 	Update *AgentUpdate  `json:"update,omitempty"`
 	Target *proto.Target `json:"target,omitempty"` // annoncé par l'agent à chaque passage
 }

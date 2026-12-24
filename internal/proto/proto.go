@@ -9,6 +9,8 @@ type EnrollRequest struct {
 	OS      string `json:"os"`
 	Arch    string `json:"arch"`
 	Version string `json:"version"`
+
+	Machine *Identity `json:"machine,omitempty"`
 }
 
 type EnrollResponse struct {
@@ -23,7 +25,24 @@ type SyncRequest struct {
 	UpdateFailure *UpdateFailure `json:"updateFailure,omitempty"`
 	Target        *Target        `json:"target,omitempty"`
 	OldGone       []string       `json:"oldGone,omitempty"` // sites gérés dont l'ancien certificat n'est plus sur la machine
+
+	Machine *Identity `json:"machine,omitempty"` // absent avant la 1.21
 }
+
+// Identity permet au serveur de distinguer une machine de sa copie. Les identifiants matériels sont hachés.
+type Identity struct {
+	MachineID   string   `json:"machineId"`
+	MACs        []string `json:"macs"`
+	Host        string   `json:"host"`
+	Ticket      string   `json:"ticket"` // accepté au dernier passage
+	Next        string   `json:"next"`   // le remplacera si ce passage est accepté
+	IntervalSec int      `json:"intervalSec"`
+}
+
+const (
+	TicketHeader = "X-Certagent-Ticket" // ticket en cours, joint aux autres demandes
+	StatusClone  = 409                  // réponse à une copie de la machine
+)
 
 // Target dit ce qui est prêt sur la machine pour recevoir un certificat.
 type Target struct {

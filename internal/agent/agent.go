@@ -250,6 +250,7 @@ type applied struct {
 	At         time.Time    `json:"at"`
 	Report     proto.Report `json:"report"`
 	Sent       bool         `json:"sent"`
+	Hold       bool         `json:"hold,omitempty"` // première gestion d'un site refusée : pas de nouvel essai sans accord
 }
 
 const retryAfter = time.Hour
@@ -263,6 +264,9 @@ func (c *Config) Run(ctx context.Context, once bool) error {
 		return err
 	}
 	log.Printf("Agent %s démarré, serveur %s", proto.AgentVersion, c.Server)
+	if err := c.recoverSite(ctx); err != nil {
+		log.Printf("Changement interrompu par un arrêt : retour à l'ancienne configuration incomplet : %v", err)
+	}
 	started := time.Now()
 	for {
 		err := c.pass(ctx, cli)
@@ -309,7 +313,16 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 	for _, d := range sync.Deployments {
 		st, known := state[d.ID]
 		same := known && st.VersionID == d.VersionID && st.Generation == d.Generation
-		if !same || (!st.Report.OK && time.Since(st.At) > retryAfter) {
+		if !same && d.Params["undo"] != "" {
+			msg, err := c.undoSite(ctx, d)
+			rep := proto.Report{VersionID: d.VersionID, Generation: d.Generation, OK: err == nil, Message: msg}
+			if err != nil {
+				rep.Message = err.Error()
+			}
+			log.Printf("Retour à l'ancien certificat de %s : %s", d.Params["site_name"], rep.Message)
+			st = applied{VersionID: d.VersionID, Generation: d.Generation, At: time.Now(), Report: rep}
+			c.nextScan = time.Time{}
+		} else if !same || (!st.Report.OK && !st.Hold && time.Since(st.At) > retryAfter) {
 			var b proto.Bundle
 			if err := call(ctx, cli, c, "GET", "/agent/v1/deployments/"+url.PathEscape(d.ID)+"/bundle", nil, &b); err != nil {
 				errs = append(errs, err)
@@ -318,6 +331,7 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 				}
 				continue
 			}
+			first := firstTime(d.Params)
 			msg, err := c.apply(ctx, d, &b)
 			rep := proto.Report{VersionID: b.VersionID, Generation: d.Generation, OK: err == nil, Message: msg}
 			if err != nil {
@@ -326,7 +340,10 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 			} else {
 				log.Printf("%s installé (%s) : %s", b.Name, d.Kind, msg)
 			}
-			st = applied{VersionID: b.VersionID, Generation: d.Generation, At: time.Now(), Report: rep}
+			st = applied{VersionID: b.VersionID, Generation: d.Generation, At: time.Now(), Report: rep, Hold: first && err != nil}
+			if first {
+				c.nextScan = time.Time{} // la liste des sites a changé
+			}
 		}
 		if !st.Sent {
 			if err := call(ctx, cli, c, "POST", "/agent/v1/deployments/"+url.PathEscape(d.ID)+"/report", st.Report, nil); err != nil {
@@ -391,6 +408,12 @@ func (c *Config) apply(ctx context.Context, d proto.Deployment, b *proto.Bundle)
 
 // verifyTLS se connecte au service et compare le certificat réellement servi.
 func verifyTLS(ctx context.Context, addr, want, name string) error {
+	return verifyWithin(ctx, addr, want, name, 12)
+}
+
+// verifyWithin abandonne après refusals connexions refusées de suite. Un simple rechargement n'en provoque
+// aucune : pour un site déjà en service, mieux vaut revenir en arrière tout de suite.
+func verifyWithin(ctx context.Context, addr, want, name string, refusals int) error {
 	if strings.HasPrefix(name, "*.") {
 		name = "x" + name[1:]
 	}
@@ -401,9 +424,14 @@ func verifyTLS(ctx context.Context, addr, want, name string) error {
 	// Pendant un rechargement, l'ancien processus peut encore répondre :
 	// on exige plusieurs réponses correctes de suite.
 	var last error
-	good := 0
+	good, refused := 0, 0
 	for range 12 {
 		got, err := servedFingerprint(ctx, addr, name)
+		if err == nil {
+			refused = 0
+		} else if refused++; refused >= refusals {
+			return fmt.Errorf("connexion à %s impossible : %w", addr, err)
+		}
 		switch {
 		case err != nil:
 			good, last = 0, fmt.Errorf("connexion à %s impossible : %w", addr, err)

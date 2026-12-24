@@ -109,6 +109,9 @@ func (s *Server) api() []action {
 		{"POST /api/cloudflare", roleAdmin, s.cloudflareAdd},
 		{"POST /api/cloudflare/token", roleAdmin, s.cloudflareToken},
 		{"POST /api/cloudflare/delete", roleAdmin, s.cloudflareDelete},
+		// Gérer un site change la configuration de Nginx ou d'Apache.
+		{"POST /api/sites/manage", roleAdmin, s.siteManage},
+		{"POST /api/deployments/{id}/undo", roleAdmin, s.siteUndo},
 		// Relier une machine revient à pouvoir y recevoir des clés privées.
 		{"POST /api/tokens", roleAdmin, s.tokenCreate},
 		{"DELETE /api/agents/{id}", roleAdmin, s.agentDelete},
@@ -591,6 +594,7 @@ type agentView struct {
 	// Nouvelle version : « auto » si l'agent sait l'installer seul, « manual » sinon, vide s'il est à jour.
 	Upgrade string       `json:"upgrade"`
 	Update  *AgentUpdate `json:"update"`
+	Sites   int          `json:"sites"` // sites trouvés que Certmanager peut gérer
 }
 
 type issuerView struct {
@@ -623,7 +627,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		certs = append(certs, cv)
 	}
 	for _, a := range db.Agents {
-		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor, upgrade(a), a.Update})
+		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor, upgrade(a), a.Update, s.manageable(db, a.ID)})
 	}
 	for _, d := range db.Deployments {
 		deps = append(deps, d)
@@ -1040,10 +1044,18 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 }
 
 func (s *Server) deployAgain(_ http.ResponseWriter, r *http.Request) (any, error) {
+	me, _ := s.session(r)
 	return nil, s.store.Update(func(d *DB) error {
 		x := d.Deployments[r.PathValue("id")]
 		if x == nil {
 			return errNotFound
+		}
+		// Ce nouvel essai changerait la configuration du service web : une IA ou un opérateur ne peut pas le décider.
+		if x.Params["site_id"] != "" && x.AppliedID == "" && (me.role < roleAdmin || me.keyID != "") {
+			return httpError{403, "seul un administrateur, depuis l'interface, peut relancer la première installation sur un site"}
+		}
+		if x.Params["undo"] != "" {
+			return bad("un retour à l'ancien certificat est en cours")
 		}
 		x.Generation++
 		x.Status, x.Message, x.UpdatedAt = "pending", "", time.Now().UTC()
@@ -1170,6 +1182,9 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		if d.AgentID != a.ID || c == nil || c.Current() == nil {
 			continue
 		}
+		if d.Params["site_id"] != "" && !canManage(in.Version) { // un agent plus ancien ne changerait pas la configuration
+			continue
+		}
 		out.Deployments = append(out.Deployments, proto.Deployment{ID: d.ID, Kind: d.Kind, Params: d.Params,
 			VersionID: c.Current().ID, Generation: d.Generation})
 	}
@@ -1204,7 +1219,7 @@ func (s *Server) agentReport(a *Agent, r *http.Request) (any, error) {
 	if len(in.Message) > 4000 {
 		in.Message = strings.ToValidUTF8(in.Message[:4000], "")
 	}
-	name, changed := "", false
+	name, site, changed, undone := "", "", false, false
 	err := s.store.Update(func(d *DB) error {
 		x := d.Deployments[r.PathValue("id")]
 		if x == nil || x.AgentID != a.ID {
@@ -1219,12 +1234,27 @@ func (s *Server) agentReport(a *Agent, r *http.Request) (any, error) {
 		if in.OK {
 			st, x.AppliedID = "ok", in.VersionID
 		}
+		if x.Params["undo"] != "" {
+			undone, site = true, x.Params["site_name"]
+			if in.OK {
+				delete(d.Deployments, x.ID)
+				return nil
+			}
+			delete(x.Params, "undo")
+			x.AppliedID = c.Current().ID
+		}
 		changed = x.Status != st || x.Message != in.Message
 		x.Status, x.Message, x.UpdatedAt = st, in.Message, time.Now().UTC()
 		name = c.Name
 		return nil
 	})
-	if err == nil && changed {
+	if err == nil && undone {
+		if in.OK {
+			s.event("info", "Site %s remis avec son ancien certificat sur %s", site, a.Name)
+		} else {
+			s.event("error", "Le site %s de %s n'a pas pu revenir à son ancien certificat : %s", site, a.Name, in.Message)
+		}
+	} else if err == nil && changed {
 		if in.OK {
 			s.success(r, "%s installé sur %s", name, a.Name)
 		} else {

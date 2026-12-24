@@ -13,12 +13,30 @@ import (
 	"certmanager/internal/proto"
 )
 
-func sameOwner(st os.FileInfo) func(*os.File) error {
+// sameOwner reprend le propriétaire et les attributs du fichier remplacé : ACL et contexte SELinux.
+func sameOwner(st os.FileInfo, path string) func(*os.File) error {
 	s, ok := st.Sys().(*syscall.Stat_t)
 	if !ok {
 		return nil
 	}
-	return func(f *os.File) error { return f.Chown(int(s.Uid), int(s.Gid)) }
+	attrs := map[string][]byte{}
+	for _, name := range []string{"security.selinux", "system.posix_acl_access"} {
+		b := make([]byte, 4096)
+		if n, err := syscall.Getxattr(path, name, b); err == nil {
+			attrs[name] = b[:n]
+		}
+	}
+	return func(f *os.File) error {
+		if err := f.Chown(int(s.Uid), int(s.Gid)); err != nil {
+			return err
+		}
+		for name, v := range attrs {
+			if err := syscall.Setxattr(f.Name(), name, v, 0); err != nil {
+				return fmt.Errorf("attribut %s de %s : %w", name, path, err)
+			}
+		}
+		return nil
+	}
 }
 
 func ownerFunc(owner, group string) (func(*os.File) error, error) {

@@ -125,7 +125,8 @@ Le fichier de l'agent se télécharge sans connexion, à l'adresse `/agent/v1/do
 | Bureau à distance | importe le certificat et l'applique |
 | Magasin Windows | importe le certificat, puis lance une action locale (Exchange, SQL Server…) |
 
-Le service doit déjà utiliser les chemins indiqués. Le dossier de destination doit exister.
+Le service doit déjà utiliser les chemins indiqués. Le dossier de destination doit exister. Pour un site Nginx ou Apache
+déjà en HTTPS, « [Gérer ce site](#gérer-un-site-déjà-en-service) » fait tout cela pour vous.
 
 Le champ « Contrôle » (par exemple `127.0.0.1:443`) fait vérifier le certificat réellement servi. En cas d'échec,
 l'agent remet l'ancien et vous alerte, puis réessaie toutes les heures. Ce retour arrière couvre les fichiers et IIS,
@@ -154,6 +155,35 @@ Ne sont pas vus : les fichiers PFX et Java, protégés par un mot de passe, les 
 en clair (SMTP avec STARTTLS, PostgreSQL…), sauf le Bureau à distance, et les fichiers à l'intérieur des conteneurs Docker.
 Depuis le réseau, un serveur qui héberge plusieurs sites ne montre que son certificat par défaut : indiquez alors chaque
 nom de site.
+
+## Gérer un site déjà en service
+
+Pour un site qui a déjà son certificat (Certbot, fichiers copiés à la main…), il n'y a rien à modifier soi-même. L'agent
+(1.18.0 ou plus récent, sous Linux) lit la configuration de Nginx ou d'Apache et propose les sites qu'il sait gérer.
+
+1. Dans « SSL Discovery », partie « Sites web », cliquez sur « Gérer ce site ». Seul un administrateur le peut, et jamais une IA.
+2. Choisissez un certificat déjà géré qui couvre tous les noms du site, ou demandez-en un nouveau.
+3. La fenêtre montre chaque ligne qui va changer. Rien n'est modifié avant « Installer et vérifier ».
+
+L'agent écrit le certificat dans de nouveaux fichiers (`/etc/nginx/ssl` ou `/etc/apache2/ssl`, par exemple), change
+seulement les chemins affichés, teste la configuration, la recharge, puis vérifie sur chaque adresse que le site présente le
+nouveau certificat et répond toujours. Au moindre problème, il remet les fichiers d'origine, recharge et vérifie de nouveau.
+Si le service accepte la configuration mais ne sait pas se servir du certificat, le site peut être coupé deux ou trois
+secondes avant ce retour. L'agent ne refait pas d'essai seul. S'il est arrêté au milieu, il annule tout à son redémarrage.
+
+- **Sites partageant un certificat** : ils changent ensemble, et la fenêtre les affiche tous.
+- **Configuration modifiée depuis votre accord** : l'agent refuse et demande une nouvelle analyse. Il refuse aussi si des
+  modifications attendent un rechargement, pour ne pas les activer à votre place.
+- **« Remettre comme avant »**, dans « Déploiements », rend au site son ancien certificat, tant que ses fichiers existent.
+- **Ancien certificat Certbot** : une fois qu'aucun site ne l'utilise, Certmanager affiche la commande pour le supprimer. Il
+  ne la lance pas : la suppression est définitive, et un autre programme peut encore s'en servir.
+
+Certmanager ne touche pas à ce qu'il ne sait pas lire avec certitude, et l'écrit à côté du site : Nginx ou Apache dans Docker, Nginx
+Proxy Manager, chemins contenant une variable, macros, deux certificats à la fois (RSA et ECDSA), clé et certificat dans le
+même fichier, fichiers écrits par Ansible ou Plesk, plusieurs Nginx sur la machine. Pour ceux-là, suivez la partie 3.
+
+Le serveur central ne peut que renvoyer à l'agent la proposition que celui-ci a faite : il n'envoie ni commande, ni
+chemin, ni contenu de configuration. `allowed_paths` s'applique aussi à ces changements.
 
 ## Let's Encrypt avec Cloudflare
 
@@ -226,12 +256,12 @@ enregistré que si l'envoi réussit. L'historique n'est pas envoyé.
 Exemple en JSON :
 
 ```json
-{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.17.0"}
+{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.18.0"}
 ```
 
 Pour vos règles, utilisez `event`, qui ne change pas d'une version à l'autre, plutôt que le texte du message. Les plus utiles :
 `login.refused`, `login.success`, `totp.refused`, `totp.disabled`, `totp.reset`, `account.locked`, `password.changed`,
-`cert.key_exported`, `apikey.created`, `agent.token_created`, `agent.added`, `deploy.created`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
+`cert.key_exported`, `apikey.created`, `agent.token_created`, `agent.added`, `deploy.created`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
 complète est dans [siem_events.go](internal/server/siem_events.go). Selon l'événement s'ajoutent `user`, `srcip`,
 `certificate`, `server`, `source`, `role`, `account`, `api_key` et `reason`.
 
@@ -302,6 +332,7 @@ Les droits de chacun viennent de son groupe dans l'annuaire :
 | Voir les certificats, les serveurs et le journal, prendre un certificat sans sa clé | oui | oui | oui |
 | Demander, importer, renouveler, installer sur un serveur déjà relié | | oui | oui |
 | Exporter une clé privée, supprimer ou restaurer un certificat | | | oui |
+| Gérer un site déjà en service, le remettre comme avant | | | oui |
 | Relier, retirer ou mettre à jour un serveur, changer les réglages | | | oui |
 
 1. Dans l'annuaire, créez un groupe par rôle utile et un compte de lecture ordinaire. Seul celui des administrateurs est
@@ -546,6 +577,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Apache, HAProxy | environnement de test seulement |
 | IIS, Bureau à distance | pas encore testé en conditions réelles |
 | Nginx dans Docker | pas encore testé |
+| Gérer un site déjà en service | environnement de test seulement (Nginx sous Debian avec systemd, Apache sous Ubuntu), retour arrière et arrêt brutal compris ; pas encore testé sous Red Hat ni en IPv6 |
 | Serveur dans Docker | environnement de test seulement (x86-64) |
 | Reprise des données de la 1.7 dans la base | environnement de test seulement, sous Linux |
 | Alertes par e-mail | environnement de test seulement (STARTTLS, TLS) |
@@ -574,6 +606,7 @@ Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
 - Un seul serveur central, sans haute disponibilité. S'il s'arrête, les certificats installés continuent de fonctionner.
 - Une machine retirée garde les certificats déjà installés : révoquez-les auprès de l'autorité si elle est compromise.
 - Les anciens certificats ne sont pas supprimés du magasin Windows.
+- Un site déjà en service se gère en un clic avec Nginx et Apache sous Linux, pas encore avec IIS, HAProxy ou Docker.
 
 ## Compiler
 

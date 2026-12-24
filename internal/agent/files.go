@@ -1,13 +1,16 @@
 package agent
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -122,7 +125,7 @@ func snapshot(path string) (saved, error) {
 		s.link, err = os.Readlink(path)
 		return s, err
 	}
-	s.mode, s.own = st.Mode().Perm(), sameOwner(st)
+	s.mode, s.own = st.Mode().Perm(), sameOwner(st, path)
 	s.data, err = os.ReadFile(path)
 	return s, err
 }
@@ -152,6 +155,18 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		return "", err
 	}
 
+	site := &siteChange{}
+	if p["site_id"] != "" {
+		if site, err = c.prepareSite(ctx, d, m); err != nil {
+			return "", err
+		}
+		defer func() {
+			if site.mkdir != "" {
+				os.Remove(site.mkdir) // sans effet s'il contient les fichiers installés
+			}
+		}()
+	}
+
 	type file struct {
 		path   string
 		data   []byte
@@ -159,7 +174,7 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 	}
 	var files []file
 	add := func(param string, data []byte, secret bool) error {
-		if p[param] == "" {
+		if p[param] == "" || p["undo"] != "" { // un retour en arrière ne change que la configuration
 			return nil
 		}
 		path, err := c.checkPath(p[param])
@@ -194,13 +209,32 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		return "", err
 	}
 
+	// La configuration en dernier : elle ne désigne jamais un fichier qui n'existe pas encore.
+	for _, path := range slices.Sorted(maps.Keys(site.edits)) {
+		real, err := c.checkPath(path)
+		if err != nil {
+			return "", err
+		}
+		files = append(files, file{real, site.edits[path], false})
+	}
+
 	var undo []saved
+	var data [][]byte
 	for _, f := range files {
 		s, err := snapshot(f.path)
 		if err != nil {
 			return "", err
 		}
-		undo = append(undo, s)
+		if want, ok := site.reads[f.path]; ok && !bytes.Equal(want, s.data) {
+			return "", fmt.Errorf("%s vient d'être modifié par quelqu'un d'autre : rien n'a été changé", f.path)
+		}
+		undo, data = append(undo, s), append(data, f.data)
+	}
+	if len(site.edits) > 0 {
+		if err := c.writeJournal(d.Kind, undo, data); err != nil {
+			return "", err
+		}
+		defer os.Remove(c.journalPath())
 	}
 	env := []string{"CERT_NAME=" + b.Name, "CERT_FINGERPRINT=" + b.Fingerprint, "CERT_THUMBPRINT=" + pki.SHA1(m.Leaf),
 		"CERT_DOMAINS=" + strings.Join(b.Domains, ",")}
@@ -239,12 +273,18 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		err = verifyTLS(ctx, p["verify"], b.Fingerprint, b.Domains[0])
 	}
 	if err == nil {
+		err = recheck(ctx, site.probes, b.Fingerprint)
+	}
+	if err == nil {
 		msg := fmt.Sprintf("%d fichier(s) écrit(s)", len(files))
 		if reloaded {
 			msg += ", service rechargé"
 		}
 		if p["verify"] != "" {
 			msg += ", certificat vérifié sur " + p["verify"]
+		}
+		if len(site.probes) > 0 {
+			msg += ", site vérifié"
 		}
 		return msg, nil
 	}
@@ -254,12 +294,21 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 	defer cancel()
 	var bad []error
-	for _, s := range undo {
+	for i, s := range slices.Backward(undo) {
+		if _, conf := site.reads[s.path]; conf {
+			if cur, e := os.ReadFile(s.path); e == nil && !bytes.Equal(cur, s.data) && !bytes.Equal(cur, data[i]) {
+				bad = append(bad, fmt.Errorf("%s a été modifié entre-temps par quelqu'un d'autre", s.path))
+				continue
+			}
+		}
 		bad = append(bad, s.restore())
 	}
-	if reloaded {
+	if reloaded || len(site.edits) > 0 { // sinon la configuration remise paraîtrait modifiée depuis le dernier rechargement
 		_, e := run(rctx, hook.Reload, env...)
 		bad = append(bad, e)
+	}
+	if reloaded && len(site.probes) > 0 && site.old != "" {
+		bad = append(bad, recheck(rctx, site.probes, site.old))
 	}
 	if e := errors.Join(bad...); e != nil {
 		return "", fmt.Errorf("%w. ATTENTION, le retour à l'ancien certificat a aussi échoué : %v", err, e)

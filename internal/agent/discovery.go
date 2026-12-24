@@ -94,6 +94,8 @@ func (c *Config) scan(ctx context.Context) proto.Discovery {
 		out.Notes = append(out.Notes, err.Error())
 	}
 	f.probe(ctx, ls)
+	out.Sites, out.SiteNotes = c.webSites(ctx)
+	out.Certbot = certbotUse(ctx)
 	if ctx.Err() != nil {
 		out.Notes = append(out.Notes, "Analyse interrompue car trop longue : la liste est incomplète.")
 	}

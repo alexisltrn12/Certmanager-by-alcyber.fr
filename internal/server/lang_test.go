@@ -102,7 +102,7 @@ func serverTexts(t *testing.T) map[string]bool {
 		more, _ := filepath.Glob(p)
 		files = append(files, more...)
 	}
-	calls := []string{"bad", "event", "eventBy", "success", "New", "Errorf", "Sprintf", "append"}
+	calls := []string{"bad", "event", "eventBy", "success", "New", "Errorf", "Sprintf", "append", "fail"}
 	out := map[string]bool{}
 	add := func(n ast.Node) {
 		lit, ok := n.(*ast.BasicLit)

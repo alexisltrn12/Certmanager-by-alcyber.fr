@@ -48,6 +48,10 @@ type discoveryReport struct {
 	Request int         `json:"request"`
 	Certs   []foundCert `json:"certs"`
 	Notes   []string    `json:"notes"`
+
+	Sites     []foundSite     `json:"sites,omitempty"`
+	SiteNotes []string        `json:"siteNotes,omitempty"`
+	Certbot   []proto.Certbot `json:"certbot,omitempty"`
 }
 
 type networkTargets struct {
@@ -211,6 +215,7 @@ func (s *Server) agentDiscovery(a *Agent, r *http.Request) (any, error) {
 	for _, n := range in.Notes[:min(len(in.Notes), maxScanNotes)] {
 		rep.Notes = append(rep.Notes, clip(n, 1000))
 	}
+	rep.addSites(&in)
 	return nil, s.disco.update(func(d *discoveryData) {
 		if s.store.View().Agents[a.ID] != nil { // retiré entre-temps
 			d.Agents[a.ID] = rep
@@ -243,6 +248,10 @@ type sourceView struct {
 	Supported bool        `json:"supported"`
 	Certs     []foundView `json:"certs"`
 	Notes     []string    `json:"notes"`
+
+	Sites     []siteView      `json:"sites,omitempty"`
+	SiteNotes []string        `json:"siteNotes,omitempty"`
+	Certbot   []proto.Certbot `json:"certbot,omitempty"`
 }
 
 func (s *Server) discoveryView(db *DB) map[string]any {
@@ -281,6 +290,9 @@ func (s *Server) discoveryView(db *DB) map[string]any {
 		r := s.disco.data.Agents[id]
 		v := view(r)
 		v.Agent, v.Supported = id, canDiscover(a.Version)
+		if r != nil {
+			v.Sites, v.SiteNotes, v.Certbot = sitesView(db, id, r), r.SiteNotes, r.Certbot
+		}
 		// Une machine éteinte ne doit pas laisser l'analyse « en cours » indéfiniment.
 		v.Pending = v.Supported && time.Since(a.LastSeen) < onlineFor && (r == nil || r.Request != 1+s.disco.data.Requests[id])
 		agents = append(agents, v)

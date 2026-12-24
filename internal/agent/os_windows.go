@@ -22,7 +22,7 @@ import (
 var psScript string
 
 // Les droits viennent du dossier parent (héritage des ACL).
-func sameOwner(os.FileInfo) func(*os.File) error { return nil }
+func sameOwner(os.FileInfo, string) func(*os.File) error { return nil }
 
 func ownerFunc(owner, group string) (func(*os.File) error, error) {
 	if owner != "" || group != "" {

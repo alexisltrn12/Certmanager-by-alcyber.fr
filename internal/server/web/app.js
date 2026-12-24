@@ -480,6 +480,7 @@ function agentCard(a) {
     deps.length > 0 && h("ul", { class: "held" }, deps.map((d) => h("li", null, icon(statusIcon[d.status], statusText[d.status][0]),
       h("span", { title: statusText[d.status][1] }, `${S.certs.find((c) => c.id === d.certId)?.name}, ${kinds[d.kind][0]}`)))),
     updateNote(a),
+    a.sites > 0 && h("p", null, h("a", { href: "#discovery" }, plural(a.sites, T`site web peut être géré par Certmanager`, T`sites web peuvent être gérés par Certmanager`))),
     isAdmin() && h("div", { class: "foot" }, updateButton(a), h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
 }
 function pageAgents() {
@@ -598,11 +599,78 @@ function foundRows(list) {
       h("span", { class: "when " + cls }, txt, h("small", null, fmtDate(c.notAfter))));
   });
 }
-function foundSection(title, src, emptyText, action) {
+
+// ---- Gérer un site existant ----
+const siteKinds = { nginx: "Nginx", apache: "Apache" };
+const siteTitle = (x) => x.names[0] || x.cert;
+// Même règle que les navigateurs : *.exemple.fr couvre un seul niveau.
+const covered = (c, name) => c.domains.some((d) => d === name || d.startsWith("*.") && !name.startsWith("*.") && name.split(".").slice(1).join(".") === d.slice(2));
+function siteRow(a, x) {
+  const dep = S.deployments.find((d) => d.id === x.deployId), stuck = dep?.status === "failed" && !dep.appliedId;
+  const [cls, txt] = dep && !stuck ? statusText[dep.status] : [x.current ? foundState(x.current)[0] : "muted", ""];
+  const where = `${siteKinds[x.kind]}, ${[...new Set(x.listen.map((l) => l.replace(/^.*:/, "")))].map((p) => T`port ${p}`).join(", ")}`;
+  return h("li", null, tile(dep && !stuck ? statusIcon[dep.status] : "network", cls),
+    h("div", { class: "grow" }, h("b", null, x.names.join(", ") || x.cert),
+      h("p", null, x.current ? `${where}. ${T`Émetteur : ${x.current.selfSigned ? T`Autosigné` : x.current.issuerCn}, expire le ${fmtDate(x.current.notAfter)}`}` : where),
+      stuck && h("p", { class: "notice" }, capital(fromServer(dep.message))),
+      !dep && x.problem && h("p", { class: "muted" }, T`À gérer à la main : ${fromServer(x.problem)}`)),
+    dep && !stuck ? h("span", { class: "pill " + cls }, dep.status === "ok" ? T`Géré par Certmanager` : txt)
+      : x.id && isAdmin() && h("button", { class: "btn main", onclick: () => dlgSite(a, x) }, T`Gérer ce site`));
+}
+function sitesSection(a, src) {
+  if (!src.sites?.length && !src.siteNotes?.length) return null;
+  return h("div", { class: "sheet sites" }, h("h3", null, T`Sites web`),
+    src.sites?.length > 0 && h("ul", { class: "list" }, src.sites.map((x) => siteRow(a, x))),
+    src.siteNotes?.map((n) => h("p", { class: "muted" }, fromServer(n))));
+}
+function dlgSite(a, x) {
+  const usable = S.issuers.filter((i) => !i.staging), test = S.issuers.filter((i) => i.staging).map((i) => i.name);
+  const mine = S.certs.filter((c) => c.current && daysLeft(c) > 0 && !test.includes(c.issuer) && x.names.every((n) => covered(c, n)))
+    .sort((p, q) => !!q.renewAt - !!p.renewAt || p.domains.length - q.domains.length);
+  const opts = [...mine.map((c) => ["c:" + c.id, T`Déjà dans Certmanager : ${c.name}`]), ...usable.map((i) => ["i:" + i.name, T`Nouveau certificat, demandé à ${i.name}`])];
+  const files = [...new Set((x.edits || []).map((e) => e.file))];
+  const about = h("div", { class: "stack" },
+    h("dl", null, h("dt", null, T`Site`), h("dd", null, x.names.join(", ")),
+      h("dt", null, T`Serveur`), h("dd", null, `${a.name}, ${siteKinds[x.kind]}`),
+      h("dt", null, T`Certificat actuel`), h("dd", null, T`${x.current.issuerCn}, jusqu'au ${fmtDate(x.current.notAfter)}`)),
+    x.extra?.length > 0 && h("p", { class: "notice" }, T`Le certificat actuel ne couvre pas ${x.extra.join(", ")}, pourtant dans la configuration. Le nouveau ne le couvrira pas non plus.`));
+  const plan = h("div", { class: "stack section" }, h("h3", null, T`Ce qui va changer`),
+    files.map((f) => h("div", null, h("p", null, f), h("pre", { class: "diff" }, x.edits.filter((e) => e.file === f).map((e) => [
+      h("span", { class: "del" }, `${e.line} - ${e.before}\n`), h("span", { class: "ins" }, `${e.line} + ${e.after}\n`)])))),
+    h("p", { class: "muted" }, T`Rien d'autre n'est modifié dans la configuration. L'ancien certificat reste sur la machine.`),
+    h("p", { class: "muted" }, T`L'agent teste la configuration, la recharge, puis vérifie que le site répond avec le nouveau certificat. Au moindre problème, il remet tout comme avant et vous prévient.`));
+  if (!opts.length) {
+    openDialog(T`Gérer ${siteTitle(x)}`, about, h("div", { class: "stack section" }, h("p", null, T`Il manque un certificat pour ce site : ajoutez d'abord une source, ou importez-en un qui couvre ces noms.`),
+      h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgCloudflare(); } }, T`Ajouter Cloudflare`))));
+    return;
+  }
+  const d = openDialog(T`Gérer ${siteTitle(x)}`, about, form([select(T`Certificat à installer`, "source", opts), plan], T`Installer et vérifier`, async (f) => {
+    const v = f.get("source");
+    await api("POST", "/api/sites/manage", { agentId: a.id, siteId: x.id, [v.startsWith("c:") ? "certId" : "issuer"]: v.slice(2) });
+    d.close(); location.hash = "#deploiements"; toast(T`Installation dès que le certificat est prêt, en général en quelques minutes`); await refresh();
+  }));
+}
+// Une fois le site géré, l'ancien certificat de Certbot ne sert plus. Sa suppression ne s'annule pas : elle reste à lancer sur la machine.
+const lineage = (d) => d.params.old_cert?.match(/^\/etc\/letsencrypt\/live\/([^/]+)\//)?.[1];
+function dlgCertbot(d) {
+  const name = lineage(d), a = S.agents.find((x) => x.id === d.agentId), info = S.discovery?.agents.find((x) => x.agent === d.agentId);
+  const c = info?.certbot?.find((x) => x.name === name);
+  openDialog(T`Ancien certificat Certbot`, h("div", { class: "stack" },
+    !c ? h("p", null, T`Certbot ne suit plus ${name} sur ${a.name}, selon la dernière analyse. Il n'y a rien à faire.`)
+      : c.usedBy.length ? [h("p", null, T`Ne supprimez pas encore ${name} : ces fichiers de ${a.name} s'en servent toujours.`), h("ul", { class: "list" }, c.usedBy.map((u) => h("li", null, u))),
+        h("p", { class: "muted" }, T`Relancez l'analyse après les avoir changés.`)]
+      : [h("p", null, T`Dans la configuration de ${a.name}, plus rien n'utilise ${name}. Tant qu'il existe, Certbot continue de le renouveler pour rien.`),
+        h("p", { class: "notice" }, T`Cette suppression ne s'annule pas, et « Remettre comme avant » ne sera plus possible. Attendez quelques jours, et vérifiez qu'un conteneur Docker ou un autre programme ne s'en sert pas.`),
+        h("h3", null, T`À coller dans le terminal de la machine`), copyBlock(`sudo certbot delete --cert-name ${/^[\w.-]+$/.test(name) ? name : `'${name.replaceAll("'", "'\\''")}'`}`),
+        h("p", { class: "muted" }, T`Ne désinstallez pas Certbot : la configuration du site peut encore utiliser ses réglages TLS.`)]));
+}
+
+function foundSection(title, src, emptyText, action, before) {
   const list = src.certs.filter(foundFilters[foundFilter][1]);
   const when = src.pending ? T`Analyse en cours…` : src.at ? T`Analysé le ${fmtTime(src.at)}` : "";
   return h("section", { class: "found" },
     h("div", { class: "head" }, h("div", null, h("h2", null, title), when && h("p", null, when)), action),
+    before,
     h("div", { class: "sheet" }, list.length ? foundRows(list)
       : h("p", { class: "none" }, emptyText || (src.certs.length ? T`Aucun certificat ne correspond à ce filtre.` : src.at ? T`Aucun certificat trouvé.` : T`Le résultat arrive d'ici quelques minutes.`))),
     src.notes?.length > 0 && h("details", { class: "notes" }, h("summary", null, plural(src.notes.length, T`remarque`, T`remarques`)),
@@ -631,7 +699,7 @@ function pageDiscovery() {
     agents.map((x) => {
       const a = agent(x);
       const old = !x.supported && T`L'agent ${a.version} ne sait pas encore analyser cette machine. Mettez-le à jour en version 1.2.0 ou plus récente.`;
-      return foundSection(a.name, x, old || (!x.at && !a.online && T`Cette machine n'est pas connectée.`));
+      return foundSection(a.name, x, old || (!x.at && !a.online && T`Cette machine n'est pas connectée.`), null, sitesSection(a, x));
     }),
     D.scan && foundSection(T`Réseau`, D.network),
   ];
@@ -659,7 +727,7 @@ const statusText = { pending: ["soon", T`En attente`], ok: ["good", T`Installé`
 function deployItem(d, withCert = true) {
   const a = S.agents.find((x) => x.id === d.agentId), c = S.certs.find((x) => x.id === d.certId);
   const [cls, txt] = statusText[d.status];
-  const p = d.params, where = p.site ? T`site ${p.site}` : p.cert_path || p.combined_path || p.p12_path || "";
+  const p = d.params, where = p.site || p.site_name ? T`site ${p.site || p.site_name}` : p.cert_path || p.combined_path || p.p12_path || "";
   return h("li", null,
     withCert && tile(statusIcon[d.status], cls),
     h("div", { class: "grow" }, h("div", { class: "route" }, withCert && [h("b", null, c?.name), icon("arrow")], h("b", null, a?.name)),
@@ -667,7 +735,11 @@ function deployItem(d, withCert = true) {
       d.message && h("p", { class: d.status === "failed" ? "notice" : "" }, capital(fromServer(d.message)))),
     h("span", { class: "pill " + cls }, txt),
     canOperate() && h("div", { class: "actions" },
-      h("button", { class: "btn", type: "button", onclick: async () => { try { await api("POST", `/api/deployments/${d.id}/redeploy`); toast(T`Réinstallation au prochain passage de l'agent`); await refresh(); } catch (x) { toast(x.message); } } }, T`Réinstaller`),
+      withCert && lineage(d) && d.appliedId && !p.undo && isAdmin() && h("button", { class: "btn", type: "button", onclick: async () => {
+        try { S = await api("GET", "/api/state?discovery"); dlgCertbot(d); } catch (x) { toast(x.message); }
+      } }, T`Ancien certificat Certbot`),
+      withCert && p.site_id && d.appliedId && !p.undo && isAdmin() && h("button", { class: "btn", type: "button", onclick: () => confirmDialog(T`Remettre comme avant`, T`Le site ${p.site_name} reprendra son ancien certificat, et Certmanager ne le gérera plus. Vérifiez que l'ancien certificat est encore renouvelé.`, T`Remettre comme avant`, async () => { await api("POST", `/api/deployments/${d.id}/undo`); toast(T`Retour en arrière au prochain passage de l'agent (moins d'une minute)`); await refresh(); }) }, T`Remettre comme avant`),
+      !p.undo && (!p.site_id || d.appliedId || isAdmin()) && h("button", { class: "btn", type: "button", onclick: async () => { try { await api("POST", `/api/deployments/${d.id}/redeploy`); toast(T`Réinstallation au prochain passage de l'agent`); await refresh(); } catch (x) { toast(x.message); } } }, T`Réinstaller`),
       withCert && h("button", { class: "btn danger", type: "button", onclick: () => confirmDialog(T`Retirer le déploiement`, T`L'agent n'installera plus les prochaines versions. Le certificat en place n'est pas supprimé.`, T`Retirer`, async () => { await api("DELETE", `/api/deployments/${d.id}`); toast(T`Déploiement retiré`); await refresh(); }) }, T`Retirer`)));
 }
 function pageDeploy() {

@@ -1,7 +1,7 @@
 // Package proto décrit les messages échangés entre l'agent et le serveur.
 package proto
 
-const AgentVersion = "1.17.0"
+const AgentVersion = "1.18.0"
 
 type EnrollRequest struct {
 	Token   string `json:"token"`
@@ -45,6 +45,7 @@ type UpdateFailure struct {
 const (
 	MaxFound  = 500
 	MaxPlaces = 30
+	MaxSites  = 200
 )
 
 // Discovery liste les certificats présents sur la machine. Aucune clé privée n'est transmise.
@@ -52,6 +53,45 @@ type Discovery struct {
 	Request int         `json:"request"`
 	Certs   []FoundCert `json:"certs"`
 	Notes   []string    `json:"notes"`
+
+	Sites     []Site    `json:"sites,omitempty"`
+	SiteNotes []string  `json:"siteNotes,omitempty"` // pourquoi un service web n'a pas pu être lu
+	Certbot   []Certbot `json:"certbot,omitempty"`
+}
+
+// Site est un certificat servi par Nginx ou Apache, avec le changement exact que l'agent propose.
+// Le serveur ne peut que renvoyer cette proposition : l'agent la recalcule et refuse si elle a changé.
+type Site struct {
+	ID      string   `json:"id"` // vide si l'agent ne propose rien ; Problem dit alors pourquoi
+	Kind    string   `json:"kind"`
+	Problem string   `json:"problem,omitempty"`
+	Names   []string `json:"names"`           // noms que le nouveau certificat doit couvrir
+	Extra   []string `json:"extra,omitempty"` // noms du site que le certificat actuel ne couvre pas
+	Listen  []string `json:"listen"`
+	DER     []byte   `json:"der,omitempty"`
+	KeyType string   `json:"keyType,omitempty"`
+
+	Cert     string `json:"cert"` // fichiers actuels
+	Key      string `json:"key"`
+	Chain    string `json:"chain,omitempty"`
+	NewCert  string `json:"newCert,omitempty"`
+	NewKey   string `json:"newKey,omitempty"`
+	NewChain string `json:"newChain,omitempty"`
+	Edits    []Edit `json:"edits,omitempty"`
+}
+
+// Edit est une ligne de configuration à changer.
+type Edit struct {
+	File   string `json:"file"`
+	Line   int    `json:"line"`
+	Before string `json:"before"`
+	After  string `json:"after"`
+}
+
+// Certbot est un certificat suivi par Certbot sur la machine, avec les fichiers qui l'utilisent encore.
+type Certbot struct {
+	Name   string   `json:"name"`
+	UsedBy []string `json:"usedBy"`
 }
 
 type FoundCert struct {

@@ -389,5 +389,11 @@ func (s *Server) ldapDelete(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	s.dropLDAPSessions()
 	s.event("warn", "Connexion par annuaire désactivée par %s", who)
+	// Plus rien ne dirait si leurs propriétaires sont encore administrateurs.
+	for _, k := range s.store.View().APIKeys {
+		if k.Account != "" {
+			s.dropOwnerKeys(k.Account, k.Login)
+		}
+	}
 	return nil, nil
 }

@@ -123,6 +123,8 @@ func (s *Server) api() []action {
 		{"DELETE /api/ldap", roleAdmin, s.ldapDelete},
 		{"DELETE /api/accounts/{id}", roleAdmin, s.accountReset},
 		{"POST /api/discovery/network", roleAdmin, s.discoveryNetwork},
+		{"POST /api/keys", roleAdmin, s.keyCreate},
+		{"DELETE /api/keys/{id}", roleAdmin, s.keyDelete},
 	}
 }
 
@@ -140,6 +142,10 @@ func (s *Server) routes() http.Handler {
 
 	for _, a := range s.api() {
 		mux.HandleFunc(a.pattern, reply(s.csrf(s.allow(a.min, a.h))))
+	}
+
+	for _, m := range []string{"POST", "GET", "DELETE"} { // les deux derniers sont refusés par le protocole, avec le bon code
+		mux.Handle(m+" "+mcpPath, s.mcpHandler())
 	}
 
 	mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
@@ -170,6 +176,8 @@ type session struct {
 	login   string
 	role    role
 	enroll  bool // la double authentification exigée reste à activer : rien d'autre n'est permis
+	// Clé API d'une IA. Ces sessions ne vivent que le temps d'une demande.
+	keyID, keyName string
 	// Secret TOTP proposé à cette session, en attente d'un premier code.
 	setup    []byte
 	setupExp time.Time
@@ -182,6 +190,9 @@ type auth struct {
 	sessions map[string]session
 	failures map[string][]time.Time
 	slots    chan struct{} // limite le calcul simultané des empreintes de mots de passe
+	started  time.Time
+	owners   map[string]time.Time   // dernière confirmation par l'annuaire des comptes ayant des clés API
+	actions  map[string][]time.Time // actions récentes, par clé API
 }
 
 const (
@@ -192,7 +203,8 @@ const (
 )
 
 func newAuth() *auth {
-	return &auth{sessions: map[string]session{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2)}
+	return &auth{sessions: map[string]session{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2),
+		started: time.Now(), owners: map[string]time.Time{}, actions: map[string][]time.Time{}}
 }
 
 func clientIP(r *http.Request) string { h, _, _ := net.SplitHostPort(r.RemoteAddr); return h }
@@ -298,6 +310,9 @@ func (s *Server) mustChange(r *http.Request) bool {
 }
 
 func (s *Server) session(r *http.Request) (session, bool) {
+	if x, ok := r.Context().Value(sessionKey{}).(session); ok { // posée par withKey seulement
+		return x, true
+	}
 	c, err := r.Cookie(cookieName)
 	if err != nil {
 		return session{}, false
@@ -310,7 +325,11 @@ func (s *Server) session(r *http.Request) (session, bool) {
 
 // who nomme l'auteur d'une action dans le journal.
 func (s *Server) who(r *http.Request) string {
-	if x, _ := s.session(r); !x.local() {
+	x, _ := s.session(r)
+	if x.keyID != "" {
+		return fmt.Sprintf("la clé API %q", x.keyName)
+	}
+	if !x.local() {
 		return x.login
 	}
 	return "l'administrateur local"
@@ -321,6 +340,9 @@ func (s *Server) confirm(r *http.Request, pw string) error {
 	x, ok := s.session(r)
 	if !ok {
 		return httpError{401, "connectez-vous"}
+	}
+	if x.keyID != "" { // une IA n'a pas de mot de passe à confirmer
+		return errRole
 	}
 	if x.local() {
 		return s.verifyPassword(r, pw)
@@ -617,6 +639,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["alerts"], out["webhook"], out["alertDays"] = s.alertsConfigured(), s.cfg.Alerts.WebhookURL != "", s.alertDays()
 		out["mail"], out["mailTexts"] = s.mailView(), s.mailTextsView()
 		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
+		out["keys"] = keysView(db)
 		if s.cfg.CheckUpdates {
 			out["update"] = s.update.view(time.Now())
 		}

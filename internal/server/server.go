@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"certmanager/internal/pki"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const (
@@ -50,6 +52,7 @@ type Server struct {
 	auth       *auth
 	tls        *tlsManager
 	update     *updateCheck
+	mcpSchemas *mcp.SchemaCache
 	wg         sync.WaitGroup
 	ctx        context.Context
 }
@@ -60,7 +63,7 @@ func New(cfg *Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, store: st, disco: openDiscovery(st.conn), issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
-		auth: newAuth(), update: newUpdateCheck(), ctx: context.Background()}
+		auth: newAuth(), update: newUpdateCheck(), mcpSchemas: mcp.NewSchemaCache(), ctx: context.Background()}
 	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
 		return nil, err
 	}

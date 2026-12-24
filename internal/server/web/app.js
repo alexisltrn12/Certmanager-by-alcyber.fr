@@ -948,6 +948,47 @@ function accountsSection() {
   ];
 }
 
+// ---- Accès pour une IA (MCP) ----
+const mcpURL = () => location.origin + "/mcp";
+const KEY_ROLES = { reader: T`Lecture seule : tout consulter, sans rien changer`, operator: T`Opérateur : aussi demander, renouveler et relancer une installation`, admin: T`Administrateur : aussi la corbeille et la mise à jour des agents` };
+function dlgKey() {
+  const d = openDialog(T`Créer une clé API`, form([
+    field(T`Nom de la clé`, "name", { required: true, maxlength: 60, placeholder: T`Claude d'Alexis` }, T`Il apparaît dans le journal à chaque action. Utilisez une clé par personne ou par IA.`),
+    select(T`Droits`, "role", ["admin", "operator", "reader"].map((r) => [r, KEY_ROLES[r]])),
+    select(T`Durée`, "days", [["30", T`30 jours`], ["90", T`90 jours`], ["365", T`1 an`]]),
+    h("p", { class: "notice" }, T`Les noms de vos serveurs et de vos domaines, et les messages du journal, seront envoyés au fournisseur de l'IA. Les clés privées et les mots de passe ne sortent jamais par cet accès.`),
+    confirmField(),
+  ], T`Créer la clé`, async (f) => {
+    const r = await api("POST", "/api/keys", { name: f.get("name"), role: f.get("role"), days: Number(f.get("days")), confirm: f.get("confirm") });
+    d.close(); await refresh(); dlgKeyReady(r.key);
+  }));
+}
+function dlgKeyReady(key) {
+  openDialog(T`Clé API créée`, h("div", { class: "stack" },
+    h("p", { class: "notice" }, T`Copiez cette clé maintenant : elle ne sera plus jamais affichée. Qui la possède a ses droits sur Certmanager.`),
+    copyBlock(key),
+    h("h3", null, T`Avec Claude Code`),
+    h("p", null, T`Sur l'ordinateur où Claude Code est installé :`),
+    copyBlock(`claude mcp add --transport http --scope user certmanager ${mcpURL()} --header "Authorization: Bearer ${key}"`),
+    h("h3", null, T`Avec une autre IA`),
+    h("p", null, T`Ajoutez un serveur MCP de type « Streamable HTTP » avec cette adresse et cet en-tête :`),
+    copyBlock(`${mcpURL()}\nAuthorization: Bearer ${key}`),
+    h("p", { class: "muted" }, T`L'IA doit pouvoir joindre cette adresse. N'ouvrez pas Certmanager sur Internet pour cela.`)));
+}
+function keysSection() {
+  const state = (k) => new Date(k.expiresAt) < new Date(S.now) ? T`Expirée depuis le ${fmtDate(k.expiresAt)}` : T`Valable jusqu'au ${fmtDate(k.expiresAt)}`;
+  const never = (k) => new Date(k.lastUsed).getFullYear() < 2000;
+  return [
+    h("p", null, T`Une IA qui prend en charge MCP, comme Claude Code, peut consulter Certmanager et agir avec les droits de sa clé. Cet accès est fermé tant qu'aucune clé n'existe.`),
+    S.keys.length > 0 && h("ul", { class: "list" }, S.keys.map((k) => h("li", null,
+      h("div", { class: "grow" }, h("b", null, k.name),
+        h("p", null, `${ROLES[k.role]}. ${state(k)}.`),
+        h("p", null, T`Créée par ${k.login || T`Administrateur local`}.` + " " + (never(k) ? T`Jamais utilisée.` : T`Dernière utilisation le ${fmtTime(k.lastUsed)} depuis ${k.lastIp}.`))),
+      h("div", { class: "actions" }, h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la clé API`, T`L'IA qui utilise ${k.name} perdra aussitôt l'accès à Certmanager.`, T`Supprimer`, async () => { await api("DELETE", `/api/keys/${k.id}`); toast(T`Clé API supprimée`); await refresh(); }) }, T`Supprimer`))))),
+    h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgKey }, icon("plus"), T`Créer une clé API`)),
+  ];
+}
+
 // ---- Journal et réglages ----
 let logFilter = "all";
 function pageLog() {
@@ -1065,6 +1106,7 @@ function pageSettings() {
           h("button", { class: S.pfxDefault ? "btn" : "btn main", onclick: dlgPfxPassword }, S.pfxDefault ? T`Changer le mot de passe PFX` : T`Définir le mot de passe PFX`),
           S.pfxDefault && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer le mot de passe PFX par défaut`, T`Il faudra en saisir un à chaque export. Les fichiers déjà exportés gardent le leur.`, T`Supprimer`, async () => { await api("DELETE", "/api/pfx-password"); toast(T`Mot de passe PFX supprimé`); await refresh(); }) }, T`Supprimer`))),
       card("phone", T`Double authentification (TOTP)`, "", !!S.totp, totpSection()),
+      card("key", T`Accès pour une IA (MCP)`, "wide", S.keys.some((k) => new Date(k.expiresAt) > new Date(S.now)), keysSection()),
       card("key", T`Mot de passe administrateur local`, "wide", null, pw)),
   ];
 }

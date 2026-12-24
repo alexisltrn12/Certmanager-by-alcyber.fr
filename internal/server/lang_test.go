@@ -90,7 +90,7 @@ func messageKey(s string) string {
 var notShown = []string{
 	"clé maîtresse", "base %s illisible", "agent non enrôlé", "agent.json", "le serveur a répondu", "l'empreinte ne correspond pas",
 	"--server doit", "cet agent est déjà enrôlé", "SSL Discovery : ", "Certmanager", "la source %q existe à la fois",
-	"agent inconnu ou révoqué", "agent révoqué", "nom ou système invalide", "code d'enrôlement invalide", "un serveur nommé",
+	"agent inconnu ou révoqué", "trop d'actions avec cette clé API", "agent révoqué", "nom ou système invalide", "code d'enrôlement invalide", "un serveur nommé",
 	"redémarrage pour changer de version", "M%d", "bytes ", "curl", "linux", "-----",
 }
 
@@ -115,7 +115,7 @@ func serverTexts(t *testing.T) map[string]bool {
 		}
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" { // messages de démarrage, en console
+		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" || f == "mcp.go" { // messages de démarrage, en console, ou réponses aux IA
 			continue
 		}
 		tree, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)

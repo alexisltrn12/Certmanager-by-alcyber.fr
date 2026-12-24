@@ -141,7 +141,8 @@ type DB struct {
 	MailTexts    *MailTexts              `json:"mailTexts,omitempty"`
 	LDAP         *LDAPSettings           `json:"ldap,omitempty"`
 	TOTP         *TOTPSettings           `json:"totp,omitempty"`
-	Accounts     map[string]*Account     `json:"accounts,omitempty"`   // comptes de l'annuaire, par identifiant stable
+	Accounts     map[string]*Account     `json:"accounts,omitempty"` // comptes de l'annuaire, par identifiant stable
+	APIKeys      []APIKey                `json:"apiKeys,omitempty"`
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }
 

@@ -149,14 +149,19 @@ func (s *Server) watchAccounts(ctx context.Context) {
 	}
 }
 
-// recheckAccounts relit dans l'annuaire les groupes des comptes connectés. Un compte retiré ou désactivé
+// recheckAccounts relit dans l'annuaire les groupes des comptes connectés ou ayant une clé API. Un compte retiré ou désactivé
 // est déconnecté. Si l'annuaire est en panne, rien ne change : les sessions gardent leur durée limitée.
 func (s *Server) recheckAccounts() {
-	logins := map[string]string{}
+	logins, open := map[string]string{}, map[string]bool{}
+	for _, k := range s.store.View().APIKeys {
+		if k.Account != "" {
+			logins[k.Account] = k.Login
+		}
+	}
 	s.auth.mu.Lock()
 	for _, x := range s.auth.sessions {
 		if !x.local() && time.Now().Before(x.exp) {
-			logins[x.account] = x.login
+			logins[x.account], open[x.account] = x.login, true
 		}
 	}
 	s.auth.mu.Unlock()
@@ -180,12 +185,20 @@ func (s *Server) recheckAccounts() {
 		switch {
 		case errors.Is(err, errRefused) || err == nil && u.id != id:
 			s.dropSessions(func(x session) bool { return x.account == id })
-			s.event("warn", "%s n'a plus accès dans l'annuaire : session fermée", login)
+			if open[id] {
+				s.event("warn", "%s n'a plus accès dans l'annuaire : session fermée", login)
+			}
+			s.dropOwnerKeys(id, login)
 		case err != nil:
 			log.Printf("annuaire : droits non relus : %v", err)
 			return
 		default:
 			s.setRole(u)
+			if u.role < roleAdmin { // seul un administrateur peut avoir des clés API
+				s.dropOwnerKeys(id, login)
+			} else {
+				s.auth.sawOwner(id)
+			}
 		}
 	}
 }

@@ -250,6 +250,46 @@ sudo certserver reset-password    # crée un mot de passe pour « admin », écr
 
 Le service est arrêté quelques secondes, puis relancé. Si vous avez tout perdu, lancez les deux commandes.
 
+## Interroger Certmanager avec une IA (MCP)
+
+Une IA qui prend en charge [MCP](https://modelcontextprotocol.io), comme Claude Code, peut répondre à des questions comme
+« Quels certificats expirent ce mois-ci ? » ou « Pourquoi l'installation sur SRV-WEB a-t-elle échoué ? ». Cet accès est
+fermé tant qu'aucune clé API n'existe.
+
+1. Dans « Réglages », « Accès pour une IA (MCP) », cliquez sur « Créer une clé API ». Choisissez ses droits et sa durée
+   (un an au plus). Votre mot de passe est redemandé. La clé ne s'affiche qu'une fois.
+2. Sur l'ordinateur où se trouve l'IA, lancez la commande affichée. Pour Claude Code :
+
+   ```sh
+   claude mcp add --transport http --scope user certmanager https://votre-serveur/mcp --header "Authorization: Bearer cmk_…"
+   ```
+
+   Pour une autre IA : un serveur MCP « Streamable HTTP » à la même adresse, avec le même en-tête.
+
+| | Lecture seule | Opérateur | Administrateur |
+|---|---|---|---|
+| Certificats, serveurs, installations, journal, SSL Discovery, sources | oui | oui | oui |
+| Demander ou renouveler un certificat, relancer une installation ou SSL Discovery, régler le renouvellement | | oui | oui |
+| Corbeille (mettre, voir, restaurer), mise à jour des agents | | | oui |
+
+**Jamais accessible à une IA**, même avec une clé administrateur : les clés privées, les mots de passe et les jetons, les
+réglages, l'ajout ou le retrait de serveurs, les suppressions définitives, et la création d'installations. Cette dernière
+choisit où un agent écrit une clé privée : un texte piégé lu par l'IA pourrait la faire déposer dans un dossier public.
+
+- **Ce qui sort de chez vous** : les noms de vos serveurs et de vos domaines, les chemins des fichiers et les messages du
+  journal sont envoyés au fournisseur de l'IA. En entreprise, faites-le valider, ou utilisez une IA hébergée chez vous.
+- **Confirmation** : l'IA reçoit la consigne de demander votre accord avant chaque action, mais Certmanager ne peut pas
+  vérifier qu'elle le fait. Pour être sûr que rien ne change, créez une clé en lecture seule.
+- **Limites** : 20 actions par heure et par clé, et pas de renouvellement d'un certificat obtenu depuis moins de 24 heures.
+- **Journal** : chaque action y est notée avec le nom de la clé et l'adresse, comme la première utilisation depuis une
+  nouvelle adresse. Les simples lectures ne le sont pas une par une.
+- **Compte de l'annuaire** : ses clés sont supprimées dans les cinq minutes s'il n'est plus administrateur, et refusées
+  si l'annuaire ne répond plus depuis 8 heures.
+- **Réseau** : l'IA doit pouvoir joindre le serveur. N'ouvrez pas Certmanager sur Internet pour cela. Si son certificat vient
+  d'une autorité interne, l'ordinateur de l'IA doit la reconnaître (pour Claude Code, variable `NODE_EXTRA_CA_CERTS`).
+
+Revenir à une version antérieure à la 1.15 supprime les clés API.
+
 ## Exporter un certificat
 
 Ouvrez le certificat, puis « Exporter » : PFX, ZIP (certificat, chaîne et clé séparés), PEM en un seul fichier, ou
@@ -427,6 +467,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Mise à jour des agents sous Windows | pas encore testée sur une vraie machine |
 | Double authentification (TOTP) | environnement de test seulement |
 | Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |
+| Accès pour une IA (MCP) | environnement de test seulement |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).

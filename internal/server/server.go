@@ -113,9 +113,10 @@ func (s *Server) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.ctx = ctx
-	s.wg.Add(2)
+	s.wg.Add(3)
 	go func() { defer s.wg.Done(); s.notifier(ctx) }()
 	go func() { defer s.wg.Done(); s.scheduler(ctx) }()
+	go func() { defer s.wg.Done(); s.watchAccounts(ctx) }()
 
 	if s.cfg.CheckUpdates {
 		s.wg.Add(1)

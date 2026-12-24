@@ -202,25 +202,46 @@ Un réglage fait dans l'interface remplace celui de `alerts` dans `server.json`,
 
 ## Connexion par annuaire (Active Directory, LDAP)
 
-1. Dans l'annuaire, créez un groupe réservé aux administrateurs de Certmanager et un compte de lecture ordinaire.
+Les droits de chacun viennent de son groupe dans l'annuaire :
+
+| | Lecture seule | Opérateur | Administrateur |
+|---|---|---|---|
+| Voir les certificats, les serveurs et le journal, prendre un certificat sans sa clé | oui | oui | oui |
+| Demander, importer, renouveler, installer sur un serveur déjà relié | | oui | oui |
+| Exporter une clé privée, supprimer ou restaurer un certificat | | | oui |
+| Relier, retirer ou mettre à jour un serveur, changer les réglages | | | oui |
+
+1. Dans l'annuaire, créez un groupe par rôle utile et un compte de lecture ordinaire. Seul celui des administrateurs est
+   obligatoire.
 2. Dans « Réglages », cliquez sur « Relier un annuaire ». Utilisez LDAPS (636) ou STARTTLS (389), avec le nom inscrit
    dans le certificat du contrôleur de domaine. S'il vient d'une autorité interne, collez le certificat de celle-ci.
-3. Les membres du groupe se connectent avec leur identifiant habituel. Avec Active Directory, les groupes imbriqués
-   sont suivis, mais pas le groupe principal des comptes (« Utilisateurs du domaine »).
+3. Les membres de ces groupes se connectent avec leur identifiant habituel. Avec Active Directory, les groupes imbriqués
+   sont suivis, mais pas le groupe principal des comptes (« Utilisateurs du domaine »). Dans plusieurs groupes à la fois,
+   le rôle le plus fort l'emporte.
 
-Chaque membre a tous les droits, export des clés privées compris. Un membre retiré du groupe garde sa session ouverte
-8 heures au plus. Le compte administrateur local reste utilisable, même si l'annuaire est en panne :
-son identifiant est `admin`. Un compte de l'annuaire qui porte ce nom ne peut donc pas se connecter.
+Les groupes des comptes connectés sont relus toutes les cinq minutes, et à chaque action qui redemande le mot de passe :
+un compte retiré ou désactivé est déconnecté. Si l'annuaire est en panne, une session ouverte garde ses droits, 8 heures
+au plus. Le compte administrateur local reste utilisable dans tous les cas : son identifiant est `admin`. Un compte de
+l'annuaire qui porte ce nom ne peut donc pas se connecter.
 
-Ces comptes ne passent pas par la double authentification de Certmanager, décrite ci-dessous.
+Un opérateur choisit sur quel serveur relié un certificat est installé, avec sa clé : celui qui administre cette machine
+peut donc la lire. Ne donnez pas ce rôle à quelqu'un qui administre un serveur relié sans avoir droit à toutes les clés.
+
+**Depuis une version antérieure à la 1.14 :** les membres du groupe déjà choisi restent administrateurs. À leur prochaine
+connexion, ils doivent activer la double authentification. Ajoutez ensuite les deux autres groupes avec « Modifier ».
 
 ## Double authentification (TOTP)
 
-Facultative, elle protège le compte administrateur local. Dans « Réglages », cliquez sur « Activer », scannez le QR code
-avec une application (Google Authenticator, Aegis, Bitwarden…) et saisissez le code affiché. Dix codes de secours vous
-sont alors donnés, une seule fois : chacun remplace un code de l'application, une fois. L'heure du serveur doit être juste.
+Elle est exigée pour les comptes de l'annuaire, et facultative pour le compte administrateur local, où elle s'active dans
+« Réglages ». Scannez le QR code avec une application (Google Authenticator, Aegis, Bitwarden…) et saisissez le code
+affiché. Dix codes de secours vous sont alors donnés, une seule fois : chacun remplace un code de l'application, une fois.
+L'heure du serveur doit être juste.
 
-Accès perdu ? Sur le serveur, les données et les certificats étant conservés :
+Un compte de l'annuaire change de téléphone dans « Réglages ». S'il a aussi perdu ses codes de secours, un administrateur
+réinitialise sa double authentification dans « Comptes de l'annuaire ». Tant qu'un compte n'a pas activé la sienne, celui
+qui connaît son mot de passe peut le faire à sa place : l'activation est notée dans le journal.
+
+Accès perdu au compte administrateur local ? Sur le serveur, les données et les certificats étant conservés :
 
 ```sh
 sudo certserver reset-totp        # désactive la double authentification
@@ -398,6 +419,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Active Directory | environnement de test seulement (contrôleur de domaine Samba, LDAPS) |
 | SSL Discovery sous Linux et sur le réseau | environnement de test seulement (Nginx) |
 | SSL Discovery sous Windows | pas encore testé sur une vraie machine |
+| Rôles, double authentification des comptes de l'annuaire | environnement de test seulement (Samba, OpenLDAP) |
 | OpenLDAP | environnement de test seulement |
 | Mise à jour des agents depuis l'interface | environnement de test seulement (Linux avec systemd), retour arrière compris |
 | Annonce des nouvelles versions | environnement de test seulement, avec et sans Internet |
@@ -411,7 +433,7 @@ Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
 
 ## Limites actuelles
 
-- Un seul compte administrateur local. Tous les comptes ont les mêmes droits.
+- Un seul compte administrateur local. Un rôle vaut pour tous les certificats et tous les serveurs.
 - Un seul serveur central, sans haute disponibilité. S'il s'arrête, les certificats installés continuent de fonctionner.
 - Une machine retirée garde les certificats déjà installés : révoquez-les auprès de l'autorité si elle est compromise.
 - Les anciens certificats ne sont pas supprimés du magasin Windows.

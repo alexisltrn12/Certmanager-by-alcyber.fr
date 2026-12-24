@@ -16,7 +16,8 @@ import (
 	"rsc.io/qr"
 )
 
-// TOTPSettings protège le compte administrateur local, si l'utilisateur l'a activée.
+// TOTPSettings est la double authentification d'un compte : facultative pour le compte administrateur
+// local, exigée pour ceux de l'annuaire.
 type TOTPSettings struct {
 	SecretEnc string   `json:"secretEnc"`
 	LastStep  int64    `json:"lastStep"` // un code déjà accepté ne sert pas deux fois
@@ -28,8 +29,6 @@ const (
 	totpPeriod    = 30
 	recoveryCount = 10
 	setupTTL      = 15 * time.Minute
-	// Les essais de code sont comptés pour le compte entier : changer d'adresse IP ne donne pas d'essais en plus.
-	totpLimiter = "totp"
 )
 
 var (
@@ -70,63 +69,67 @@ func newRecovery() (codes, hashes []string) {
 	return codes, hashes
 }
 
-// verifyCode accepte un code de l'application ou un code de secours, et le consomme.
-func (s *Server) verifyCode(r *http.Request, code string) error {
-	t := s.store.View().TOTP
-	if t == nil {
-		return nil
+// totpKey lie un secret, et le compteur d'essais, à son compte.
+func totpKey(account string) string {
+	if account == "" {
+		return totpLabel
 	}
-	if !s.auth.allowed(totpLimiter) {
+	return totpLabel + ":" + account
+}
+
+// verifyCode accepte un code de l'application ou un code de secours, et le consomme.
+func (s *Server) verifyCode(r *http.Request, account, code string) error {
+	t := s.store.View().totp(account)
+	if t == nil {
+		return errTOTPCode
+	}
+	// Les essais de code sont comptés pour le compte entier : changer d'adresse IP ne donne pas d'essais en plus.
+	limiter := totpKey(account)
+	if !s.auth.allowed(limiter) {
 		return httpError{429, "trop de codes refusés : réessayez dans 15 minutes"}
 	}
-	raw, err := s.store.Unseal(t.SecretEnc, totpLabel)
+	raw, err := s.store.Unseal(t.SecretEnc, totpKey(account))
 	if err != nil {
 		return err
 	}
 	code = cleanCode(code)
 	left := -1
 	err = s.store.Update(func(d *DB) error {
-		if d.TOTP == nil {
+		t := d.totp(account)
+		if t == nil {
 			return errTOTPCode
 		}
-		if st := totpMatch([]byte(raw), code, time.Now(), d.TOTP.LastStep); st > 0 {
-			d.TOTP.LastStep = st
+		if st := totpMatch([]byte(raw), code, time.Now(), t.LastStep); st > 0 {
+			t.LastStep = st
 			return nil
 		}
-		i := slices.Index(d.TOTP.Recovery, hashToken(code))
+		i := slices.Index(t.Recovery, hashToken(code))
 		if i < 0 {
 			return errTOTPCode
 		}
-		d.TOTP.Recovery = slices.Delete(d.TOTP.Recovery, i, i+1)
-		left = len(d.TOTP.Recovery)
+		t.Recovery = slices.Delete(t.Recovery, i, i+1)
+		left = len(t.Recovery)
 		return nil
 	})
 	if errors.Is(err, errTOTPCode) {
-		s.event("warn", "Code de double authentification refusé depuis %s", clientIP(r))
+		s.event("warn", "Code de double authentification refusé pour %s depuis %s", s.accountName(account), clientIP(r))
 	}
 	if err != nil {
 		return err
 	}
-	s.auth.forgive(totpLimiter)
+	s.auth.forgive(limiter)
 	if left >= 0 {
-		s.event("warn", "Code de secours utilisé depuis %s, il en reste %d", clientIP(r), left)
+		s.event("warn", "Code de secours utilisé par %s depuis %s, il en reste %d", s.accountName(account), clientIP(r), left)
 	}
 	return nil
 }
 
-// localOnly réserve une action au compte administrateur local : c'est le seul que ce réglage protège.
-func (s *Server) localOnly(r *http.Request) error {
-	if x, ok := s.session(r); !ok || x.login != "" {
-		return httpError{403, "connectez-vous avec le compte administrateur local pour changer ce réglage"}
-	}
-	return nil
-}
-
-func (s *Server) totpView(db *DB) map[string]any {
-	if db.TOTP == nil {
+func totpView(db *DB, account string) map[string]any {
+	t := db.totp(account)
+	if t == nil {
 		return nil
 	}
-	return map[string]any{"recovery": len(db.TOTP.Recovery)}
+	return map[string]any{"recovery": len(t.Recovery)}
 }
 
 // totpSetup prépare un secret. Rien n'est actif tant qu'un premier code n'a pas été vérifié.
@@ -135,18 +138,22 @@ func (s *Server) totpSetup(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	if err := s.localOnly(r); err != nil {
-		return nil, err
+	me, _ := s.session(r)
+	if s.mustChange(r) {
+		return nil, httpError{403, "changez d'abord le mot de passe de départ"}
 	}
-	if s.store.View().TOTP != nil {
+	if s.store.View().totp(me.account) != nil {
 		return nil, bad("la double authentification est déjà active")
 	}
-	if err := s.verifyPassword(r, in.Confirm); err != nil {
+	host := s.cfg.Hostnames[0]
+	if me.enroll { // le mot de passe vient d'être saisi : il n'est pas redemandé
+		host = me.login + "@" + host
+	} else if err := s.confirm(r, in.Confirm); err != nil {
 		return nil, err
 	}
 	raw := randBytes(20)
 	secret := b32.EncodeToString(raw)
-	uri := "otpauth://totp/" + url.PathEscape("Certmanager:"+s.cfg.Hostnames[0]) + "?secret=" + secret + "&issuer=Certmanager"
+	uri := "otpauth://totp/" + url.PathEscape("Certmanager:"+host) + "?secret=" + secret + "&issuer=Certmanager"
 	code, err := qr.Encode(uri, qr.M)
 	if err != nil {
 		return nil, err
@@ -188,9 +195,6 @@ func (s *Server) totpEnable(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	if err := s.localOnly(r); err != nil {
-		return nil, err
-	}
 	x, _ := s.session(r)
 	if x.setup == nil || time.Now().After(x.setupExp) {
 		return nil, bad("cette activation a expiré : recommencez")
@@ -200,35 +204,47 @@ func (s *Server) totpEnable(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil, bad("code incorrect : vérifiez que l'heure du téléphone et celle du serveur sont justes")
 	}
 	codes, hashes := newRecovery()
-	t := &TOTPSettings{SecretEnc: s.store.Seal(string(x.setup), totpLabel), LastStep: step, Recovery: hashes}
+	t := &TOTPSettings{SecretEnc: s.store.Seal(string(x.setup), totpKey(x.account)), LastStep: step, Recovery: hashes}
 	if err := s.store.Update(func(d *DB) error {
-		if d.TOTP != nil {
+		if d.totp(x.account) != nil {
 			return bad("la double authentification est déjà active")
 		}
-		d.TOTP = t
+		if x.local() {
+			d.TOTP = t
+		} else {
+			d.Accounts[x.account] = &Account{Name: x.login, TOTP: t, LastSeen: time.Now().UTC(), LastRole: x.role.key()}
+		}
 		return nil
 	}); err != nil {
 		return nil, err
 	}
 	// Une session ouverte sans code ne doit pas survivre à l'activation.
-	s.dropOtherLocalSessions(r)
-	s.event("warn", "Double authentification activée depuis %s", clientIP(r))
+	s.keepOnly(r, false)
+	s.event("warn", "Double authentification activée pour %s depuis %s", s.who(r), clientIP(r))
 	return map[string]any{"codes": codes}, nil
 }
 
-func (s *Server) dropOtherLocalSessions(r *http.Request) {
+// keepOnly ferme les autres sessions du compte connecté et dit si la sienne doit encore activer la
+// double authentification.
+func (s *Server) keepOnly(r *http.Request, enroll bool) {
 	c, _ := r.Cookie(cookieName)
 	keep := hashToken(c.Value)
 	s.auth.mu.Lock()
 	defer s.auth.mu.Unlock()
+	me, ok := s.auth.sessions[keep]
+	if !ok {
+		return
+	}
 	for k, x := range s.auth.sessions {
-		if k == keep {
-			x.setup = nil
-			s.auth.sessions[k] = x
-		} else if x.login == "" {
+		if k != keep && x.account == me.account {
 			delete(s.auth.sessions, k)
 		}
 	}
+	if me.enroll != enroll {
+		me.exp = time.Now().Add(map[bool]time.Duration{true: setupTTL, false: sessionTTL}[enroll])
+	}
+	me.setup, me.enroll = nil, enroll
+	s.auth.sessions[keep] = me
 }
 
 // confirmTOTP exige le mot de passe et un code avant de toucher à la double authentification.
@@ -237,44 +253,57 @@ func (s *Server) confirmTOTP(r *http.Request) error {
 	if err := readJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.localOnly(r); err != nil {
-		return err
-	}
-	if s.store.View().TOTP == nil {
+	me, _ := s.session(r)
+	if s.store.View().totp(me.account) == nil {
 		return bad("la double authentification n'est pas active")
 	}
-	if err := s.verifyPassword(r, in.Confirm); err != nil {
+	if err := s.confirm(r, in.Confirm); err != nil {
 		return err
 	}
-	return s.verifyCode(r, in.Code)
+	return s.verifyCode(r, me.account, in.Code)
 }
 
 func (s *Server) totpRecovery(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := s.confirmTOTP(r); err != nil {
 		return nil, err
 	}
+	me, _ := s.session(r)
 	codes, hashes := newRecovery()
 	if err := s.store.Update(func(d *DB) error {
-		if d.TOTP == nil {
+		t := d.totp(me.account)
+		if t == nil {
 			return errNotFound
 		}
-		d.TOTP.Recovery = hashes
+		t.Recovery = hashes
 		return nil
 	}); err != nil {
 		return nil, err
 	}
-	s.event("warn", "Nouveaux codes de secours créés depuis %s", clientIP(r))
+	s.event("warn", "Nouveaux codes de secours créés pour %s depuis %s", s.who(r), clientIP(r))
 	return map[string]any{"codes": codes}, nil
 }
 
+// totpDisable retire la double authentification du compte connecté. Un compte de l'annuaire doit aussitôt
+// en activer une nouvelle : c'est ainsi qu'il change de téléphone.
 func (s *Server) totpDisable(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := s.confirmTOTP(r); err != nil {
 		return nil, err
 	}
-	if err := s.store.Update(func(d *DB) error { d.TOTP = nil; return nil }); err != nil {
+	me, _ := s.session(r)
+	if err := s.store.Update(func(d *DB) error {
+		if me.local() {
+			d.TOTP = nil
+		} else {
+			delete(d.Accounts, me.account)
+		}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
-	s.event("warn", "Double authentification désactivée depuis %s", clientIP(r))
+	if !me.local() {
+		s.keepOnly(r, true)
+	}
+	s.event("warn", "Double authentification désactivée pour %s depuis %s", s.who(r), clientIP(r))
 	return nil, nil
 }
 
@@ -288,6 +317,17 @@ func (s *Server) ResetTOTP() error {
 	}
 	s.event("warn", "Double authentification désactivée depuis la ligne de commande du serveur")
 	return nil
+}
+
+// accountName nomme un compte dans le journal avant l'ouverture de sa session.
+func (s *Server) accountName(account string) string {
+	if account == "" {
+		return "l'administrateur local"
+	}
+	if a := s.store.View().Accounts[account]; a != nil {
+		return a.Name
+	}
+	return account
 }
 
 func (s *Server) TOTPActive() bool { return s.store.View().TOTP != nil }

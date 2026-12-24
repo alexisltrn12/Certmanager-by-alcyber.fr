@@ -61,6 +61,10 @@ const fmtTime = (d) => shortDate(new Date(d), { hour: "2-digit", minute: "2-digi
 const plural = (n, one, many) => `${n} ${(LANG === "fr" ? n < 2 : n === 1) ? one : many}`;
 
 let S = null; // dernier état reçu
+// Le serveur contrôle chaque action ; ici, on évite seulement de proposer un bouton qui serait refusé.
+const ROLES = { reader: T`Lecture seule`, operator: T`Opérateur`, admin: T`Administrateur` };
+const isAdmin = () => S.role === "admin";
+const canOperate = () => S.role !== "reader";
 let toastTimer;
 function toast(msg) {
   const t = document.getElementById("toast");
@@ -93,6 +97,7 @@ const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 async function refresh() {
   const x = await api("GET", statePath());
   if (x.mustChange) { S = null; renderFirst(); return; }
+  if (x.mustEnroll) { S = null; await renderEnroll(x.login); return; }
   S = x;
   if (outdated() && !document.querySelector("dialog")) location.reload(); else render();
 }
@@ -230,7 +235,7 @@ const stateIcon = { good: "cert", soon: "clock", bad: "alert", muted: "clock" };
 function firstSteps() {
   const step = (name, text, done, btn, fn) => h("div", { class: "sheet step " + (done ? "done" : "") }, tile(done ? "check" : name), h("h3", null, text),
     h("button", { class: "btn" + (done ? "" : " main"), onclick: fn }, btn));
-  return h("div", { class: "steps" },
+  return isAdmin() && h("div", { class: "steps" },
     step("network", T`Sources de certificats`, S.issuers.length > 0, T`Ajouter Cloudflare`, dlgCloudflare),
     step("cert", T`Certificat`, false, T`Demander un certificat`, dlgIssue),
     step("server", T`Serveur`, S.agents.length > 0, T`Ajouter un serveur`, dlgEnroll));
@@ -255,13 +260,13 @@ function pageCerts() {
   return [
     h("div", { class: "head" },
       h("div", null, h("h1", null, T`Certificats`)),
-      h("div", { class: "actions" },
+      canOperate() && h("div", { class: "actions" },
         h("button", { class: "btn", onclick: () => dlgImport() }, T`Importer`),
         h("button", { class: "btn", onclick: dlgCSR }, T`Créer une CSR`),
         h("button", { class: "btn main", onclick: dlgIssue }, icon("plus"), T`Demander un certificat`))),
     rows.length === 0
       ? h("div", null, h("div", { class: "sheet empty" }, h("h2", null, T`Aucun certificat pour l'instant`),
-          h("p", null, T`Demandez-en un auprès d'une source configurée, importez un fichier PFX ou PEM que vous avez déjà, ou créez une CSR à faire signer.`)), firstSteps())
+          canOperate() && h("p", null, T`Demandez-en un auprès d'une source configurée, importez un fichier PFX ou PEM que vous avez déjà, ou créez une CSR à faire signer.`)), firstSteps())
       : h("div", null,
           panel,
           h("div", { class: "tools" }, h("div", { class: "search" }, icon("search"),
@@ -283,6 +288,7 @@ const domainsField = () => area(T`Noms de domaine`, "domains", { required: true,
 const splitDomains = (f) => f.get("domains").split(/[\s,;]+/).filter(Boolean);
 
 function dlgIssue() {
+  if (!S.issuers.length && !isAdmin()) { toast(T`Aucune source n'est configurée. Demandez à un administrateur d'en ajouter une.`); return; }
   if (!S.issuers.length) {
     openDialog(T`Demander un certificat`, h("div", { class: "stack" }, h("p", null, T`Aucune source n'est configurée. La plus simple : Let's Encrypt avec votre compte Cloudflare.`), h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgCloudflare(); } }, T`Ajouter Cloudflare`))));
     return;
@@ -355,11 +361,11 @@ function dlgCert(id) {
         h("dt", null, T`Empreinte SHA-256`), h("dd", null, v.fingerprint),
         h("dt", null, T`Empreinte Windows`), h("dd", null, v.thumbprint)]),
     c.csr && h("div", { class: "stack section" }, h("h3", null, T`CSR à faire signer`), copyBlock(c.csr),
-      form(area(T`Certificat reçu`, "pem", { required: true, placeholder: "-----BEGIN CERTIFICATE-----" }, T`Collez aussi les certificats intermédiaires fournis.`), T`Enregistrer le certificat`, async (f) => {
+      canOperate() && form(area(T`Certificat reçu`, "pem", { required: true, placeholder: "-----BEGIN CERTIFICATE-----" }, T`Collez aussi les certificats intermédiaires fournis.`), T`Enregistrer le certificat`, async (f) => {
         await api("POST", `/api/certs/${id}/complete`, { pem: f.get("pem") });
         d.close(); toast(T`Certificat enregistré`); await refresh();
       })),
-    c.source === "issuer" && v && h("div", { class: "section" }, form(h("div", { class: "two" },
+    canOperate() && c.source === "issuer" && v && h("div", { class: "section" }, form(h("div", { class: "two" },
       h("label", { class: "check" }, h("input", { type: "checkbox", name: "auto", checked: c.autoRenew }), T`Renouveler automatiquement`),
       field(T`Jours avant l'expiration`, "days", { type: "number", min: 0, max: 365, value: String(c.renewDays) }, T`0 : au dernier tiers de la validité.`)),
     T`Enregistrer les réglages`, async (f) => {
@@ -369,12 +375,12 @@ function dlgCert(id) {
     v && h("div", { class: "stack section" }, h("h3", null, T`Installé sur`),
       deps.length ? h("ul", { class: "list" }, deps.map((x) => deployItem(x, false))) : h("p", { class: "muted" }, T`Aucun serveur pour l'instant.`)),
     h("div", { class: "foot" },
-      act(T`Supprimer`, () => { d.close(); confirmDialog(T`Supprimer le certificat`, T`${c.name} ira dans la corbeille des certificats, dans « Réglages ». Vous pourrez l'y restaurer, mais il ne sera plus renouvelé d'ici là.`, T`Mettre à la corbeille`, async () => { await api("DELETE", `/api/certs/${id}`); toast(T`Certificat mis à la corbeille`); await refresh(); }); }, "danger"),
+      isAdmin() && act(T`Supprimer`, () => { d.close(); confirmDialog(T`Supprimer le certificat`, T`${c.name} ira dans la corbeille des certificats, dans « Réglages ». Vous pourrez l'y restaurer, mais il ne sera plus renouvelé d'ici là.`, T`Mettre à la corbeille`, async () => { await api("DELETE", `/api/certs/${id}`); toast(T`Certificat mis à la corbeille`); await refresh(); }); }, "danger"),
       v && act(T`Exporter`, () => { d.close(); dlgExport(c); }),
-      c.source === "import" && act(T`Importer la nouvelle version`, () => { d.close(); dlgImport(c); }),
-      c.source === "csr" && !c.csr && act(T`Créer la CSR de renouvellement`, async () => { await api("POST", `/api/certs/${id}/renew`); await refresh(); d.close(); dlgCert(id); }),
-      c.source === "issuer" && act(v ? T`Renouveler maintenant` : T`Réessayer`, async () => { await api("POST", `/api/certs/${id}/renew`); d.close(); toast(T`Demande envoyée`); setTimeout(() => refresh().catch(() => {}), 2000); }),
-      v && act(T`Installer sur un serveur`, () => { d.close(); dlgDeploy(id); }, "main"))));
+      canOperate() && c.source === "import" && act(T`Importer la nouvelle version`, () => { d.close(); dlgImport(c); }),
+      canOperate() && c.source === "csr" && !c.csr && act(T`Créer la CSR de renouvellement`, async () => { await api("POST", `/api/certs/${id}/renew`); await refresh(); d.close(); dlgCert(id); }),
+      canOperate() && c.source === "issuer" && act(v ? T`Renouveler maintenant` : T`Réessayer`, async () => { await api("POST", `/api/certs/${id}/renew`); d.close(); toast(T`Demande envoyée`); setTimeout(() => refresh().catch(() => {}), 2000); }),
+      canOperate() && v && act(T`Installer sur un serveur`, () => { d.close(); dlgDeploy(id); }, "main"))));
 }
 
 const confirmField = () => field(S.login ? T`Votre mot de passe (${S.login})` : T`Votre mot de passe administrateur`, "confirm", { type: "password", required: true, autocomplete: "current-password" }, T`Redemandé par sécurité.`);
@@ -388,6 +394,12 @@ const exportHints = {
   public: T`Ce fichier peut être partagé sans risque.`,
 };
 function dlgExport(c) {
+  if (!isAdmin()) {
+    const d = openDialog(T`Exporter ${c.name}`, form([
+      h("p", null, T`Certificat et chaîne seulement, sans clé privée`), h("p", { class: "muted" }, T`Seul un administrateur peut exporter la clé privée.`),
+    ], T`Télécharger`, async () => { download(safeName(c.name) + ".crt", c.current.pem); d.close(); }));
+    return;
+  }
   const hint = h("p", { class: "muted" });
   const pfx = h("div", { class: "two" }, field(T`Mot de passe du fichier PFX`, "password", { type: "password", autocomplete: "new-password" }, T`8 caractères au minimum. Il sera demandé à l'import.`),
     field(T`Encore une fois`, "again", { type: "password", autocomplete: "new-password" }));
@@ -467,18 +479,18 @@ function agentCard(a) {
     deps.length > 0 && h("ul", { class: "held" }, deps.map((d) => h("li", null, icon(statusIcon[d.status], statusText[d.status][0]),
       h("span", { title: statusText[d.status][1] }, `${S.certs.find((c) => c.id === d.certId)?.name}, ${kinds[d.kind][0]}`)))),
     updateNote(a),
-    h("div", { class: "foot" }, updateButton(a), h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
+    isAdmin() && h("div", { class: "foot" }, updateButton(a), h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
 }
 function pageAgents() {
   const rows = [...S.agents].sort((a, b) => a.name.localeCompare(b.name));
   const due = rows.filter((a) => a.upgrade === "auto" && (!a.update || a.update.failed));
-  const add = h("div", { class: "actions" }, due.length > 1 && h("button", { class: "btn", onclick: () => updateAgents(due.map((a) => a.id)) }, T`Mettre à jour ${due.length} agents`),
+  const add = isAdmin() && h("div", { class: "actions" }, due.length > 1 && h("button", { class: "btn", onclick: () => updateAgents(due.map((a) => a.id)) }, T`Mettre à jour ${due.length} agents`),
     h("button", { class: "btn", onclick: dlgAgents }, T`Télécharger l'agent`),
     h("button", { class: "btn main", onclick: dlgEnroll }, icon("plus"), T`Ajouter un serveur`));
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Serveurs`), h("p", null, T`Les machines Windows et Linux où l'agent installe vos certificats.`)), rows.length > 0 && add),
     rows.length === 0
-      ? h("div", { class: "sheet empty" }, h("h2", null, T`Aucun serveur relié`), h("p", null, T`« Ajouter un serveur » donne une commande à coller sur la machine : elle télécharge l'agent, l'installe et relie la machine.`), add)
+      ? h("div", { class: "sheet empty" }, h("h2", null, T`Aucun serveur relié`), isAdmin() && h("p", null, T`« Ajouter un serveur » donne une commande à coller sur la machine : elle télécharge l'agent, l'installe et relie la machine.`), add)
       : h("div", { class: "cards" }, rows.map(agentCard)),
   ];
 }
@@ -608,13 +620,13 @@ function pageDiscovery() {
   const filter = chips(T`Afficher`, "found", Object.entries(foundFilters).map(([k, [t]]) => [k, t, count(k)]), foundFilter, (k) => { foundFilter = k; });
   const busy = all.some((x) => x.pending);
   return [
-    head(h("button", { class: "btn", onclick: dlgNetwork }, D.scan ? T`Régler l'analyse du réseau` : T`Analyser le réseau`),
-      h("button", { class: "btn main", disabled: busy || !D.scan && !agents.some((x) => x.supported), onclick: async () => {
+    head(isAdmin() && h("button", { class: "btn", onclick: dlgNetwork }, D.scan ? T`Régler l'analyse du réseau` : T`Analyser le réseau`),
+      canOperate() && h("button", { class: "btn main", disabled: busy || !D.scan && !agents.some((x) => x.supported), onclick: async () => {
         try { await api("POST", "/api/discovery/run"); toast(T`Analyse demandée, résultat d'ici quelques minutes`); await refresh(); } catch (x) { toast(x.message); }
       } }, busy ? T`Analyse en cours…` : T`Tout analyser`)),
     uniq.length > 0 && h("div", { class: "tools" }, filter),
     !agents.length && !D.scan && h("div", { class: "sheet empty" }, h("h2", null, T`Rien à analyser pour l'instant`),
-      h("p", null, T`Reliez une machine dans « Serveurs » : l'agent y cherche les certificats. Pour les machines sans agent, utilisez « Analyser le réseau ».`)),
+      isAdmin() && h("p", null, T`Reliez une machine dans « Serveurs » : l'agent y cherche les certificats. Pour les machines sans agent, utilisez « Analyser le réseau ».`)),
     agents.map((x) => {
       const a = agent(x);
       const old = !x.supported && T`L'agent ${a.version} ne sait pas encore analyser cette machine. Mettez-le à jour en version 1.2.0 ou plus récente.`;
@@ -653,7 +665,7 @@ function deployItem(d, withCert = true) {
       h("p", null, [kinds[d.kind][0], where].filter(Boolean).join(", ")),
       d.message && h("p", { class: d.status === "failed" ? "notice" : "" }, capital(fromServer(d.message)))),
     h("span", { class: "pill " + cls }, txt),
-    h("div", { class: "actions" },
+    canOperate() && h("div", { class: "actions" },
       h("button", { class: "btn", type: "button", onclick: async () => { try { await api("POST", `/api/deployments/${d.id}/redeploy`); toast(T`Réinstallation au prochain passage de l'agent`); await refresh(); } catch (x) { toast(x.message); } } }, T`Réinstaller`),
       withCert && h("button", { class: "btn danger", type: "button", onclick: () => confirmDialog(T`Retirer le déploiement`, T`L'agent n'installera plus les prochaines versions. Le certificat en place n'est pas supprimé.`, T`Retirer`, async () => { await api("DELETE", `/api/deployments/${d.id}`); toast(T`Déploiement retiré`); await refresh(); }) }, T`Retirer`)));
 }
@@ -661,7 +673,7 @@ function pageDeploy() {
   const order = { failed: 0, pending: 1, ok: 2 };
   const rows = [...S.deployments].sort((a, b) => order[a.status] - order[b.status] || a.id.localeCompare(b.id));
   const ready = S.agents.length && S.certs.some((c) => c.current);
-  const add = h("button", { class: "btn main", disabled: !ready, onclick: () => dlgDeploy() }, icon("plus"), T`Installer un certificat`);
+  const add = canOperate() && h("button", { class: "btn main", disabled: !ready, onclick: () => dlgDeploy() }, icon("plus"), T`Installer un certificat`);
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Déploiements`), h("p", null, T`Quel certificat va sur quel serveur. Chaque nouvelle version est installée automatiquement.`)), rows.length > 0 && add),
     h("div", { class: "sheet" }, rows.length === 0
@@ -695,7 +707,7 @@ function dlgDeploy(certId) {
     else if (k === "winstore") box.replaceChildren(hook, verify);
     else {
       const paths = files[k] ? files[k]() : [h("div", { class: "two" }, field(T`Certificat et chaîne`, "cert_path", ex(".crt")), field(T`Clé privée`, "key_path", ex(".key")))];
-      const owner = win ? [] : [h("div", { class: "two" }, field(T`Propriétaire (facultatif)`, "owner"), field(T`Groupe (facultatif)`, "group", {}, T`Ce groupe pourra lire la clé.`))];
+      const owner = win || !isAdmin() ? [] : [h("div", { class: "two" }, field(T`Propriétaire (facultatif)`, "owner"), field(T`Groupe (facultatif)`, "group", {}, T`Ce groupe pourra lire la clé.`))];
       box.replaceChildren(...paths, ...owner, hook, verify);
     }
   }
@@ -819,19 +831,23 @@ function dlgLDAP() {
   }
   sync();
   const d = openDialog(T`Connexion par annuaire (LDAP)`, form([
-    h("p", { class: "muted" }, T`Les membres du groupe choisi se connectent avec leur compte habituel et ont tous les droits ici. Le compte administrateur local reste utilisable.`),
+    h("p", { class: "muted" }, T`Les membres des groupes choisis se connectent avec leur compte habituel. À leur première connexion, ils activent la double authentification. Le compte administrateur local reste utilisable.`),
     h("div", { class: "two" }, kind, field(T`Serveur`, "host", { required: true, value: l.host || "", placeholder: T`dc1.exemple.local` }, T`Le nom inscrit dans son certificat.`), sec, port),
     warn,
     field(T`Base de recherche`, "baseDn", { required: true, value: l.baseDn || "", placeholder: T`DC=exemple,DC=local` }),
     h("div", { class: "two" }, bind,
       field(T`Mot de passe du compte de lecture`, "bindPassword", { type: "password", autocomplete: "new-password" }, S.ldap && l.bindUser ? T`Laissez vide pour garder l'actuel.` : T`Il est chiffré ici et ne sera plus affiché.`)),
-    field(T`Groupe autorisé`, "group", { required: true, value: l.groupDn || "", placeholder: T`Admins-Certificats` }, T`Son nom ou son DN complet. Réservez-lui un groupe dédié : ses membres peuvent exporter vos clés privées.`),
+    h("h3", null, T`Groupes et droits`),
+    h("p", { class: "muted" }, T`Donnez un nom de groupe ou son DN complet, et un groupe différent pour chaque rôle. Le rôle le plus fort l'emporte.`),
+    field(T`Administrateurs`, "group", { required: true, value: l.groupDn || "", placeholder: T`Certificats-Admins` }, T`Tous les droits, dont l'export des clés privées et les réglages.`),
+    field(T`Opérateurs (facultatif)`, "operatorGroup", { value: l.operatorDn || "", placeholder: T`Certificats-Operateurs` }, T`Demandent, importent, renouvellent et installent les certificats sur les serveurs déjà reliés, sans pouvoir exporter de clé privée.`),
+    field(T`Lecture seule (facultatif)`, "readerGroup", { value: l.readerDn || "", placeholder: T`Certificats-Lecture` }, T`Voient les certificats, les serveurs et le journal, sans rien pouvoir changer.`),
     caField(l.ca), confirmField(),
   ], T`Vérifier et enregistrer`, async (f) => {
     const o = Object.fromEntries(f);
     const wasLDAP = !!S.login;
-    const r = await api("POST", "/api/ldap", { ...o, port: Number(o.port) });
-    d.close(); toast(T`Annuaire relié, groupe trouvé : ${r.group}`);
+    await api("POST", "/api/ldap", { ...o, port: Number(o.port) });
+    d.close(); toast(T`Annuaire relié`);
     if (wasLDAP) { S = null; renderLogin(); } else await refresh();
   }));
 }
@@ -861,14 +877,15 @@ function dlgTotp() {
     d.close(); dlgTotpScan(r);
   }));
 }
+const scanFields = (r) => [
+  h("p", null, T`Scannez ce QR code avec l'application, puis saisissez le code à 6 chiffres qu'elle affiche.`),
+  qrCode(r.size, r.path),
+  h("details", null, h("summary", null, T`Impossible de scanner ?`), h("div", { class: "stack" },
+    h("p", { class: "muted" }, T`Saisissez cette clé dans l'application, avec le type « basé sur le temps ».`), copyBlock(r.secret.match(/.{1,4}/g).join(" ")))),
+  codeField(T`Code à 6 chiffres`),
+];
 function dlgTotpScan(r) {
-  const d = openDialog(T`Activer la double authentification`, form([
-    h("p", null, T`Scannez ce QR code avec l'application, puis saisissez le code à 6 chiffres qu'elle affiche.`),
-    qrCode(r.size, r.path),
-    h("details", null, h("summary", null, T`Impossible de scanner ?`), h("div", { class: "stack" },
-      h("p", { class: "muted" }, T`Saisissez cette clé dans l'application, avec le type « basé sur le temps ».`), copyBlock(r.secret.match(/.{1,4}/g).join(" ")))),
-    codeField(T`Code à 6 chiffres`),
-  ], T`Activer`, async (f) => {
+  const d = openDialog(T`Activer la double authentification`, form(scanFields(r), T`Activer`, async (f) => {
     const x = await api("POST", "/api/totp/enable", { code: f.get("code") });
     await refresh(); d.close(); toast(T`Double authentification activée`); dlgRecovery(x.codes);
   }));
@@ -890,16 +907,44 @@ function dlgTotpOff() {
     await refresh(); d.close(); toast(T`Double authentification désactivée`);
   }, true));
 }
+// Un compte de l'annuaire ne peut pas s'en passer, mais il peut la refaire sur un autre téléphone.
+function dlgTotpMove() {
+  const d = openDialog(T`Changer de téléphone`, form([
+    h("p", null, T`L'application actuelle et ses codes de secours ne marcheront plus. Vous scannerez aussitôt un nouveau QR code.`), confirmField(), codeField(),
+  ], T`Continuer`, async (f) => {
+    await api("POST", "/api/totp/disable", { confirm: f.get("confirm"), code: f.get("code") });
+    await refresh();
+  }));
+}
 function totpSection() {
-  const t = S.totp;
+  const t = S.totp, left = t && (t.recovery ? T`Il reste ${plural(t.recovery, T`code de secours`, T`codes de secours`)}.` : T`Il ne reste aucun code de secours.`);
+  if (S.login) return [
+    h("p", null, T`Exigée pour les comptes de l'annuaire : un code vous est demandé à chaque connexion.` + " " + left),
+    h("div", { class: "actions" }, h("button", { class: "btn", onclick: dlgNewRecovery }, T`Créer de nouveaux codes de secours`), h("button", { class: "btn", onclick: dlgTotpMove }, T`Changer de téléphone`)),
+  ];
   return [
-    h("p", null, t ? T`Active : un code est demandé à chaque connexion du compte administrateur local.` + " " + (t.recovery ? T`Il reste ${plural(t.recovery, T`code de secours`, T`codes de secours`)}.` : T`Il ne reste aucun code de secours.`)
+    h("p", null, t ? T`Active : un code est demandé à chaque connexion du compte administrateur local.` + " " + left
       : T`Demandez, en plus du mot de passe administrateur local, un code donné par une application de votre téléphone.`),
-    S.ldap && h("p", null, T`Les comptes de l'annuaire ne sont pas concernés : ils se connectent sans ce code.`),
-    S.login ? h("p", null, T`Connectez-vous avec le compte administrateur local pour changer ce réglage.`)
-      : h("div", { class: "actions" }, t
-        ? [h("button", { class: "btn", onclick: dlgNewRecovery }, T`Créer de nouveaux codes de secours`), h("button", { class: "btn danger", onclick: dlgTotpOff }, T`Désactiver`)]
-        : h("button", { class: "btn main", onclick: dlgTotp }, T`Activer`)),
+    h("div", { class: "actions" }, t
+      ? [h("button", { class: "btn", onclick: dlgNewRecovery }, T`Créer de nouveaux codes de secours`), h("button", { class: "btn danger", onclick: dlgTotpOff }, T`Désactiver`)]
+      : h("button", { class: "btn main", onclick: dlgTotp }, T`Activer`)),
+  ];
+}
+function dlgAccountReset(a) {
+  const d = openDialog(T`Réinitialiser ${a.name}`, form([
+    h("p", null, T`À faire si cette personne a perdu son téléphone et ses codes de secours. Elle sera déconnectée, puis activera une nouvelle double authentification à sa prochaine connexion.`), confirmField(),
+  ], T`Réinitialiser`, async (f) => {
+    await api("DELETE", `/api/accounts/${a.id}`, { confirm: f.get("confirm") });
+    d.close(); toast(T`Double authentification réinitialisée`); await refresh();
+  }, true));
+}
+function accountsSection() {
+  if (!S.accounts.length) return h("p", null, T`Aucun compte de l'annuaire ne s'est encore connecté.`);
+  return [
+    h("p", null, T`Comptes de l'annuaire ayant activé la double authentification. Leurs droits viennent de leurs groupes et sont relus toutes les cinq minutes.`),
+    h("ul", { class: "list" }, S.accounts.map((a) => h("li", null,
+      h("div", { class: "grow" }, h("b", null, a.name), h("p", null, T`${ROLES[a.role]}, dernière connexion le ${fmtTime(a.lastSeen)}`)),
+      h("div", { class: "actions" }, h("button", { class: "btn", onclick: () => dlgAccountReset(a) }, T`Réinitialiser la double authentification`))))),
   ];
 }
 
@@ -971,16 +1016,20 @@ function pageSettings() {
     await api("POST", "/api/password", { current: f.get("current"), next: f.get("next") });
     el.reset(); toast(T`Mot de passe changé`);
   });
+  const look = card("look", T`Apparence`, "wide", null,
+    h("p", null, T`Ce choix vaut pour ce navigateur seulement.`),
+    h("h3", null, T`Langue`),
+    langChoice(),
+    h("h3", null, T`Thème`),
+    themeChoice());
+  if (!isAdmin()) return [
+    h("div", { class: "head" }, h("h1", null, T`Réglages`)),
+    h("div", { class: "settings" }, look, card("phone", T`Double authentification (TOTP)`, "wide", !!S.totp, totpSection())),
+  ];
   const types = { cloudflare: T`Let's Encrypt avec Cloudflare`, acme: "ACME", command: T`commande externe`, local_ca: T`autorité interne` };
   return [
     h("div", { class: "head" }, h("h1", null, T`Réglages`)),
-    h("div", { class: "settings" },
-      card("look", T`Apparence`, "wide", null,
-        h("p", null, T`Ce choix vaut pour ce navigateur seulement.`),
-        h("h3", null, T`Langue`),
-        langChoice(),
-        h("h3", null, T`Thème`),
-        themeChoice()),
+    h("div", { class: "settings" }, look,
       card("cert", T`Sources de certificats`, "wide", null,
         S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null,
           h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${types[i.type]}, mode essai` : types[i.type])),
@@ -1000,7 +1049,8 @@ function pageSettings() {
           S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast(T`Alerte de test envoyée`); } catch (x) { toast(x.message); } } }, T`Envoyer une alerte de test`),
           S.mail && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'e-mail`, T`Vous ne recevrez plus de notification par e-mail. Le réglage et son mot de passe seront effacés.`, T`Désactiver`, async () => { await api("DELETE", "/api/mail"); toast(T`E-mail désactivé`); await refresh(); }) }, T`Désactiver`))),
       card("users", T`Connexion par annuaire (LDAP)`, "", !!S.ldap,
-        h("p", null, S.ldap ? T`Relié à ${S.ldap.host}. Accès réservé au groupe ${S.ldap.groupDn}.` : T`Connectez-vous à Certmanager avec un compte Active Directory ou LDAP.`),
+        h("p", null, S.ldap ? T`Relié à ${S.ldap.host}.` : T`Connectez-vous à Certmanager avec un compte Active Directory ou LDAP.`),
+        S.ldap && h("dl", null, [[T`Administrateurs`, S.ldap.groupDn], [T`Opérateurs`, S.ldap.operatorDn], [T`Lecture seule`, S.ldap.readerDn]].map(([t, g]) => [h("dt", null, t), h("dd", null, g || T`Aucun groupe`)])),
         h("div", { class: "actions" },
           h("button", { class: S.ldap ? "btn" : "btn main", onclick: dlgLDAP }, S.ldap ? T`Modifier` : T`Relier un annuaire`),
           S.ldap && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'annuaire`, T`Les comptes de l'annuaire seront déconnectés. Il faudra le mot de passe administrateur local pour revenir.`, T`Désactiver`, async () => {
@@ -1008,6 +1058,7 @@ function pageSettings() {
             await api("DELETE", "/api/ldap"); toast(T`Annuaire désactivé`);
             if (wasLDAP) { S = null; renderLogin(); } else await refresh();
           }) }, T`Désactiver`))),
+      (S.ldap || S.accounts.length > 0) && card("users", T`Comptes de l'annuaire`, "wide", null, accountsSection()),
       card("file", T`Export PFX`, "", !!S.pfxDefault,
         h("p", null, S.pfxDefault ? T`Un mot de passe par défaut est proposé à chaque export PFX.` : T`Définissez un mot de passe par défaut pour ne plus en saisir un à chaque export PFX.`),
         h("div", { class: "actions" },
@@ -1058,7 +1109,7 @@ function render() {
     h("nav", { "aria-label": T`Pages` }, Object.entries(pages).map(([k, [t]]) => h("a", { class: "item", id: "nav-" + k, href: "#" + k, title: t, "aria-label": alerts[k] ? `${t} (${alerts[k]})` : t, "aria-current": k === key && "page" },
       icon(pageIcons[k]), h("span", null, t), alerts[k] > 0 && h("span", { class: "badge" }, String(alerts[k]))))),
     h("div", { class: "account" },
-      h("p", null, h("b", null, S.login || T`Administrateur local`), `Certmanager ${S.agentFiles.version}`),
+      h("p", null, h("b", null, S.login || T`Administrateur local`), S.login && [ROLES[S.role], h("br")], `Certmanager ${S.agentFiles.version}`),
       updateButton(),
       h("button", { id: "theme", title: T`Changer de thème`, "aria-label": T`Changer de thème`, onclick: () => {
         theme.set(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); render();
@@ -1131,6 +1182,22 @@ function renderFirst() {
   }));
   $app.querySelector("input:not([hidden])").focus();
 }
+// Première connexion d'un compte de l'annuaire : la double authentification est exigée avant d'aller plus loin.
+async function renderEnroll(login) {
+  const r = await api("POST", "/api/totp/setup", {});
+  openGate();
+  const gate = $app.querySelector(".gate");
+  gate.replaceChildren(form([
+    h("h1", { class: "brand" }, logo(), "Certmanager"),
+    h("p", null, T`Bonjour ${login}. Activez la double authentification pour continuer : un code vous sera demandé à chaque connexion.`),
+    h("p", { class: "muted" }, T`Il vous faut une application comme Google Authenticator, Microsoft Authenticator, Aegis ou Bitwarden.`),
+    ...scanFields(r),
+  ], T`Activer et continuer`, async (f) => {
+    const x = await api("POST", "/api/totp/enable", { code: f.get("code") });
+    await refresh(); dlgRecovery(x.codes);
+  }));
+  gate.querySelector("input[name=code]").focus();
+}
 // Deuxième étape de la connexion, quand la double authentification est active.
 function renderCode(body) {
   let backup = false;
@@ -1140,7 +1207,8 @@ function renderCode(body) {
       backup ? field(T`Code de secours`, "code", { required: true, maxlength: 24, placeholder: "XXXX-XXXX-XXXX-XXXX" }, T`Chaque code ne sert qu'une fois.`)
         : field(T`Code à 6 chiffres`, "code", { required: true, inputmode: "numeric", autocomplete: "one-time-code", maxlength: 7 }, T`Celui affiché par votre application d'authentification.`),
       h("button", { class: "btn plain", type: "button", onclick: () => { backup = !backup; show(); } }, backup ? T`Utiliser l'application` : T`Utiliser un code de secours`),
-      backup && h("p", { class: "muted" }, T`Plus aucun code ? Sur le serveur, lancez « sudo certserver reset-totp ».`),
+      backup && h("p", { class: "muted" }, body.login.trim().toLowerCase() === "admin" ? T`Plus aucun code ? Sur le serveur, lancez « sudo certserver reset-totp ».`
+        : T`Plus aucun code ? Demandez à un administrateur de réinitialiser votre double authentification, dans « Réglages ».`),
     ], T`Se connecter`, async (x) => { await api("POST", "/api/login", { ...body, code: x.get("code") }); await refresh(); });
     $app.querySelector(".gate").replaceChildren(f);
     f.querySelector("input").focus();
@@ -1151,7 +1219,7 @@ window.addEventListener("hashchange", () => { document.querySelectorAll("dialog"
 // Actualisation discrète : jamais pendant une saisie.
 setInterval(async () => {
   if (!S || document.hidden || document.querySelector("dialog") || $app.contains(document.activeElement) && document.activeElement.matches("input:not([id]), select, button:not([id])")) return;
-  try { S = await api("GET", statePath()); if (document.querySelector("dialog")) return; if (outdated()) location.reload(); else render(); } catch { /* prochain essai dans 10 s */ }
+  try { const x = await api("GET", statePath()); if (x.mustChange || x.mustEnroll) { await refresh(); return; } S = x; if (document.querySelector("dialog")) return; if (outdated()) location.reload(); else render(); } catch { /* prochain essai dans 10 s */ }
 }, 10000);
 
 refresh().catch((e) => { if (!document.querySelector(".login")) { renderLogin(); toast(e.message); } });

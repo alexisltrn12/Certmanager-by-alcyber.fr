@@ -148,16 +148,3 @@ func TestTOTPLimit(t *testing.T) {
 		t.Error("reset-totp doit dire qu'il n'y a rien à désactiver")
 	}
 }
-
-func TestTOTPLocalOnly(t *testing.T) {
-	s, c := newTest(t)
-	s.auth.mu.Lock()
-	for k, x := range s.auth.sessions {
-		x.login = "alice"
-		s.auth.sessions[k] = x
-	}
-	s.auth.mu.Unlock()
-	if code, _ := c.call("POST", "/api/totp/setup", map[string]any{"confirm": testPw}); code != 403 {
-		t.Error("un compte de l'annuaire ne doit pas pouvoir verrouiller le compte local")
-	}
-}

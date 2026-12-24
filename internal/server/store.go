@@ -141,6 +141,7 @@ type DB struct {
 	MailTexts    *MailTexts              `json:"mailTexts,omitempty"`
 	LDAP         *LDAPSettings           `json:"ldap,omitempty"`
 	TOTP         *TOTPSettings           `json:"totp,omitempty"`
+	Accounts     map[string]*Account     `json:"accounts,omitempty"`   // comptes de l'annuaire, par identifiant stable
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }
 
@@ -174,6 +175,9 @@ func decodeDB(raw []byte) (*DB, error) {
 	}
 	if db.Deployments == nil {
 		db.Deployments = map[string]*Deployment{}
+	}
+	if db.Accounts == nil {
+		db.Accounts = map[string]*Account{}
 	}
 	if db.ACMEKeys == nil {
 		db.ACMEKeys = map[string]string{}

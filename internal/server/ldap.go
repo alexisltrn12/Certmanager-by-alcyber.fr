@@ -1,17 +1,20 @@
 package server
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-ldap/ldap/v3"
 )
 
-// LDAPSettings relie l'interface à un annuaire. Seuls les membres de GroupDN peuvent entrer.
+// LDAPSettings relie l'interface à un annuaire. Seuls les membres d'un de ses trois groupes peuvent entrer.
 type LDAPSettings struct {
 	Kind     string `json:"kind"` // ad | ldap
 	Host     string `json:"host"`
@@ -20,8 +23,11 @@ type LDAPSettings struct {
 	BaseDN   string `json:"baseDn"`
 	BindUser string `json:"bindUser"`
 	PassEnc  string `json:"passEnc"`
-	GroupDN  string `json:"groupDn"`
+	GroupDN  string `json:"groupDn"` // administrateurs ; avant la 1.14, seul groupe possible
 	CA       string `json:"ca"`
+
+	OperatorDN string `json:"operatorDn,omitempty"`
+	ReaderDN   string `json:"readerDn,omitempty"`
 }
 
 const (
@@ -113,80 +119,134 @@ func (l *LDAPSettings) findGroup(c *ldap.Conn, name string) (string, error) {
 	return es[0].DN, nil
 }
 
-// verify contrôle l'appartenance au groupe, puis le mot de passe.
-// allowed est consulté avec le DN avant d'essayer le mot de passe.
-func (l *LDAPSettings) verify(bindPass, login, pass string, allowed func(dn string) bool) (string, error) {
+// ldapUser est un compte autorisé. id ne change pas si le compte est renommé, et ne resservira
+// pas à un autre compte créé plus tard sous le même nom.
+type ldapUser struct {
+	id, dn, name string
+	role         role
+}
+
+// lookup cherche le compte et déduit son rôle de ses groupes, sans vérifier de mot de passe.
+func (l *LDAPSettings) lookup(c *ldap.Conn, login string) (ldapUser, error) {
+	none := ldapUser{}
 	login = strings.TrimSpace(login)
 	if l.Kind == "ad" {
 		if i := strings.LastIndex(login, `\`); i >= 0 {
 			login = login[i+1:] // DOMAINE\nom
 		}
 	}
+	if login == "" || len(login) > 256 {
+		return none, errRefused
+	}
+	n, attr, idAttr := ldap.EscapeFilter(login), "uid", "entryUUID"
+	f := "(&(|(objectClass=person)(objectClass=posixAccount))(uid=" + n + "))"
+	if l.Kind == "ad" {
+		attr, idAttr = "sAMAccountName", "objectGUID"
+		f = "(&(objectCategory=person)(objectClass=user)(|(sAMAccountName=" + n + ")(userPrincipalName=" + n + ")))"
+	}
+	es, err := search(c, l.BaseDN, ldap.ScopeWholeSubtree, f, attr, idAttr, "userAccountControl")
+	if err != nil {
+		return none, fmt.Errorf("recherche dans l'annuaire impossible : %w", err)
+	}
+	if len(es) != 1 || es[0].DN == "" {
+		return none, errRefused
+	}
+	// Compte désactivé dans Active Directory. L'attribut peut être caché au compte de lecture.
+	if v, err := strconv.Atoi(es[0].GetAttributeValue("userAccountControl")); err == nil && l.Kind == "ad" && v&2 != 0 {
+		return none, errRefused
+	}
+	u := ldapUser{dn: es[0].DN, name: es[0].GetAttributeValue(attr)}
+	if u.name == "" {
+		u.name = login
+	}
+	if raw := es[0].GetRawAttributeValue(idAttr); len(raw) > 0 {
+		u.id = hex.EncodeToString(raw)
+	} else {
+		u.id = hashToken(strings.ToLower(u.dn)) // annuaire sans identifiant stable
+	}
+	// Le rôle le plus fort l'emporte.
+	for _, g := range []struct {
+		dn   string
+		role role
+	}{{l.GroupDN, roleAdmin}, {l.OperatorDN, roleOperator}, {l.ReaderDN, roleReader}} {
+		if g.dn == "" {
+			continue
+		}
+		in, err := l.member(c, u, g.dn)
+		if err != nil {
+			return none, fmt.Errorf("lecture du groupe impossible : %w", err)
+		}
+		if in {
+			u.role = g.role
+			return u, nil
+		}
+	}
+	return none, errRefused
+}
+
+func (l *LDAPSettings) member(c *ldap.Conn, u ldapUser, group string) (bool, error) {
+	dn := ldap.EscapeFilter(u.dn)
+	base, f := group, "(|(member="+dn+")(uniqueMember="+dn+")(memberUid="+ldap.EscapeFilter(u.name)+"))"
+	if l.Kind == "ad" {
+		base, f = u.dn, "(memberOf:"+adInChain+":="+ldap.EscapeFilter(group)+")"
+	}
+	es, err := search(c, base, ldap.ScopeBaseObject, f, "cn")
+	if ldap.IsErrorWithCode(err, ldap.LDAPResultNoSuchObject) {
+		return false, nil // groupe supprimé : les membres des autres groupes gardent leur accès
+	}
+	return len(es) == 1, err
+}
+
+// verify contrôle l'appartenance à un groupe, puis le mot de passe.
+// allowed est consulté avec le DN avant d'essayer le mot de passe.
+func (l *LDAPSettings) verify(bindPass, login, pass string, allowed func(dn string) bool) (ldapUser, error) {
 	// Un mot de passe vide serait une connexion anonyme, acceptée par beaucoup d'annuaires.
-	if login == "" || pass == "" || len(login) > 256 {
-		return "", errRefused
+	if pass == "" {
+		return ldapUser{}, errRefused
 	}
 	c, err := l.connect(bindPass)
 	if err != nil {
-		return "", err
+		return ldapUser{}, err
 	}
 	defer c.Close()
-	n, attr := ldap.EscapeFilter(login), "uid"
-	f := "(&(|(objectClass=person)(objectClass=posixAccount))(uid=" + n + "))"
-	if l.Kind == "ad" {
-		attr = "sAMAccountName"
-		f = "(&(objectCategory=person)(objectClass=user)(|(sAMAccountName=" + n + ")(userPrincipalName=" + n + ")))"
-	}
-	es, err := search(c, l.BaseDN, ldap.ScopeWholeSubtree, f, attr)
+	u, err := l.lookup(c, login)
 	if err != nil {
-		return "", fmt.Errorf("recherche dans l'annuaire impossible : %w", err)
+		return ldapUser{}, err
 	}
-	if len(es) != 1 || es[0].DN == "" {
-		return "", errRefused
+	if !allowed(u.dn) {
+		return ldapUser{}, errRefused // même réponse que les autres refus : ne révèle pas que le compte existe
 	}
-	dn, name := es[0].DN, es[0].GetAttributeValue(attr)
-	if name == "" {
-		name = login
-	}
-	base, f := l.GroupDN, "(|(member="+ldap.EscapeFilter(dn)+")(uniqueMember="+ldap.EscapeFilter(dn)+")(memberUid="+ldap.EscapeFilter(name)+"))"
-	if l.Kind == "ad" {
-		base, f = dn, "(memberOf:"+adInChain+":="+ldap.EscapeFilter(l.GroupDN)+")"
-	}
-	if es, err = search(c, base, ldap.ScopeBaseObject, f, "cn"); err != nil {
-		return "", fmt.Errorf("lecture du groupe impossible : %w", err)
-	}
-	if len(es) != 1 {
-		return "", errRefused
-	}
-	if !allowed(dn) {
-		return "", errRefused // même réponse que les autres refus : ne révèle pas que le compte existe
-	}
-	if err := c.Bind(dn, pass); err != nil {
+	if err := c.Bind(u.dn, pass); err != nil {
 		var le *ldap.Error
 		if errors.As(err, &le) && le.ResultCode != ldap.ErrorNetwork {
-			return "", errRefused // mot de passe faux, expiré, compte désactivé ou verrouillé
+			return ldapUser{}, errRefused // mot de passe faux, expiré, compte désactivé ou verrouillé
 		}
-		return "", fmt.Errorf("annuaire injoignable : %w", err)
+		return ldapUser{}, fmt.Errorf("annuaire injoignable : %w", err)
 	}
-	return name, nil
+	return u, nil
 }
 
-func (s *Server) ldapVerify(login, pass string) (string, error) {
+// ldapPass déchiffre le mot de passe du compte de lecture.
+func (s *Server) ldapPass(l *LDAPSettings) (string, error) {
+	if l.PassEnc == "" {
+		return "", nil
+	}
+	return s.store.Unseal(l.PassEnc, ldapLabel)
+}
+
+func (s *Server) ldapVerify(login, pass string) (ldapUser, error) {
 	l := s.store.View().LDAP
 	if l == nil {
-		return "", errRefused
+		return ldapUser{}, errRefused
 	}
-	bp := ""
-	if l.PassEnc != "" {
-		var err error
-		if bp, err = s.store.Unseal(l.PassEnc, ldapLabel); err != nil {
-			return "", err
-		}
+	bp, err := s.ldapPass(l)
+	if err != nil {
+		return ldapUser{}, err
 	}
 	// Les essais sont aussi comptés par compte : sinon, en changeant d'adresse IP, n'importe qui pourrait
 	// continuer à deviner un mot de passe, ou faire verrouiller le compte par l'annuaire.
 	key := ""
-	name, err := l.verify(bp, login, pass, func(dn string) bool {
+	u, err := l.verify(bp, login, pass, func(dn string) bool {
 		key = "ldap:" + strings.ToLower(dn)
 		if s.auth.allowed(key) {
 			return true
@@ -200,7 +260,7 @@ func (s *Server) ldapVerify(login, pass string) (string, error) {
 	} else if key != "" && !errors.Is(err, errRefused) {
 		s.auth.refund(key)
 	}
-	return name, err
+	return u, err
 }
 
 // ---- Réglage dans l'interface ----
@@ -214,6 +274,9 @@ type ldapView struct {
 	BindUser string `json:"bindUser"`
 	GroupDN  string `json:"groupDn"`
 	CA       string `json:"ca"`
+
+	OperatorDN string `json:"operatorDn"`
+	ReaderDN   string `json:"readerDn"`
 }
 
 func (s *Server) ldapView() *ldapView {
@@ -221,14 +284,14 @@ func (s *Server) ldapView() *ldapView {
 	if l == nil {
 		return nil
 	}
-	return &ldapView{l.Kind, l.Host, l.Port, l.Security, l.BaseDN, l.BindUser, l.GroupDN, l.CA}
+	return &ldapView{l.Kind, l.Host, l.Port, l.Security, l.BaseDN, l.BindUser, l.GroupDN, l.CA, l.OperatorDN, l.ReaderDN}
 }
 
 // ldapSave n'enregistre le réglage qu'après une connexion réussie et la lecture du groupe.
 func (s *Server) ldapSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Kind, Host, Security, BaseDN, BindUser, BindPassword, Group, CA, Confirm string
-		Port                                                                     int
+		Kind, Host, Security, BaseDN, BindUser, BindPassword, Group, OperatorGroup, ReaderGroup, CA, Confirm string
+		Port                                                                                                 int
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
@@ -255,7 +318,7 @@ func (s *Server) ldapSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	in.Group = strings.TrimSpace(in.Group)
 	if in.Group == "" {
-		return nil, bad("indiquez le groupe autorisé : sans lui, tout l'annuaire aurait accès à vos clés privées")
+		return nil, bad("indiquez le groupe des administrateurs")
 	}
 	var err error
 	if l.CA, err = cleanCA(in.CA); err != nil {
@@ -286,13 +349,37 @@ func (s *Server) ldapSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if l.GroupDN, err = l.findGroup(c, in.Group); err != nil {
 		return nil, err
 	}
+	seen := []string{strings.ToLower(l.GroupDN)}
+	for _, g := range []struct {
+		name string
+		dn   *string
+	}{{in.OperatorGroup, &l.OperatorDN}, {in.ReaderGroup, &l.ReaderDN}} {
+		if g.name = strings.TrimSpace(g.name); g.name == "" {
+			continue
+		}
+		if *g.dn, err = l.findGroup(c, g.name); err != nil {
+			return nil, err
+		}
+		if slices.Contains(seen, strings.ToLower(*g.dn)) {
+			return nil, bad("choisissez un groupe différent pour chaque rôle")
+		}
+		seen = append(seen, strings.ToLower(*g.dn))
+	}
 	who := s.who(r)
 	if err := s.store.Update(func(d *DB) error { d.LDAP = l; return nil }); err != nil {
 		return nil, err
 	}
 	s.dropLDAPSessions()
-	s.event("warn", "Annuaire %s relié par %s, accès réservé à %s", l.Host, who, l.GroupDN)
-	return map[string]string{"group": l.GroupDN}, nil
+	s.event("warn", "Annuaire %s relié par %s. Administrateurs : %s. Opérateurs : %s. Lecture seule : %s", l.Host, who,
+		l.GroupDN, orNone(l.OperatorDN), orNone(l.ReaderDN))
+	return nil, nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "aucun groupe"
+	}
+	return s
 }
 
 func (s *Server) ldapDelete(_ http.ResponseWriter, r *http.Request) (any, error) {

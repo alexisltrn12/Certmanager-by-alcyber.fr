@@ -68,6 +68,64 @@ func readJSON(r *http.Request, v any) error {
 	return nil
 }
 
+// action est une adresse de l'interface, avec le rôle minimal pour l'utiliser.
+type action struct {
+	pattern string
+	min     role
+	h       handler
+}
+
+// api est la seule liste des droits : l'interface masque des boutons, mais c'est ici que tout est contrôlé.
+func (s *Server) api() []action {
+	return []action{
+		// Les seules actions permises avant d'avoir changé le mot de passe de départ, ou activé la double
+		// authentification exigée. Chacune vérifie elle-même ce qu'elle donne.
+		{"POST /api/logout", roleNone, s.logout},
+		{"POST /api/password", roleNone, s.changePassword},
+		{"GET /api/state", roleNone, s.state},
+		{"POST /api/totp/setup", roleNone, s.totpSetup},
+		{"POST /api/totp/enable", roleNone, s.totpEnable},
+
+		// Chacun gère la double authentification de son propre compte.
+		{"POST /api/totp/recovery", roleReader, s.totpRecovery},
+		{"POST /api/totp/disable", roleReader, s.totpDisable},
+
+		{"POST /api/certs/import", roleOperator, s.certImport},
+		{"POST /api/certs/issue", roleOperator, s.certIssue},
+		{"POST /api/certs/csr", roleOperator, s.certCSR},
+		{"POST /api/certs/{id}/complete", roleOperator, s.certComplete},
+		{"POST /api/certs/{id}/renew", roleOperator, s.certRenew},
+		{"POST /api/certs/{id}/settings", roleOperator, s.certSettings},
+		{"POST /api/deployments", roleOperator, s.deployCreate},
+		{"POST /api/deployments/{id}/redeploy", roleOperator, s.deployAgain},
+		{"DELETE /api/deployments/{id}", roleOperator, s.deployDelete},
+		{"POST /api/discovery/run", roleOperator, s.discoveryRun},
+
+		{"POST /api/certs/{id}/export", roleAdmin, s.certExport},
+		{"DELETE /api/certs/{id}", roleAdmin, s.certDelete},
+		{"POST /api/trash/{id}/restore", roleAdmin, s.trashRestore},
+		{"DELETE /api/trash/{id}", roleAdmin, s.trashDelete},
+		{"DELETE /api/trash", roleAdmin, s.trashEmpty},
+		{"POST /api/cloudflare", roleAdmin, s.cloudflareAdd},
+		{"POST /api/cloudflare/token", roleAdmin, s.cloudflareToken},
+		{"POST /api/cloudflare/delete", roleAdmin, s.cloudflareDelete},
+		// Relier une machine revient à pouvoir y recevoir des clés privées.
+		{"POST /api/tokens", roleAdmin, s.tokenCreate},
+		{"DELETE /api/agents/{id}", roleAdmin, s.agentDelete},
+		{"POST /api/agents/update", roleAdmin, s.agentUpdate},
+		{"POST /api/pfx-password", roleAdmin, s.pfxPasswordSave},
+		{"DELETE /api/pfx-password", roleAdmin, s.pfxPasswordDelete},
+		{"POST /api/alerts/test", roleAdmin, s.alertTest},
+		{"POST /api/mail", roleAdmin, s.mailSave},
+		{"DELETE /api/mail", roleAdmin, s.mailDelete},
+		{"POST /api/mail/texts", roleAdmin, s.mailTextsSave},
+		{"POST /api/ldap", roleAdmin, s.ldapSave},
+		{"DELETE /api/ldap", roleAdmin, s.ldapDelete},
+		{"DELETE /api/accounts/{id}", roleAdmin, s.accountReset},
+		{"POST /api/discovery/network", roleAdmin, s.discoveryNetwork},
+	}
+}
+
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	sub, _ := fs.Sub(webFS, "web")
@@ -80,47 +138,9 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("POST /api/login", reply(s.csrf(s.login)))
 	mux.HandleFunc("GET /api/login", reply(s.loginOptions))
 
-	// Les seules actions permises avant d'avoir changé le mot de passe de départ.
-	signedIn := func(pat string, h handler) { mux.HandleFunc(pat, reply(s.csrf(s.signedIn(h)))) }
-	signedIn("POST /api/logout", s.logout)
-	signedIn("POST /api/password", s.changePassword)
-	signedIn("GET /api/state", s.state)
-
-	admin := func(pat string, h handler) { mux.HandleFunc(pat, reply(s.csrf(s.admin(h)))) }
-	admin("POST /api/totp/setup", s.totpSetup)
-	admin("POST /api/totp/enable", s.totpEnable)
-	admin("POST /api/totp/recovery", s.totpRecovery)
-	admin("POST /api/totp/disable", s.totpDisable)
-	admin("POST /api/certs/import", s.certImport)
-	admin("POST /api/certs/issue", s.certIssue)
-	admin("POST /api/certs/csr", s.certCSR)
-	admin("POST /api/certs/{id}/complete", s.certComplete)
-	admin("POST /api/certs/{id}/renew", s.certRenew)
-	admin("POST /api/certs/{id}/settings", s.certSettings)
-	admin("DELETE /api/certs/{id}", s.certDelete)
-	admin("POST /api/trash/{id}/restore", s.trashRestore)
-	admin("DELETE /api/trash/{id}", s.trashDelete)
-	admin("DELETE /api/trash", s.trashEmpty)
-	admin("POST /api/cloudflare", s.cloudflareAdd)
-	admin("POST /api/cloudflare/token", s.cloudflareToken)
-	admin("POST /api/cloudflare/delete", s.cloudflareDelete)
-	admin("POST /api/tokens", s.tokenCreate)
-	admin("DELETE /api/agents/{id}", s.agentDelete)
-	admin("POST /api/agents/update", s.agentUpdate)
-	admin("POST /api/deployments", s.deployCreate)
-	admin("POST /api/deployments/{id}/redeploy", s.deployAgain)
-	admin("DELETE /api/deployments/{id}", s.deployDelete)
-	admin("POST /api/certs/{id}/export", s.certExport)
-	admin("POST /api/pfx-password", s.pfxPasswordSave)
-	admin("DELETE /api/pfx-password", s.pfxPasswordDelete)
-	admin("POST /api/alerts/test", s.alertTest)
-	admin("POST /api/mail", s.mailSave)
-	admin("DELETE /api/mail", s.mailDelete)
-	admin("POST /api/mail/texts", s.mailTextsSave)
-	admin("POST /api/ldap", s.ldapSave)
-	admin("DELETE /api/ldap", s.ldapDelete)
-	admin("POST /api/discovery/run", s.discoveryRun)
-	admin("POST /api/discovery/network", s.discoveryNetwork)
+	for _, a := range s.api() {
+		mux.HandleFunc(a.pattern, reply(s.csrf(s.allow(a.min, a.h))))
+	}
 
 	mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
 	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
@@ -143,14 +163,19 @@ func (s *Server) routes() http.Handler {
 
 // ---- Authentification ----
 
-// session.login est vide pour le compte administrateur local.
+// session.account et login sont vides pour le compte administrateur local.
 type session struct {
-	exp   time.Time
-	login string
+	exp     time.Time
+	account string // identifiant stable du compte dans l'annuaire
+	login   string
+	role    role
+	enroll  bool // la double authentification exigée reste à activer : rien d'autre n'est permis
 	// Secret TOTP proposé à cette session, en attente d'un premier code.
 	setup    []byte
 	setupExp time.Time
 }
+
+func (x session) local() bool { return x.account == "" }
 
 type auth struct {
 	mu       sync.Mutex
@@ -244,28 +269,32 @@ func (s *Server) csrf(h handler) handler {
 	}
 }
 
-func (s *Server) admin(h handler) handler {
-	return s.signedIn(func(w http.ResponseWriter, r *http.Request) (any, error) {
-		if s.mustChange(r) {
-			return nil, httpError{403, "changez d'abord le mot de passe de départ"}
+// allow laisse passer les sessions dont le rôle suffit.
+func (s *Server) allow(min role, h handler) handler {
+	return func(w http.ResponseWriter, r *http.Request) (any, error) {
+		x, ok := s.session(r)
+		if !ok {
+			return nil, httpError{401, "connectez-vous"}
+		}
+		if min > roleNone {
+			if s.mustChange(r) {
+				return nil, httpError{403, "changez d'abord le mot de passe de départ"}
+			}
+			if x.enroll {
+				return nil, httpError{403, "activez d'abord la double authentification"}
+			}
+			if x.role < min {
+				return nil, errRole
+			}
 		}
 		return h(w, r)
-	})
+	}
 }
 
 // mustChange indique que la session vient du mot de passe de départ, encore à changer.
 func (s *Server) mustChange(r *http.Request) bool {
-	x, _ := s.session(r)
-	return x.login == "" && s.store.View().MustChange
-}
-
-func (s *Server) signedIn(h handler) handler {
-	return func(w http.ResponseWriter, r *http.Request) (any, error) {
-		if _, ok := s.session(r); ok {
-			return h(w, r)
-		}
-		return nil, httpError{401, "connectez-vous"}
-	}
+	x, ok := s.session(r)
+	return ok && x.local() && s.store.View().MustChange
 }
 
 func (s *Server) session(r *http.Request) (session, bool) {
@@ -281,7 +310,7 @@ func (s *Server) session(r *http.Request) (session, bool) {
 
 // who nomme l'auteur d'une action dans le journal.
 func (s *Server) who(r *http.Request) string {
-	if x, _ := s.session(r); x.login != "" {
+	if x, _ := s.session(r); !x.local() {
 		return x.login
 	}
 	return "l'administrateur local"
@@ -293,40 +322,57 @@ func (s *Server) confirm(r *http.Request, pw string) error {
 	if !ok {
 		return httpError{401, "connectez-vous"}
 	}
-	if x.login == "" {
+	if x.local() {
 		return s.verifyPassword(r, pw)
 	}
-	_, err := s.verifyLDAP(r, x.login, pw)
-	return err
+	u, err := s.verifyLDAP(r, x.login, pw)
+	if err != nil {
+		return err
+	}
+	// L'annuaire vient d'être relu : un droit retiré depuis la connexion s'applique tout de suite.
+	if u.id != x.account {
+		return errRefused
+	}
+	if u.role != x.role {
+		s.setRole(u)
+	}
+	if u.role < x.role {
+		return errRole
+	}
+	return nil
 }
 
-func (s *Server) verifyLDAP(r *http.Request, login, pw string) (string, error) {
+func (s *Server) verifyLDAP(r *http.Request, login, pw string) (ldapUser, error) {
 	ip, key := clientIP(r), limitKey(r)
 	if !s.auth.allowed(key) {
-		return "", httpError{429, "trop d'essais : réessayez dans 15 minutes"}
+		return ldapUser{}, httpError{429, "trop d'essais : réessayez dans 15 minutes"}
 	}
-	name, err := s.ldapVerify(login, pw)
+	u, err := s.ldapVerify(login, pw)
 	if err == nil {
 		s.auth.forgive(key)
-		return name, nil
+		return u, nil
 	}
 	if errors.Is(err, errRefused) {
 		if len(login) > 100 {
 			login = login[:100]
 		}
 		s.event("warn", "Connexion refusée pour %q depuis %s", login, ip)
-		return "", err
+		return ldapUser{}, err
 	}
 	s.auth.refund(key)
 	log.Printf("annuaire : %v", err)
-	return "", httpError{502, "l'annuaire ne répond pas correctement. Connectez-vous avec le compte administrateur local, puis vérifiez les réglages"}
+	return ldapUser{}, httpError{502, "l'annuaire ne répond pas correctement. Connectez-vous avec le compte administrateur local, puis vérifiez les réglages"}
 }
 
 func (s *Server) dropLDAPSessions() {
+	s.dropSessions(func(x session) bool { return !x.local() })
+}
+
+func (s *Server) dropSessions(match func(session) bool) {
 	s.auth.mu.Lock()
 	defer s.auth.mu.Unlock()
 	for k, x := range s.auth.sessions {
-		if x.login != "" {
+		if match(x) {
 			delete(s.auth.sessions, k)
 		}
 	}
@@ -367,10 +413,13 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	name, err := "", error(nil)
+	x := session{role: roleAdmin}
+	var err error
 	// Un identifiant vide désigne aussi le compte local, comme avant la 1.12.
 	if login := strings.TrimSpace(in.Login); login != "" && !strings.EqualFold(login, adminLogin) {
-		name, err = s.verifyLDAP(r, login, in.Password)
+		var u ldapUser
+		u, err = s.verifyLDAP(r, login, in.Password)
+		x = session{account: u.id, login: u.name, role: u.role}
 		if errors.Is(err, errRefused) && s.store.View().LDAP == nil {
 			err = errLogin
 		}
@@ -379,31 +428,43 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 		if errors.Is(err, errPassword) {
 			err = errLogin
 		}
-		if err == nil && s.TOTPActive() {
-			if strings.TrimSpace(in.Code) == "" {
-				return map[string]bool{"totp": true}, nil // la page demande le code
-			}
-			err = s.verifyCode(r, in.Code)
-		}
 	}
 	if err != nil {
 		return nil, err
 	}
+	if s.store.View().totp(x.account) != nil {
+		if strings.TrimSpace(in.Code) == "" {
+			return map[string]bool{"totp": true}, nil // la page demande le code
+		}
+		if err := s.verifyCode(r, x.account, in.Code); err != nil {
+			return nil, err
+		}
+		if err := s.seen(x); err != nil {
+			return nil, err
+		}
+	} else {
+		x.enroll = !x.local()
+	}
+	x.exp = time.Now().Add(sessionTTL)
+	if x.enroll {
+		x.exp = time.Now().Add(setupTTL)
+	}
 	tok := newSecret()
 	s.auth.mu.Lock()
-	for k, x := range s.auth.sessions {
-		if time.Now().After(x.exp) {
+	for k, o := range s.auth.sessions {
+		if time.Now().After(o.exp) {
 			delete(s.auth.sessions, k)
 		}
 	}
-	s.auth.sessions[hashToken(tok)] = session{exp: time.Now().Add(sessionTTL), login: name}
+	s.auth.sessions[hashToken(tok)] = x
 	s.auth.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
-	if name == "" {
-		name = "l'administrateur local"
+	if x.local() {
+		s.event("info", "Connexion de %s depuis %s", "l'administrateur local", clientIP(r))
+	} else if !x.enroll {
+		s.event("info", "Connexion de %s (%s) depuis %s", x.login, x.role, clientIP(r))
 	}
-	s.event("info", "Connexion de %s depuis %s", name, clientIP(r))
 	return nil, nil
 }
 
@@ -421,6 +482,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	var in struct{ Current, Next string }
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
+	}
+	if x, _ := s.session(r); x.role < roleAdmin || x.enroll {
+		return nil, errRole
 	}
 	if len([]rune(in.Next)) < 12 {
 		return nil, bad("le nouveau mot de passe doit compter au moins 12 caractères")
@@ -510,6 +574,9 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return map[string]bool{"mustChange": true}, nil
 	}
 	me, _ := s.session(r)
+	if me.enroll {
+		return map[string]any{"mustEnroll": true, "login": me.login}, nil
+	}
 	db := s.store.View()
 	certs, agents, deps := []certView{}, []agentView{}, []*Deployment{}
 	for _, c := range db.Certificates {
@@ -543,12 +610,16 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if len(ev) > 200 {
 		ev = ev[:200]
 	}
-	out := map[string]any{"certs": certs, "trash": db.trashView(), "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
-		"alerts": s.alertsConfigured(), "webhook": s.cfg.Alerts.WebhookURL != "", "alertDays": s.alertDays(),
-		"mail": s.mailView(), "mailTexts": s.mailTextsView(), "ldap": s.ldapView(), "pfxDefault": db.PFXPassEnc != "", "login": me.login, "totp": s.totpView(db),
-		"agentFiles": s.agentFiles(), "now": time.Now().UTC()}
-	if s.cfg.CheckUpdates {
-		out["update"] = s.update.view(time.Now())
+	out := map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
+		"login": me.login, "role": me.role.key(), "totp": totpView(db, me.account), "agentFiles": s.agentFiles(), "now": time.Now().UTC()}
+	if me.role >= roleAdmin { // les réglages ne sont pas envoyés aux autres
+		out["trash"], out["pfxDefault"] = db.trashView(), db.PFXPassEnc != ""
+		out["alerts"], out["webhook"], out["alertDays"] = s.alertsConfigured(), s.cfg.Alerts.WebhookURL != "", s.alertDays()
+		out["mail"], out["mailTexts"] = s.mailView(), s.mailTextsView()
+		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
+		if s.cfg.CheckUpdates {
+			out["update"] = s.update.view(time.Now())
+		}
 	}
 	if r.URL.Query().Has("discovery") { // liste parfois longue : seulement quand l'onglet est ouvert
 		out["discovery"] = s.discoveryView(db)
@@ -879,6 +950,10 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 			return nil, bad("paramètre %q invalide", k)
 		}
 		params[k] = v
+	}
+	// Sinon, un opérateur ayant un compte sur la machine pourrait s'y rendre propriétaire de la clé privée.
+	if x, _ := s.session(r); x.role < roleAdmin && (params["owner"] != "" || params["group"] != "") {
+		return nil, httpError{403, "seul un administrateur peut choisir le propriétaire ou le groupe des fichiers"}
 	}
 	has := func(ks ...string) bool {
 		return slices.ContainsFunc(ks, func(k string) bool { return params[k] != "" })

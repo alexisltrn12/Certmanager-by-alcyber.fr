@@ -106,6 +106,7 @@ func (c *Config) httpClient() (*http.Client, error) {
 			return nil, errors.New("agent.json : ca_pem illisible")
 		}
 	}
+	// Pas de NextProtos ni de HTTP/2 : le serveur reconnaît les agents à cette absence (certFor, dans web.go).
 	return &http.Client{Timeout: 60 * time.Second,
 		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, TLSClientConfig: tc, IdleConnTimeout: 30 * time.Second},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirection refusée") }}, nil
@@ -297,7 +298,7 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 	}
 	slices.Sort(hooks)
 	var sync proto.SyncResponse
-	if err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus()}, &sync); err != nil {
+	if err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus(), Target: c.target()}, &sync); err != nil {
 		return err
 	}
 	c.confirmUpdate()

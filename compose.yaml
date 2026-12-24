@@ -10,6 +10,9 @@ services:
       TZ: ${TZ:-Europe/Paris}
     ports:
       - "8443:8443"
+      # Pour ouvrir l'interface sans numéro de port, si 443 et 80 sont libres sur cette machine :
+      # - "443:8443"
+      # - "80:8443"
     volumes:
       - donnees:/data
       # Pour vos propres réglages (sources, alertes…), avec "data_dir": "/data" :

@@ -92,7 +92,7 @@ var notShown = []string{
 	"--server doit", "cet agent est déjà enrôlé", "SSL Discovery : ", "Certmanager", "la source %q existe à la fois",
 	"agent inconnu ou révoqué", "trop d'actions avec cette clé API", "agent révoqué", "nom ou système invalide", "code d'enrôlement invalide", "un serveur nommé",
 	"redémarrage pour changer de version", "<%d>1 ", "M%d", "%s : contenu modifié", "%s : fichier inattendu", "fichier en trop", "integrity_check", "clé relevée", "réglage modifié pendant la sauvegarde",
-	"bytes ", "curl", "linux", "-----",
+	"bytes ", "curl", "linux", "-----", "Install-WindowsFeature",
 }
 
 // serverTexts relève dans le code Go les messages que l'interface peut afficher.

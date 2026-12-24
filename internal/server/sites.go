@@ -124,6 +124,35 @@ func testSource(db *DB, issuer string) bool {
 	return slices.ContainsFunc(db.Issuers, func(m ManagedIssuer) bool { return m.Name == issuer && m.Staging })
 }
 
+var errTestSource = bad("cette source délivre des certificats d'essai, refusés par les navigateurs")
+
+// usable vérifie qu'un site peut présenter ce certificat sous ces noms.
+func usable(db *DB, c *Certificate, names ...string) error {
+	if c == nil {
+		return errNotFound
+	}
+	v := c.Current()
+	if v == nil {
+		return bad("ce certificat n'a pas encore été délivré")
+	}
+	if testSource(db, c.Issuer) {
+		return errTestSource
+	}
+	if v.revoked() {
+		return errRevoked
+	}
+	if time.Now().After(v.NotAfter) {
+		return bad("ce certificat a expiré le %s", v.NotAfter.Format("02/01/2006"))
+	}
+	list, err := pki.ParseCerts([]byte(v.LeafPEM))
+	if err != nil {
+		return err
+	}
+	return pki.Covers(list[0], names)
+}
+
+var errRevoked = bad("ce certificat est révoqué : attendez son remplaçant, ou renouvelez-le")
+
 // siteManage accepte la proposition de l'agent, avec un certificat déjà géré ou un nouveau.
 func (s *Server) siteManage(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct{ AgentID, SiteID, CertID, Issuer string }
@@ -148,7 +177,7 @@ func (s *Server) siteManage(_ http.ResponseWriter, r *http.Request) (any, error)
 			return nil, bad("choisissez une source de certificats")
 		}
 		if testSource(db, in.Issuer) {
-			return nil, bad("cette source délivre des certificats d'essai, refusés par les navigateurs")
+			return nil, errTestSource
 		}
 		c, err := (&certInput{Name: s.siteCertName(db, x.Names[0], a.Name), Domains: x.Names, KeyType: x.KeyType}).toCert("issuer")
 		if err != nil {
@@ -171,21 +200,8 @@ func (s *Server) siteManage(_ http.ResponseWriter, r *http.Request) (any, error)
 		if c == nil || d.Agents[a.ID] == nil {
 			return errNotFound
 		}
-		if v := c.Current(); !issue {
-			if v == nil {
-				return bad("ce certificat n'a pas encore été délivré")
-			}
-			if testSource(d, c.Issuer) {
-				return bad("cette source délivre des certificats d'essai, refusés par les navigateurs")
-			}
-			if time.Now().After(v.NotAfter) {
-				return bad("ce certificat a expiré le %s", v.NotAfter.Format("02/01/2006"))
-			}
-			list, err := pki.ParseCerts([]byte(v.LeafPEM))
-			if err != nil {
-				return err
-			}
-			if err := pki.Covers(list[0], x.Names); err != nil {
+		if !issue {
+			if err := usable(d, c, x.Names...); err != nil {
 				return err
 			}
 		}

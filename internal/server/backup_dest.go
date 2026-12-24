@@ -14,14 +14,16 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/hirochachacha/go-smb2"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
-// backupDest est le dossier où vont les sauvegardes, sur un partage monté ou sur une machine jointe en SFTP.
+// backupDest est le dossier où vont les sauvegardes, sur un partage monté ou sur une machine jointe en SFTP ou en SMB.
 type backupDest interface {
 	Create(name string) (io.WriteCloser, error)
 	Open(name string) (io.ReadCloser, error)
@@ -183,6 +185,130 @@ func openSFTP(ctx context.Context, b *BackupSettings, password string, key ssh.S
 		return nil, fmt.Errorf("ce serveur n'accepte pas SFTP pour cet utilisateur : %w", err)
 	}
 	return sftpDest{c, b.Dir, conn, stop}, nil
+}
+
+// ---- Partage Windows ou Samba ----
+
+type smbDest struct {
+	*smb2.Share
+	dir     string
+	session *smb2.Session
+	conn    net.Conn
+	stop    func() bool
+}
+
+func (d smbDest) at(name string) string { return strings.TrimPrefix(d.dir+`\`+name, `\`) }
+func (d smbDest) Create(name string) (io.WriteCloser, error) {
+	return d.Share.OpenFile(d.at(name), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+}
+func (d smbDest) Open(name string) (io.ReadCloser, error) { return d.Share.Open(d.at(name)) }
+func (d smbDest) Rename(from, to string) error            { return d.Share.Rename(d.at(from), d.at(to)) }
+func (d smbDest) Remove(name string) error                { return d.Share.Remove(d.at(name)) }
+func (d smbDest) Close() error {
+	defer d.stop()
+	return errors.Join(d.Share.Umount(), d.session.Logoff(), ignoreClosed(d.conn.Close()))
+}
+func (d smbDest) List() ([]string, error) {
+	list, err := d.Share.ReadDir(d.dir)
+	var out []string
+	for _, e := range list {
+		if e.Mode().IsRegular() {
+			out = append(out, e.Name())
+		}
+	}
+	return out, err
+}
+
+func ignoreClosed(err error) error {
+	if errors.Is(err, net.ErrClosed) {
+		return nil
+	}
+	return err
+}
+
+// parseShare lit \\nas\partage\dossier, //nas/partage/dossier ou smb://nas/partage/dossier.
+func parseShare(addr string) (host string, port int, share, dir string, err error) {
+	addr = strings.TrimSpace(addr)
+	if len(addr) > 6 && strings.EqualFold(addr[:6], "smb://") {
+		addr = addr[4:]
+	}
+	addr = strings.ReplaceAll(addr, `\`, "/")
+	parts := strings.FieldsFunc(addr, func(r rune) bool { return r == '/' })
+	errAddr := bad(`écrivez l'adresse du partage ainsi : \\serveur\partage\dossier`)
+	if !strings.HasPrefix(addr, "//") || len(parts) < 2 {
+		return "", 0, "", "", errAddr
+	}
+	host, port = parts[0], 445
+	if h, p, e := net.SplitHostPort(host); e == nil {
+		if port, e = strconv.Atoi(p); e != nil {
+			return "", 0, "", "", errAddr
+		}
+		host = h
+	}
+	for _, x := range parts[1:] {
+		if x == "." || x == ".." || strings.ContainsAny(x, "\r\n\x00:*?\"<>|") {
+			return "", 0, "", "", errAddr
+		}
+	}
+	if !validHost(host) || port < 1 || port > 65535 {
+		return "", 0, "", "", errAddr
+	}
+	return host, port, parts[1], strings.Join(parts[2:], `\`), nil
+}
+
+func openSMB(ctx context.Context, b *BackupSettings, password string) (backupDest, error) {
+	conn, err := (&net.Dialer{Timeout: sshTimeout}).DialContext(ctx, "tcp", net.JoinHostPort(b.Host, strconv.Itoa(b.Port)))
+	if err != nil {
+		return nil, fmt.Errorf("serveur de sauvegarde injoignable : %w", err)
+	}
+	// Sans signature, une machine placée au milieu pourrait modifier les échanges.
+	who := &smb2.NTLMInitiator{User: b.User, Password: password}
+	if dom, user, ok := strings.Cut(b.User, `\`); ok {
+		who.Domain, who.User = dom, user
+	}
+	conn.SetDeadline(time.Now().Add(sshTimeout))
+	session, err := (&smb2.Dialer{Negotiator: smb2.Negotiator{RequireMessageSigning: true}, Initiator: who}).DialContext(ctx, conn)
+	if err != nil {
+		conn.Close()
+		return nil, smbError(err)
+	}
+	share, err := session.Mount(b.Share)
+	if err != nil {
+		session.Logoff()
+		conn.Close()
+		return nil, smbError(err)
+	}
+	conn.SetDeadline(time.Time{})
+	d := smbDest{share.WithContext(ctx), b.Dir, session, conn, context.AfterFunc(ctx, func() { conn.Close() })}
+	if b.Dir != "" {
+		if st, err := d.Share.Stat(b.Dir); errors.Is(err, fs.ErrNotExist) || err == nil && !st.IsDir() {
+			d.Close()
+			return nil, fmt.Errorf("le dossier %s n'existe pas dans ce partage : créez-le d'abord", b.Dir)
+		} else if err != nil {
+			d.Close()
+			return nil, smbError(err)
+		}
+	}
+	return d, nil
+}
+
+// smbError traduit les refus les plus courants, donnés par leur code Windows.
+func smbError(err error) error {
+	var r *smb2.ResponseError
+	if errors.As(err, &r) {
+		switch r.Code {
+		case 0xC000006D, 0xC0000064, 0xC000006A: // LOGON_FAILURE, NO_SUCH_USER, WRONG_PASSWORD
+			return errors.New("le partage refuse cet utilisateur ou ce mot de passe. Pour un compte de domaine, écrivez DOMAINE\\utilisateur")
+		case 0xC0000234, 0xC0000072, 0xC0000071, 0xC0000224: // verrouillé, désactivé, mot de passe expiré ou à changer
+			return errors.New("ce compte est verrouillé, désactivé, ou son mot de passe a expiré")
+		case 0xC00000CC, 0xC00000C9: // BAD_NETWORK_NAME, NETWORK_NAME_DELETED
+			return errors.New("ce partage n'existe pas sur ce serveur")
+		}
+	}
+	if errors.Is(err, fs.ErrPermission) {
+		return errors.New("cet utilisateur n'a pas le droit d'ouvrir ce partage")
+	}
+	return fmt.Errorf("connexion au partage impossible : %w", err)
 }
 
 func newSSHKey() (string, error) {

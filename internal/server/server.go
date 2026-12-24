@@ -52,6 +52,7 @@ type Server struct {
 	audit      *os.File
 	auth       *auth
 	tls        *tlsManager
+	web        webTLS
 	update     *updateCheck
 	mcpSchemas *mcp.SchemaCache
 	siem       *siemState
@@ -132,12 +133,24 @@ func (s *Server) Run(ctx context.Context) error {
 		go func() { defer s.wg.Done(); s.update.run(ctx) }()
 	}
 
-	errc := make(chan error, 2)
+	errc := make(chan error, 3)
 	main := &http.Server{Addr: s.cfg.Listen, Handler: s.routes(), ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: 30 * time.Second, WriteTimeout: 60 * time.Second, IdleTimeout: 90 * time.Second,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: s.tls.get}}
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: s.certFor}}
 	servers := []*http.Server{main}
-	go func() { errc <- main.ListenAndServeTLS("", "") }()
+	ports := []string{s.cfg.Listen}
+	if s.cfg.WebListen != "" {
+		ports = append(ports, s.cfg.WebListen)
+	}
+	for _, p := range ports {
+		go func() {
+			ln, err := net.Listen("tcp", p)
+			if err == nil {
+				err = main.ServeTLS(plainListener{ln, s.secureURL}, "", "")
+			}
+			errc <- err
+		}()
+	}
 	if s.cfg.HTTP01Listen != "" {
 		h := &http.Server{Addr: s.cfg.HTTP01Listen, ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 10 * time.Second,
 			WriteTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -145,12 +158,16 @@ func (s *Server) Run(ctx context.Context) error {
 					w.Write([]byte(v.(string)))
 					return
 				}
+				if web := s.store.View().Web; web != nil && strings.EqualFold(r.Host, web.Name) && (r.Method == "GET" || r.Method == "HEAD") {
+					http.Redirect(w, r, web.url()+r.URL.RequestURI(), http.StatusTemporaryRedirect)
+					return
+				}
 				http.NotFound(w, r)
 			})}
 		servers = append(servers, h)
 		go func() { errc <- h.ListenAndServe() }()
 	}
-	log.Printf("Interface disponible sur %s", s.publicURL())
+	log.Printf("Interface disponible sur %s", s.interfaceURL())
 	if s.store.View().MustChange {
 		log.Printf("Première connexion : identifiant « %s », mot de passe « %s ». Changez-le tout de suite : il est connu de tous.", adminLogin, startPw)
 	}
@@ -283,8 +300,9 @@ func (s *Server) scheduler(ctx context.Context) {
 func (s *Server) tick(now time.Time) {
 	db := s.store.View()
 	for id, c := range db.Certificates {
-		first := c.Current() == nil
-		if c.Source == "issuer" && (c.AutoRenew || first) && !now.Before(c.NextTry) && (first || now.After(c.RenewAt())) {
+		v := c.Current()
+		// Un certificat révoqué sans demander de remplaçant n'est plus renouvelé.
+		if c.Source == "issuer" && (c.AutoRenew || v == nil) && !now.Before(c.NextTry) && (v == nil || v.revoked() || now.After(c.RenewAt())) {
 			s.startIssue(id)
 		}
 		s.checkExpiry(c, now)

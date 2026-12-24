@@ -144,6 +144,22 @@ const area = (label, name, attrs = {}, hint) =>
 const select = (label, name, opts, attrs = {}) =>
   h("label", null, label, h("select", { name, ...attrs }, opts.map(([v, t]) => h("option", { value: v }, t))));
 
+// Avertissement affiché dans un formulaire : le même bouton permet alors de continuer, sauf si la saisie change.
+function warning() {
+  const box = h("div", { class: "stack", role: "alert" });
+  let btn, label;
+  box.reset = () => { if (!box.force) return; box.force = false; box.replaceChildren(); btn.textContent = label; };
+  box.show = (f, text, ...content) => {
+    btn = f.querySelector(":scope > .foot button"); label ??= btn.textContent;
+    box.replaceChildren(...content.flat()); btn.textContent = text; box.force = true;
+    f.oninput = box.reset;
+    box.scrollIntoView({ block: "nearest" });
+  };
+  return box;
+}
+const unknownNote = (names) => h("p", { class: "notice" }, h("b", null, T`Le DNS ne connaît pas ${names.join(", ")}.`), " ",
+  T`Vérifiez l'orthographe. Si le nom est juste, ajoutez-le dans votre DNS, sinon personne ne pourra l'ouvrir.`);
+
 function confirmDialog(title, text, label, fn) {
   const d = openDialog(title, form(h("p", null, text), label, async () => { await fn(); d.close(); }, true));
 }
@@ -174,6 +190,7 @@ const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const daysLeft = (c) => (new Date(c.current.notAfter) - new Date(S.now)) / DAY;
 function certState(c) {
   if (!c.current) return c.busy ? ["muted", T`Demande en cours`] : c.csr ? ["muted", T`Attend la réponse`] : ["bad", T`Échec`];
+  if (c.current.revoked) return ["bad", T`Révoqué`];
   const d = daysLeft(c);
   if (d <= 0) return ["bad", T`Expiré`];
   const n = Math.floor(d), txt = n < 1 ? T`Moins d'un jour` : plural(n, T`jour`, T`jours`);
@@ -198,7 +215,7 @@ function track(c, cls) {
 let certFilter = "", certSearch = "";
 const certStates = [["good", T`En ordre`], ["soon", T`À surveiller`], ["bad", T`Urgent`], ["wait", T`En attente`]];
 const stateOf = (c) => { const [cls] = certState(c); return cls === "muted" ? "wait" : cls; };
-const manualCerts = () => S.certs.filter((c) => c.current && !c.renewAt && daysLeft(c) <= 30).length;
+const manualCerts = () => S.certs.filter((c) => c.current && (c.current.revoked ? !c.autoRenew : !c.renewAt && daysLeft(c) <= 30)).length;
 const failedCerts = () => S.certs.filter((c) => c.lastError).length;
 const failedDeploys = () => S.deployments.filter((d) => d.status === "failed").length;
 
@@ -294,12 +311,14 @@ function dlgIssue() {
     openDialog(T`Demander un certificat`, h("div", { class: "stack" }, h("p", null, T`Aucune source n'est configurée. La plus simple : Let's Encrypt avec votre compte Cloudflare.`), h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgCloudflare(); } }, T`Ajouter Cloudflare`))));
     return;
   }
+  const warn = warning();
   const d = openDialog(T`Demander un certificat`, form([
     select(T`Source`, "issuer", S.issuers.map((i) => [i.name, i.name])),
     domainsField(),
-    h("div", { class: "two" }, field(T`Nom affiché`, "name", {}, T`Par défaut, le premier domaine.`), select(T`Type de clé`, "keyType", keyTypes)),
-  ], T`Demander le certificat`, async (f) => {
-    await api("POST", "/api/certs/issue", { name: f.get("name"), issuer: f.get("issuer"), domains: splitDomains(f), keyType: f.get("keyType") });
+    h("div", { class: "two" }, field(T`Nom affiché`, "name", {}, T`Par défaut, le premier domaine.`), select(T`Type de clé`, "keyType", keyTypes)), warn,
+  ], T`Demander le certificat`, async (f, el) => {
+    const r = await api("POST", "/api/certs/issue", { force: !!warn.force, name: f.get("name"), issuer: f.get("issuer"), domains: splitDomains(f), keyType: f.get("keyType") });
+    if (r.unknown) { warn.show(el, T`Demander quand même`, unknownNote(r.unknown)); return; }
     d.close(); toast(T`Demande envoyée`); await refresh();
     setTimeout(() => S && refresh().catch(() => {}), 3000);
   }));
@@ -353,6 +372,7 @@ function dlgCert(id) {
   const d = openDialog(c.name, h("div", { class: "stack" },
     v && h("div", { class: "life" }, h("p", null, h("b", { class: certState(c)[0] }, certState(c)[1]), h("span", { class: "muted" }, T`Expire le ${fmtDate(v.notAfter)}`)), track(c, certState(c)[0])),
     c.lastError && h("p", { class: "notice" }, capital(fromServer(c.lastError))),
+    v?.revoked && h("p", { class: "notice" }, c.autoRenew ? T`Ce certificat est révoqué. Son remplaçant est demandé puis installé automatiquement.` : T`Ce certificat est révoqué : les navigateurs finiront par le refuser. Renouvelez-le, ou retirez-le de vos serveurs.`),
     h("dl", null,
       h("dt", null, T`Domaines`), h("dd", null, c.domains.join(", ")),
       h("dt", null, T`Source`), h("dd", null, sourceText(c)),
@@ -377,11 +397,30 @@ function dlgCert(id) {
       deps.length ? h("ul", { class: "list" }, deps.map((x) => deployItem(x, false))) : h("p", { class: "muted" }, T`Aucun serveur pour l'instant.`)),
     h("div", { class: "foot" },
       isAdmin() && act(T`Supprimer`, () => { d.close(); confirmDialog(T`Supprimer le certificat`, T`${c.name} ira dans la corbeille des certificats, dans « Réglages ». Vous pourrez l'y restaurer, mais il ne sera plus renouvelé d'ici là.`, T`Mettre à la corbeille`, async () => { await api("DELETE", `/api/certs/${id}`); toast(T`Certificat mis à la corbeille`); await refresh(); }); }, "danger"),
+      c.canRevoke && !v.revoked && act(T`Révoquer`, () => { d.close(); dlgRevoke(c); }, "danger"),
       v && act(T`Exporter`, () => { d.close(); dlgExport(c); }),
       canOperate() && c.source === "import" && act(T`Importer la nouvelle version`, () => { d.close(); dlgImport(c); }),
       canOperate() && c.source === "csr" && !c.csr && act(T`Créer la CSR de renouvellement`, async () => { await api("POST", `/api/certs/${id}/renew`); await refresh(); d.close(); dlgCert(id); }),
       canOperate() && c.source === "issuer" && act(v ? T`Renouveler maintenant` : T`Réessayer`, async () => { await api("POST", `/api/certs/${id}/renew`); d.close(); toast(T`Demande envoyée`); setTimeout(() => refresh().catch(() => {}), 2000); }),
       canOperate() && v && act(T`Installer sur un serveur`, () => { d.close(); dlgDeploy(id); }, "main"))));
+}
+
+function dlgRevoke(c) {
+  const used = S.deployments.filter((x) => x.certId === c.id).length;
+  const again = h("label", { class: "check" }, h("input", { type: "checkbox", name: "replace", checked: true }), T`Demander aussitôt un certificat de remplacement`);
+  const d = openDialog(T`Révoquer ${c.name}`, form([
+    h("p", null, T`L'autorité annoncera que ce certificat n'est plus valable. Toutes ses versions encore valables sont annulées, avec leurs clés.`),
+    h("p", { class: "notice" }, T`Une révocation ne s'annule pas.` + " " + (used ? T`D'ici l'arrivée du remplaçant, en général quelques minutes, un navigateur peut refuser les sites qui l'utilisent.` : "")),
+    select(T`Raison`, "reason", [["stolen", T`Sa clé privée a été volée ou exposée`], ["replaced", T`Il est remplacé par un autre`], ["unused", T`Il ne sert plus`]],
+      { onchange: (e) => { again.querySelector("input").checked = e.target.value === "stolen"; } }),
+    again, h("p", { class: "muted" }, T`Si une machine a été piratée, sécurisez-la d'abord : sinon, la nouvelle clé pourrait être volée aussi.`),
+    confirmField(),
+  ], T`Révoquer définitivement`, async (f) => {
+    const replace = f.has("replace");
+    try { await api("POST", `/api/certs/${c.id}/revoke`, { reason: f.get("reason"), replace, confirm: f.get("confirm") }); }
+    finally { await refresh().catch(() => {}); }
+    d.close(); toast(replace ? T`Certificat révoqué, son remplaçant est demandé` : T`Certificat révoqué`);
+  }, true));
 }
 
 const confirmField = () => field(S.login ? T`Votre mot de passe (${S.login})` : T`Votre mot de passe administrateur`, "confirm", { type: "password", required: true, autocomplete: "current-password" }, T`Redemandé par sécurité.`);
@@ -625,7 +664,7 @@ function sitesSection(a, src) {
 }
 function dlgSite(a, x) {
   const usable = S.issuers.filter((i) => !i.staging), test = S.issuers.filter((i) => i.staging).map((i) => i.name);
-  const mine = S.certs.filter((c) => c.current && daysLeft(c) > 0 && !test.includes(c.issuer) && x.names.every((n) => covered(c, n)))
+  const mine = S.certs.filter((c) => c.current && !c.current.revoked && daysLeft(c) > 0 && !test.includes(c.issuer) && x.names.every((n) => covered(c, n)))
     .sort((p, q) => !!q.renewAt - !!p.renewAt || p.domains.length - q.domains.length);
   const opts = [...mine.map((c) => ["c:" + c.id, T`Déjà dans Certmanager : ${c.name}`]), ...usable.map((i) => ["i:" + i.name, T`Nouveau certificat, demandé à ${i.name}`])];
   const files = [...new Set((x.edits || []).map((e) => e.file))];
@@ -745,7 +784,7 @@ function deployItem(d, withCert = true) {
 function pageDeploy() {
   const order = { failed: 0, pending: 1, ok: 2 };
   const rows = [...S.deployments].sort((a, b) => order[a.status] - order[b.status] || a.id.localeCompare(b.id));
-  const ready = S.agents.length && S.certs.some((c) => c.current);
+  const ready = S.agents.length && S.certs.some((c) => c.current && !c.current.revoked);
   const add = canOperate() && h("button", { class: "btn main", disabled: !ready, onclick: () => dlgDeploy() }, icon("plus"), T`Installer un certificat`);
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Déploiements`), h("p", null, T`Quel certificat va sur quel serveur. Chaque nouvelle version est installée automatiquement.`)), rows.length > 0 && add),
@@ -756,7 +795,7 @@ function pageDeploy() {
 }
 
 function dlgDeploy(certId) {
-  const certs = S.certs.filter((c) => c.current).sort((a, b) => a.name.localeCompare(b.name));
+  const certs = S.certs.filter((c) => c.current && !c.current.revoked).sort((a, b) => a.name.localeCompare(b.name));
   if (!S.agents.length) { toast(T`Ajoutez d'abord un serveur`); location.hash = "#serveurs"; return; }
   const selAgent = select(T`Serveur`, "agentId", S.agents.map((a) => [a.id, a.name]), { onchange: () => sync(true) });
   const selKind = select(T`Service`, "kind", [], { onchange: () => sync(false) });
@@ -784,12 +823,21 @@ function dlgDeploy(certId) {
       box.replaceChildren(...paths, ...owner, hook, verify);
     }
   }
+  const warn = warning();
+  const again = (f) => h("button", { class: "btn", type: "button", onclick: () => { warn.reset(); f.requestSubmit(); } }, T`Vérifier de nouveau`);
   const d = openDialog(T`Installer un certificat`, form([
-    h("div", { class: "two" }, select(T`Certificat`, "certId", certs.map((c) => [c.id, c.name])), selAgent), selKind, box,
-  ], T`Installer`, async (f) => {
+    h("div", { class: "two" }, select(T`Certificat`, "certId", certs.map((c) => [c.id, c.name])), selAgent), selKind, box, warn,
+  ], T`Installer`, async (f, el) => {
     const params = {};
     for (const [k, v] of f) if (!["certId", "agentId", "kind"].includes(k) && v) params[k] = v;
-    await api("POST", "/api/deployments", { certId: f.get("certId"), agentId: f.get("agentId"), kind: f.get("kind"), params });
+    const r = await api("POST", "/api/deployments", { certId: f.get("certId"), agentId: f.get("agentId"), kind: f.get("kind"), params, force: !!warn.force });
+    if (r.problems) {
+      warn.show(el, T`Installer quand même`, h("h3", null, T`Cette machine n'est pas prête`),
+        r.problems.map((p) => h("div", { class: "stack" }, h("p", { class: "notice" }, capital(fromServer(p.text)) + "."),
+          p.command && [h("p", null, agent().os === "windows" ? T`À coller dans PowerShell, en administrateur` : T`À coller dans le terminal de la machine`), copyBlock(p.command)])),
+        h("p", { class: "muted" }, T`Une fois fait, attendez une minute, le temps que l'agent l'annonce.`), h("div", { class: "actions" }, again(el)));
+      return;
+    }
     d.close(); location.hash = "#deploiements"; toast(T`Installation au prochain passage de l'agent (moins d'une minute)`); await refresh();
   }));
   if (certId) d.querySelector("[name=certId]").value = certId;
@@ -977,26 +1025,31 @@ async function dlgBackup(draft) {
   try { prep = draft?.prep || await api("POST", "/api/backup/prepare"); } catch (x) { toast(x.message); return; }
   const m = draft || S.backup || { kind: "sftp", port: 22, auth: "password", hour: 2, keep: 30 };
   const pick = (label, name, opts) => { const el = select(label, name, opts, { onchange: () => sync() }); el.querySelector("select").value = m[name] || opts[0][0]; return el; };
-  const kind = pick(T`Destination`, "kind", [["sftp", T`Autre serveur ou NAS, en SFTP`], ["folder", T`Dossier monté sur ce serveur`]]);
+  const kind = pick(T`Destination`, "kind", [["sftp", T`Autre serveur ou NAS, en SFTP`], ["smb", T`Partage Windows ou Samba`], ["folder", T`Dossier monté sur ce serveur`]]);
   const auth = pick(T`Connexion`, "auth", [["password", T`Mot de passe`], ["key", T`Clé SSH de Certmanager`]]);
   const host = field(T`Serveur`, "host", { value: m.host || "", placeholder: "nas.exemple.local" });
   const port = field(T`Port`, "port", { type: "number", min: 1, max: 65535, value: String(m.port || 22) });
   const user = field(T`Utilisateur`, "user", { value: m.user || "" }, T`De préférence un compte réservé aux sauvegardes.`);
   const pass = field(T`Mot de passe`, "password", { type: "password", autocomplete: "new-password", value: m.password || "" }, S.backup?.auth === "password" ? T`Laissez vide pour garder l'actuel.` : T`Il est chiffré ici et ne sera plus affiché.`);
   const sshKey = h("div", { class: "stack" }, h("p", null, T`Ajoutez cette ligne aux clés autorisées de cet utilisateur (fichier authorized_keys) :`), copyBlock(prep.sshKey));
-  const sftp = h("div", { class: "stack" }, h("div", { class: "two" }, host, port, user, auth), pass, sshKey);
+  const address = field(T`Adresse du partage`, "address", { value: m.address ?? (m.kind === "smb" ? m.where : ""), placeholder: "\\\\nas\\sauvegardes\\certmanager", spellcheck: "false" }, T`Le partage et le dossier doivent déjà exister.`);
+  const remote = h("div", { class: "stack" }, address, h("div", { class: "two" }, host, port, user, auth), pass, sshKey);
   const dir = field(T`Dossier`, "dir", { required: true, value: m.dir || "" }, " ");
   function sync() {
-    const isSFTP = kind.querySelector("select").value === "sftp", byKey = auth.querySelector("select").value === "key";
-    sftp.hidden = !isSFTP; pass.hidden = byKey; sshKey.hidden = !byKey;
-    for (const f of [host, port, user]) f.querySelector("input").required = isSFTP;
+    const v = kind.querySelector("select").value, isSFTP = v === "sftp", isSMB = v === "smb", byKey = isSFTP && auth.querySelector("select").value === "key";
+    remote.hidden = !isSFTP && !isSMB; pass.hidden = byKey; sshKey.hidden = !byKey;
+    host.hidden = port.hidden = auth.hidden = !isSFTP; address.hidden = !isSMB; dir.hidden = isSMB;
+    for (const f of [host, port]) f.querySelector("input").required = isSFTP;
+    user.querySelector("input").required = isSFTP || isSMB;
+    user.querySelector("input").placeholder = isSMB ? "AD\\backup" : "";
+    address.querySelector("input").required = isSMB; dir.querySelector("input").required = !isSMB;
     dir.querySelector("input").placeholder = isSFTP ? "/sauvegardes/certmanager" : "/sauvegardes";
     dir.querySelector("small").textContent = isSFTP ? T`Il doit déjà exister sur l'autre machine.` : T`Un partage réseau déjà monté, pas un disque de ce serveur. Avec Docker, ajoutez-le aussi dans « volumes » (compose.yaml).`;
   }
   sync();
   const d = openDialog(T`Sauvegarde automatique`, form([
     h("p", { class: "muted" }, T`Chaque jour, une copie chiffrée de tout Certmanager part sur une autre machine : base, clés privées, autorités internes, configuration et journal.`),
-    kind, sftp, dir,
+    kind, remote, dir,
     h("div", { class: "two" },
       select(T`Heure (celle du serveur)`, "hour", Array.from({ length: 24 }, (_, i) => [String(i), `${String(i).padStart(2, "0")}:00`])),
       field(T`Jours de sauvegarde à garder`, "keep", { type: "number", min: 2, max: 3650, required: true, value: String(m.keep) }, T`Les plus anciennes sont effacées ensuite.`)),
@@ -1051,7 +1104,7 @@ function backupSection() {
   if (b.running) backupTimer = setTimeout(() => { if (S && !document.querySelector("dialog")) refresh().catch(() => {}); }, 2000);
   const size = (n) => n < 1e6 ? T`${Math.ceil(n / 1e3)} Ko` : T`${(n / 1e6).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} Mo`;
   return [
-    h("p", null, T`Chaque jour à ${String(b.hour).padStart(2, "0")}:00 vers ${b.kind === "sftp" ? `${b.host}:${b.dir}` : b.dir}, avec ${b.keep} jours gardés.`),
+    h("p", null, T`Chaque jour à ${String(b.hour).padStart(2, "0")}:00 vers ${b.where}, avec ${b.keep} jours gardés.`),
     b.running ? h("p", { role: "status" }, b.running === "check" ? T`Test de restauration en cours…` : T`Sauvegarde en cours…`) : null,
     x.error && h("p", { class: "notice error" }, T`Dernier essai en échec, le ${fmtTime(x.lastTry)} : ${fromServer(x.error)}`),
     h("p", null, has(x.lastOk) ? T`Dernière sauvegarde le ${fmtTime(x.lastOk)} (${size(x.size)}), relue et vérifiée à destination.` : T`Aucune sauvegarde réussie pour l'instant.`,
@@ -1287,6 +1340,7 @@ function pageSettings() {
   return [
     h("div", { class: "head" }, h("h1", null, T`Réglages`)),
     h("div", { class: "settings" }, look,
+      card("network", T`Adresse de l'interface`, "wide", !!S.web, webSection()),
       card("cert", T`Sources de certificats`, "wide", null,
         S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null,
           h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${types[i.type]}, mode essai` : types[i.type])),
@@ -1326,6 +1380,58 @@ function pageSettings() {
       card("phone", T`Double authentification (TOTP)`, "", !!S.totp, totpSection()),
       card("key", T`Accès pour une IA (MCP)`, "wide", S.keys.some((k) => new Date(k.expiresAt) > new Date(S.now)), keysSection()),
       card("key", T`Mot de passe administrateur local`, "wide", null, pw)),
+  ];
+}
+
+// ---- Adresse de l'interface ----
+function dlgWeb() {
+  const w = S.web, port = w?.port || Number(location.port) || 443;
+  const name = field(T`Nom`, "name", { required: true, value: w?.name || "", placeholder: T`certmanager.exemple.fr`, spellcheck: "false", oninput: () => fillSources() }, T`Dans votre DNS, il doit mener à ce serveur.`);
+  let chosen = w && "c:" + w.certId;
+  const source = select(T`Certificat`, "source", [], { onchange: (e) => { chosen = e.target.value; } }), none = h("p", { class: "notice" }), warn = warning();
+  function fillSources() {
+    const n = name.querySelector("input").value.trim().toLowerCase(), el = source.querySelector("select");
+    const test = S.issuers.filter((i) => i.staging).map((i) => i.name);
+    // Une autorité interne n'évite l'alerte que sur les machines qui la connaissent : elle vient en dernier.
+    const local = (name) => S.issuers.some((i) => i.name === name && i.type === "local_ca"), last = (a, b) => local(a) - local(b);
+    const opts = [...S.certs.filter((c) => c.current && !c.current.revoked && daysLeft(c) > 0 && !test.includes(c.issuer) && covered(c, n)).sort((a, b) => last(a.issuer, b.issuer)).map((c) => ["c:" + c.id, T`Déjà dans Certmanager : ${c.name}`]),
+      ...S.issuers.filter((i) => !i.staging).sort((a, b) => last(a.name, b.name)).map((i) => ["i:" + i.name, T`Nouveau certificat, demandé à ${i.name}`])];
+    el.replaceChildren(...opts.map(([v, t]) => h("option", { value: v }, t)));
+    if (opts.some(([v]) => v === chosen)) el.value = chosen;
+    source.hidden = !opts.length; el.required = opts.length > 0;
+    none.hidden = opts.length > 0;
+    none.textContent = T`Aucun certificat ne couvre ce nom. Ajoutez d'abord une source, comme Cloudflare, ou importez un certificat.`;
+  }
+  fillSources();
+  const d = openDialog(T`Adresse de l'interface`, form([
+    h("p", { class: "muted" }, T`Les navigateurs verront ce certificat, et ses renouvellements seront pris en compte tout seuls. Vos agents gardent leur adresse et leur certificat actuels.`),
+    name, source, none,
+    field(T`Port`, "port", { type: "number", min: 1, max: 65535, required: true, value: String(port) }, T`Celui que vous tapez dans le navigateur. Avec 443, l'adresse n'a pas de numéro : ce port doit d'abord être ouvert, comme expliqué dans « Ouvrir sans numéro de port ».`),
+    warn,
+  ], T`Enregistrer`, async (f, el) => {
+    const v = f.get("source");
+    if (!v) throw new Error(none.textContent);
+    const r = await api("POST", "/api/web", { name: f.get("name"), port: Number(f.get("port")), [v.startsWith("c:") ? "certId" : "issuer"]: v.slice(2), force: !!warn.force });
+    if (r.unknown) { warn.show(el, T`Enregistrer quand même`, unknownNote(r.unknown)); return; }
+    await refresh(); d.close(); toast(v.startsWith("c:") ? T`Adresse enregistrée` : T`Adresse enregistrée, le certificat arrive dans quelques minutes`);
+  }));
+}
+function webSection() {
+  const w = S.web, c = w && S.certs.find((x) => x.id === w.certId);
+  return [
+    h("p", null, w ? (w.ready ? T`Ouvrez Certmanager à cette adresse :` : T`Le certificat est en cours de demande. En attendant, gardez l'adresse actuelle.`)
+      : T`Donnez un vrai nom à Certmanager, comme https://certmanager.exemple.fr, pour l'ouvrir sans alerte du navigateur. Il n'y a rien d'autre à installer.`),
+    w && h("p", null, h("a", { href: w.url }, w.url)),
+    c && h("p", null, T`Certificat : ${c.name}` + (c.current ? ` (${certState(c)[1]})` : "")),
+    h("details", null, h("summary", null, T`Ouvrir sans numéro de port`), h("div", { class: "stack" },
+      h("p", null, T`Le port 443 doit être libre sur cette machine. Si Nginx ou un autre programme l'utilise déjà, gardez :8443.`),
+      S.docker ? [h("p", null, T`Dans compose.yaml, ajoutez ces lignes sous « ports ». La seconde renvoie http:// vers https://.`), copyBlock('      - "443:8443"\n      - "80:8443"'),
+        h("p", null, T`Puis, dans le même dossier :`), copyBlock("docker compose up -d --wait")]
+        : [h("p", null, T`Ajoutez cette ligne dans server.json, puis redémarrez le service :`), copyBlock('"web_listen": ":443",')],
+      h("p", null, T`Gardez le port 8443 : vos agents l'utilisent. Indiquez ensuite 443 comme port de l'adresse.`))),
+    h("div", { class: "actions" },
+      h("button", { class: w ? "btn" : "btn main", onclick: dlgWeb }, w ? T`Modifier` : T`Choisir une adresse`),
+      w && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer l'adresse de l'interface`, T`Les navigateurs qui ont déjà ouvert ${w.url} pourront refuser cette adresse, sans possibilité de continuer. Vérifiez d'abord que vous pouvez ouvrir Certmanager par son adresse IP.`, T`Retirer`, async () => { await api("DELETE", "/api/web"); toast(T`Adresse de l'interface retirée`); await refresh(); }) }, T`Retirer`)),
   ];
 }
 

@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -23,13 +25,14 @@ import (
 // BackupSettings est le réglage fait dans l'interface.
 type BackupSettings struct {
 	ID      string `json:"id"`   // nom du fichier repère dans le dossier de destination
-	Kind    string `json:"kind"` // sftp | folder
+	Kind    string `json:"kind"` // sftp | smb | folder
 	Host    string `json:"host"`
 	Port    int    `json:"port"`
 	User    string `json:"user"`
 	Auth    string `json:"auth"` // password | key
 	PassEnc string `json:"passEnc"`
-	HostKey string `json:"hostKey"` // clé du serveur SFTP, vérifiée par l'administrateur
+	HostKey string `json:"hostKey"`         // clé du serveur SFTP, vérifiée par l'administrateur
+	Share   string `json:"share,omitempty"` // partage SMB, dont Dir est un sous-dossier
 	Dir     string `json:"dir"`
 	Hour    int    `json:"hour"`
 	Keep    int    `json:"keep"` // nombre de jours de sauvegarde gardés
@@ -218,6 +221,13 @@ func (s *Server) backupNote(c *BackupSettings, fn func(*BackupState)) {
 func (s *Server) backupOpen(ctx context.Context, c *BackupSettings) (backupDest, error) {
 	if c.Kind == "folder" {
 		return folderDest(c.Dir), nil
+	}
+	if c.Kind == "smb" {
+		pass, err := s.store.Unseal(c.PassEnc, backupPassLabel)
+		if err != nil {
+			return nil, err
+		}
+		return openSMB(ctx, c, pass)
 	}
 	var pass string
 	var key ssh.Signer
@@ -421,6 +431,7 @@ type backupView struct {
 	HostKey     string       `json:"hostKey"`
 	Fingerprint string       `json:"fingerprint"`
 	Dir         string       `json:"dir"`
+	Where       string       `json:"where"`
 	Hour        int          `json:"hour"`
 	Keep        int          `json:"keep"`
 	KeyID       string       `json:"keyId"`
@@ -437,7 +448,7 @@ func (s *Server) backupView(db *DB, now time.Time) *backupView {
 	if c == nil {
 		return nil
 	}
-	v := &backupView{c.Kind, c.Host, c.Port, c.User, c.Auth, c.HostKey, "", c.Dir, c.Hour, c.Keep, recoveryID(c.Recipient), db.BackupState, "", backupNext(c, db.BackupState, now)}
+	v := &backupView{c.Kind, c.Host, c.Port, c.User, c.Auth, c.HostKey, "", c.Dir, c.where(), c.Hour, c.Keep, recoveryID(c.Recipient), db.BackupState, "", backupNext(c, db.BackupState, now)}
 	if k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(c.HostKey)); err == nil {
 		v.Fingerprint = ssh.FingerprintSHA256(k)
 	}
@@ -522,8 +533,8 @@ func checkSFTPAddr(host string, port int) error {
 // backupSave essaie la destination, puis n'enregistre le réglage que si tout y est possible. La première sauvegarde suit aussitôt.
 func (s *Server) backupSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Kind, Host, User, Auth, Password, HostKey, Dir, RecoveryKey, Confirm string
-		Port, Hour, Keep                                                     int
+		Kind, Host, User, Auth, Password, HostKey, Address, Dir, RecoveryKey, Confirm string
+		Port, Hour, Keep                                                              int
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
@@ -539,7 +550,7 @@ func (s *Server) backupSave(_ http.ResponseWriter, r *http.Request) (any, error)
 	if in.Keep < 2 || in.Keep > 3650 {
 		return nil, bad("gardez entre 2 et 3650 jours de sauvegarde")
 	}
-	if c.Dir == "" {
+	if c.Dir == "" && c.Kind != "smb" {
 		return nil, bad("indiquez le dossier de sauvegarde")
 	}
 	switch in.Kind {
@@ -550,6 +561,14 @@ func (s *Server) backupSave(_ http.ResponseWriter, r *http.Request) (any, error)
 		}
 		if c.User == "" || c.Auth != "password" && c.Auth != "key" {
 			return nil, bad("indiquez l'utilisateur et sa façon de se connecter")
+		}
+	case "smb":
+		var err error
+		if c.Host, c.Port, c.Share, c.Dir, err = parseShare(in.Address); err != nil {
+			return nil, err
+		}
+		if c.User, c.Auth = strings.TrimSpace(in.User), "password"; c.User == "" {
+			return nil, bad("indiquez l'utilisateur du partage")
 		}
 	case "folder":
 		if err := s.checkFolder(c.Dir); err != nil {
@@ -579,7 +598,7 @@ func (s *Server) backupSave(_ http.ResponseWriter, r *http.Request) (any, error)
 		case in.Password != "":
 			c.PassEnc = s.store.Seal(in.Password, backupPassLabel)
 		// Le mot de passe enregistré n'est jamais envoyé à une autre machine que la sienne.
-		case old != nil && old.PassEnc != "" && old.Host == c.Host && old.Port == c.Port && old.User == c.User && old.HostKey == c.HostKey:
+		case old != nil && old.PassEnc != "" && old.Kind == c.Kind && old.Host == c.Host && old.Port == c.Port && old.User == c.User && old.HostKey == c.HostKey:
 			c.PassEnc = old.PassEnc
 		default:
 			return nil, bad("indiquez le mot de passe du serveur de sauvegarde")
@@ -613,6 +632,13 @@ func (s *Server) backupSave(_ http.ResponseWriter, r *http.Request) (any, error)
 }
 
 func (c *BackupSettings) where() string {
+	if c.Kind == "smb" {
+		host := c.Host
+		if c.Port != 445 {
+			host = net.JoinHostPort(host, strconv.Itoa(c.Port))
+		}
+		return strings.TrimSuffix(`\\`+host+`\`+c.Share+`\`+c.Dir, `\`)
+	}
 	if c.Kind == "folder" {
 		return c.Dir
 	}

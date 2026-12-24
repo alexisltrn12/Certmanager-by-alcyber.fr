@@ -58,6 +58,9 @@ func (s *Server) certDelete(_ http.ResponseWriter, r *http.Request) (any, error)
 				return bad("ce certificat est encore déployé : retirez d'abord ses déploiements")
 			}
 		}
+		if d.Web != nil && d.Web.CertID == id {
+			return bad("ce certificat sert à l'adresse de l'interface : choisissez-en d'abord un autre dans « Réglages »")
+		}
 		name = c.Name
 		delete(d.Certificates, id)
 		d.Trash[id] = &Trashed{Cert: c, DeletedAt: time.Now().UTC()}

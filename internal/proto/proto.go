@@ -1,7 +1,7 @@
 // Package proto décrit les messages échangés entre l'agent et le serveur.
 package proto
 
-const AgentVersion = "1.18.0"
+const AgentVersion = "1.19.0"
 
 type EnrollRequest struct {
 	Token   string `json:"token"`
@@ -21,6 +21,16 @@ type SyncRequest struct {
 	Hooks   []string `json:"hooks"`
 
 	UpdateFailure *UpdateFailure `json:"updateFailure,omitempty"`
+	Target        *Target        `json:"target,omitempty"`
+}
+
+// Target dit ce qui est prêt sur la machine pour recevoir un certificat.
+type Target struct {
+	Services map[string]string `json:"services"` // pourquoi un service ne peut pas être rechargé ; absent s'il est prêt
+	Allowed  []string          `json:"allowed"`
+	Dirs     []string          `json:"dirs"` // dossiers existants, dans les dossiers autorisés
+	More     bool              `json:"more"` // la liste des dossiers est incomplète
+	Packages string            `json:"packages,omitempty"`
 }
 
 type SyncResponse struct {
@@ -46,6 +56,7 @@ const (
 	MaxFound  = 500
 	MaxPlaces = 30
 	MaxSites  = 200
+	MaxDirs   = 200
 )
 
 // Discovery liste les certificats présents sur la machine. Aucune clé privée n'est transmise.

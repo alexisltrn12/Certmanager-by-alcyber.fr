@@ -103,6 +103,9 @@ func (s *Server) api() []action {
 
 		{"POST /api/certs/{id}/export", roleAdmin, s.certExport},
 		{"DELETE /api/certs/{id}", roleAdmin, s.certDelete},
+		{"POST /api/certs/{id}/revoke", roleAdmin, s.certRevoke},
+		{"POST /api/web", roleAdmin, s.webSave},
+		{"DELETE /api/web", roleAdmin, s.webDelete},
 		{"POST /api/trash/{id}/restore", roleAdmin, s.trashRestore},
 		{"DELETE /api/trash/{id}", roleAdmin, s.trashDelete},
 		{"DELETE /api/trash", roleAdmin, s.trashEmpty},
@@ -565,6 +568,7 @@ type versionView struct {
 	NotAfter    time.Time `json:"notAfter"`
 	IssuerCN    string    `json:"issuerCn"`
 	PEM         string    `json:"pem"`
+	Revoked     bool      `json:"revoked"`
 }
 
 type certView struct {
@@ -580,6 +584,7 @@ type certView struct {
 	CSR       string       `json:"csr"`
 	LastError string       `json:"lastError"`
 	Busy      bool         `json:"busy"`
+	CanRevoke bool         `json:"canRevoke"`
 }
 
 type agentView struct {
@@ -618,8 +623,9 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 			RenewDays: c.RenewDays, CSR: c.PendingCSR, LastError: c.LastError}
 		_, cv.Busy = s.inflight.Load(c.ID)
 		if v := c.Current(); v != nil {
-			cv.Current = &versionView{v.ID, v.CreatedAt, v.Fingerprint, v.Thumbprint, v.NotBefore, v.NotAfter, v.IssuerCN, v.LeafPEM + v.ChainPEM}
-			if c.Source == "issuer" && c.AutoRenew {
+			cv.Current = &versionView{v.ID, v.CreatedAt, v.Fingerprint, v.Thumbprint, v.NotBefore, v.NotAfter, v.IssuerCN, v.LeafPEM + v.ChainPEM, v.revoked()}
+			cv.CanRevoke = me.role >= roleAdmin && s.canRevoke(c)
+			if c.Source == "issuer" && c.AutoRenew && !v.revoked() {
 				t := c.RenewAt()
 				cv.RenewAt = &t
 			}
@@ -653,6 +659,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
 		out["keys"], out["siem"] = keysView(db), s.siemView(db)
 		out["backup"] = s.backupView(db, time.Now())
+		out["web"], out["docker"] = webViewOf(db), inDocker()
 		if s.cfg.CheckUpdates {
 			out["update"] = s.update.view(time.Now())
 		}
@@ -737,6 +744,7 @@ type certInput struct {
 	Name, Issuer, KeyType, Org, Country string
 	Domains                             []string
 	RenewDays                           int
+	Force                               bool // malgré un nom inconnu du DNS
 }
 
 func (in *certInput) toCert(source string) (*Certificate, error) {
@@ -770,6 +778,11 @@ func (s *Server) certIssue(_ http.ResponseWriter, r *http.Request) (any, error) 
 	c, err := in.toCert("issuer")
 	if err != nil {
 		return nil, err
+	}
+	if !in.Force {
+		if list := unknownNames(r.Context(), c.Domains); len(list) > 0 {
+			return map[string]any{"unknown": list}, nil
+		}
 	}
 	c.Issuer, c.AutoRenew = in.Issuer, true
 	if err := s.createCert(c); err != nil {
@@ -966,6 +979,7 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 	var in struct {
 		CertID, AgentID, Kind string
 		Params                map[string]string
+		Force                 bool // malgré les problèmes relevés par checkTarget
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
@@ -1005,6 +1019,11 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 			return nil, bad("le certificat et la clé vont ensemble : indiquez les deux chemins")
 		}
 	}
+	if !in.Force {
+		if list := checkTarget(s.store.View().Agents[in.AgentID], in.Kind, params); len(list) > 0 {
+			return map[string]any{"problems": list}, nil
+		}
+	}
 	dep := &Deployment{ID: newID(), CertID: in.CertID, AgentID: in.AgentID, Kind: in.Kind, Params: params, Generation: 1,
 		Status: "pending", UpdatedAt: time.Now().UTC()}
 	var cn, an string
@@ -1012,6 +1031,9 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 		c, a := d.Certificates[in.CertID], d.Agents[in.AgentID]
 		if c == nil || a == nil {
 			return bad("choisissez un certificat et un serveur")
+		}
+		if v := c.Current(); v != nil && v.revoked() {
+			return errRevoked
 		}
 		if slices.Contains([]string{"iis", "rdp", "winstore"}, in.Kind) && a.OS != "windows" {
 			return bad("ce type d'installation n'existe que sous Windows")
@@ -1162,6 +1184,7 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		}
 		back = x.OfflineAlert
 		x.LastSeen, x.Version, x.Hooks, x.OfflineAlert = time.Now().UTC(), in.Version, in.Hooks, false
+		x.Target = clipTarget(in.Target)
 		done = x.updated(in.UpdateFailure)
 		return nil
 	}); err != nil {

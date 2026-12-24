@@ -185,6 +185,7 @@ type mcpCert struct {
 	RenewAt   *time.Time `json:"renews_at,omitempty"`
 	Busy      bool       `json:"request_in_progress"`
 	LastError string     `json:"last_error,omitempty"`
+	Revoked   bool       `json:"revoked,omitempty"`
 }
 
 func daysTo(t time.Time) *int {
@@ -200,8 +201,8 @@ func (c mcpCall) cert(x *Certificate) mcpCert {
 	out := mcpCert{ID: x.ID, Name: x.Name, Domains: x.Domains, Source: cmp.Or(x.Issuer, x.Source), AutoRenew: x.AutoRenew, LastError: x.LastError}
 	_, out.Busy = c.s.inflight.Load(x.ID)
 	if v := x.Current(); v != nil {
-		out.IssuerCN, out.NotAfter, out.DaysLeft = v.IssuerCN, &v.NotAfter, daysTo(v.NotAfter)
-		if x.Source == "issuer" && x.AutoRenew {
+		out.IssuerCN, out.NotAfter, out.DaysLeft, out.Revoked = v.IssuerCN, &v.NotAfter, daysTo(v.NotAfter), v.revoked()
+		if x.Source == "issuer" && x.AutoRenew && !v.revoked() {
 			t := x.RenewAt()
 			out.RenewAt = &t
 		}
@@ -472,7 +473,7 @@ func (c mcpCall) renew(ctx context.Context, in certIn) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if v := x.Current(); v != nil && x.Source == "issuer" && time.Since(v.CreatedAt) < reissueGap {
+	if v := x.Current(); v != nil && x.Source == "issuer" && !v.revoked() && time.Since(v.CreatedAt) < reissueGap {
 		return nil, errors.New("ce certificat a été obtenu il y a moins de 24 heures : renouvelez-le depuis l'interface web si c'est vraiment nécessaire")
 	}
 	out, err := c.do(ctx, "renew_certificate", x.Name, "POST /api/certs/{id}/renew", x.ID, nil)
@@ -487,11 +488,16 @@ type requestIn struct {
 	Source  string   `json:"source" jsonschema:"nom exact d'une source de list_sources"`
 	Name    string   `json:"name,omitempty" jsonschema:"nom affiché ; par défaut, le premier domaine"`
 	KeyType string   `json:"key_type,omitempty" jsonschema:"rsa2048 (par défaut), ecdsa ou rsa4096"`
+	Force   bool     `json:"allow_unknown_dns,omitempty" jsonschema:"demander même si le DNS ne connaît pas un des noms ; seulement après l'accord de la personne"`
 }
 
 func (c mcpCall) request(ctx context.Context, in requestIn) (any, error) {
-	return c.do(ctx, "request_certificate", strings.Join(in.Domains, ", "), "POST /api/certs/issue", "",
-		certInput{Name: in.Name, Issuer: in.Source, Domains: in.Domains, KeyType: in.KeyType})
+	out, err := c.do(ctx, "request_certificate", strings.Join(in.Domains, ", "), "POST /api/certs/issue", "",
+		certInput{Name: in.Name, Issuer: in.Source, Domains: in.Domains, KeyType: in.KeyType, Force: in.Force})
+	if m, ok := out.(map[string]any); ok && m["unknown"] != nil {
+		return nil, fmt.Errorf("rien n'a été demandé : le DNS ne connaît pas %s. Faites vérifier l'orthographe à la personne ; si elle confirme, recommencez avec allow_unknown_dns", strings.Join(m["unknown"].([]string), ", "))
+	}
+	return out, err
 }
 
 type retryIn struct {

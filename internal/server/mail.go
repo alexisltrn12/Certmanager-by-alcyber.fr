@@ -179,7 +179,7 @@ func (s *Server) sendMail(m *MailSettings, pass string, texts *MailTexts, kind, 
 	if texts != nil && texts.FromName != "" {
 		from.Name = texts.FromName
 	}
-	subject, text := texts.render(kind, msg, s.publicURL(), time.Now())
+	subject, text := texts.render(kind, msg, s.interfaceURL(), time.Now())
 	to, err := parseTo(m.To)
 	if err != nil {
 		return bad("adresse de destinataire invalide")

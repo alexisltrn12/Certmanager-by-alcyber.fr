@@ -56,6 +56,8 @@ var eventKinds = map[string]eventKind{
 	"Certificat %s restauré":                                                  {"cert.restored", []string{"certificate"}},
 	"Certificat %s restauré sous le nom %s":                                   {"cert.restored", []string{"", "certificate"}},
 	"Certificat %s supprimé définitivement":                                   {"cert.deleted", []string{"certificate"}},
+	"Certificat %s révoqué par %s (%d version(s))":                            {"cert.revoked", []string{"certificate", "user"}},
+	"Échec de la révocation de %s : %v":                                       {"cert.revoke_failed", []string{"certificate", "reason"}},
 	"Corbeille des certificats vidée : %s":                                    {"cert.trash_emptied", nil},
 	"Enregistrement DNS %s non supprimé : %v":                                 {"cert.dns_cleanup_failed", []string{"", "reason"}},
 
@@ -91,6 +93,8 @@ var eventKinds = map[string]eventKind{
 	"Notifications par e-mail réglées sur %s par %s":                                      {"settings.mail_changed", nil},
 	"Notifications par e-mail désactivées par %s":                                         {"settings.mail_disabled", nil},
 	"Textes des e-mails modifiés par %s":                                                  {"settings.mail_texts_changed", nil},
+	"Adresse de l'interface réglée sur %s par %s":                                         {"settings.web_changed", []string{"", "user"}},
+	"Adresse de l'interface retirée par %s":                                               {"settings.web_removed", []string{"user"}},
 	"Alerte non envoyée : %v":                                                             {"alert.not_sent", []string{"reason"}},
 
 	// Sauvegarde

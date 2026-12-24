@@ -14,6 +14,7 @@ import (
 
 type Config struct {
 	Listen       string         `json:"listen"`
+	WebListen    string         `json:"web_listen"` // second port pour les navigateurs, par exemple ":443"
 	Hostnames    []string       `json:"hostnames"`
 	PublicURL    string         `json:"public_url"`
 	DataDir      string         `json:"data_dir"`

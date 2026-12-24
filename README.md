@@ -44,8 +44,8 @@ Certmanager vous demande aussitôt d'en choisir un autre ; rien n'est accessible
 > tant qu'il n'est pas changé, la première personne qui atteint la page peut prendre la main sur le serveur.
 
 Le navigateur signale une autorité
-inconnue : c'est normal, le serveur a créé la sienne. Pour l'éviter, renseignez `tls_cert` et `tls_key`, avec une
-autorité que toutes vos machines reconnaissent déjà.
+inconnue : c'est normal, le serveur a créé la sienne. Pour l'éviter, donnez un vrai nom à l'interface, comme expliqué
+dans « [Ouvrir l'interface sans alerte](#ouvrir-linterface-sans-alerte-du-navigateur) ».
 
 Sous Windows : même principe, avec `C:\ProgramData\CertManager\server.json` et `certserver.exe install` dans un
 PowerShell administrateur. Choisissez par exemple `"data_dir": "C:/ProgramData/CertManagerData"`.
@@ -99,6 +99,29 @@ docker compose up -d
 Si votre `server.json` déclare des sources ou des alertes, montez-le aussi, avec `data_dir` changé en `/data`. Les agents
 continuent de fonctionner sans changement si le nom et le port restent les mêmes.
 
+### Ouvrir l'interface sans alerte du navigateur
+
+Certmanager peut utiliser l'un de ses propres certificats. Aucun Nginx n'est nécessaire.
+
+1. Dans votre DNS, faites mener un nom, comme `certmanager.exemple.fr`, à ce serveur.
+2. Ajoutez une [source de certificats](#sources-de-certificats), par exemple Let's Encrypt avec Cloudflare.
+3. Dans « Réglages », « Adresse de l'interface », indiquez ce nom et choisissez le certificat. Gardez le port 8443.
+
+L'adresse devient `https://certmanager.exemple.fr:8443`, et chaque renouvellement est pris en compte sans redémarrage. Les
+agents gardent leur adresse et le certificat interne, même s'ils utilisent le même nom.
+
+**Sans numéro de port**, il faut ouvrir le port 443. Il doit être libre : si Nginx l'occupe déjà, gardez 8443 ou suivez
+« [Derrière Nginx](#derrière-nginx-ou-un-autre-proxy) ».
+
+- Avec Docker, retirez le `#` devant `"443:8443"` et `"80:8443"` dans `compose.yaml`, puis lancez `docker compose up -d`.
+- Sans Docker, ajoutez `"web_listen": ":443"` dans `server.json`, puis redémarrez le service.
+
+Indiquez ensuite 443 comme port de l'adresse. Le port 8443 reste nécessaire aux agents.
+
+Une adresse tapée en `http://` est renvoyée vers `https://`, sur tous ces ports. Avant de retirer cette adresse, vérifiez que
+vous pouvez ouvrir Certmanager par son adresse IP : un navigateur qui a connu le vrai certificat refuse ensuite l'autre, sans
+possibilité de continuer. Revenir à une version antérieure à la 1.19 efface ce réglage.
+
 ## 2. Relier une machine
 
 Dans « Serveurs », cliquez sur « Ajouter un serveur », choisissez le système de la machine et collez-y la commande
@@ -125,7 +148,9 @@ Le fichier de l'agent se télécharge sans connexion, à l'adresse `/agent/v1/do
 | Bureau à distance | importe le certificat et l'applique |
 | Magasin Windows | importe le certificat, puis lance une action locale (Exchange, SQL Server…) |
 
-Le service doit déjà utiliser les chemins indiqués. Le dossier de destination doit exister. Pour un site Nginx ou Apache
+Le service doit déjà utiliser les chemins indiqués. Avant d'installer, Certmanager vérifie avec l'agent (1.19.0 ou plus
+récent) que le service et le dossier de destination existent. S'il manque quelque chose, il affiche la commande à lancer
+sur la machine, et vous pouvez installer quand même. Pour un site Nginx ou Apache
 déjà en HTTPS, « [Gérer ce site](#gérer-un-site-déjà-en-service) » fait tout cela pour vous.
 
 Le champ « Contrôle » (par exemple `127.0.0.1:443`) fait vérifier le certificat réellement servi. En cas d'échec,
@@ -256,12 +281,12 @@ enregistré que si l'envoi réussit. L'historique n'est pas envoyé.
 Exemple en JSON :
 
 ```json
-{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.18.0"}
+{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.19.0"}
 ```
 
 Pour vos règles, utilisez `event`, qui ne change pas d'une version à l'autre, plutôt que le texte du message. Les plus utiles :
 `login.refused`, `login.success`, `totp.refused`, `totp.disabled`, `totp.reset`, `account.locked`, `password.changed`,
-`cert.key_exported`, `apikey.created`, `agent.token_created`, `agent.added`, `deploy.created`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
+`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `deploy.created`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
 complète est dans [siem_events.go](internal/server/siem_events.go). Selon l'événement s'ajoutent `user`, `srcip`,
 `certificate`, `server`, `source`, `role`, `account`, `api_key` et `reason`.
 
@@ -280,6 +305,7 @@ sauvegardes sont inutilisables. Avec elle et une sauvegarde, on obtient toutes v
 | Destination | À prévoir |
 |---|---|
 | Autre serveur ou NAS, en SFTP | un compte réservé et un dossier existant ; mot de passe ou clé SSH. L'empreinte de la machine est vérifiée à chaque fois |
+| Partage Windows ou Samba | l'adresse du partage, comme `\\nas\sauvegardes\certmanager`, un dossier existant et un compte réservé, avec le droit d'écrire. Les échanges sont signés ; SMB 1 n'est pas pris en charge |
 | Dossier monté | un partage réseau déjà monté sur le serveur, où Certmanager peut écrire (avec Docker : dans `volumes`, compte 10001) |
 
 - **Vérification** : après chaque envoi, Certmanager relit la sauvegarde à destination, la déchiffre, contrôle la base et
@@ -423,6 +449,18 @@ journal avec le nom du compte. Hors PFX, la clé n'est pas chiffrée dans le fic
 Un mot de passe PFX par défaut se définit dans « Réglages », ou en cochant la case à l'export. Chaque export PFX propose
 ensuite ce mot de passe ou un autre. Il est chiffré et n'est plus affiché. Il ne change ni les fichiers déjà exportés,
 ni les fichiers PKCS#12 écrits par les agents (`p12_password`).
+
+## Révoquer un certificat
+
+Si une clé privée a été volée ou exposée, ouvrez le certificat, puis « Révoquer ». L'autorité annonce alors qu'il n'est plus
+valable. Toutes ses versions encore valables sont annulées, et un remplaçant avec une nouvelle clé est demandé aussitôt,
+puis installé par les agents. Seul un administrateur peut le faire, avec son mot de passe. **Une révocation ne s'annule pas.**
+
+- Si une machine a été piratée, sécurisez-la d'abord : sinon, la nouvelle clé pourrait être volée aussi.
+- Cela vaut pour les sources ACME, comme Let's Encrypt. Pour un certificat importé, signé par AD CS ou par l'autorité interne,
+  adressez-vous à l'autorité qui l'a délivré ; l'autorité interne de Certmanager ne publie pas de liste de révocation.
+- Tous les navigateurs ne vérifient pas les révocations : remplacez aussi le certificat partout où il a été copié.
+- Revenir à une version antérieure à la 1.19 fait oublier à Certmanager quels certificats sont révoqués.
 
 ## Corbeille des certificats
 
@@ -595,7 +633,10 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |
 | Accès pour une IA (MCP) | environnement de test seulement |
 | Envoi du journal vers un SIEM | environnement de test seulement (rsyslog), pas encore essayé avec un SIEM du commerce |
-| Sauvegarde et restauration | environnement de test seulement (OpenSSH en SFTP, Docker), avec perte complète du serveur ; pas encore essayé avec un NAS du commerce ni sous Windows |
+| Sauvegarde et restauration | environnement de test seulement (OpenSSH en SFTP, partage Samba, Docker), avec perte complète du serveur ; pas encore essayé avec un NAS du commerce ni avec un partage de Windows Server |
+| Adresse de l'interface, renvoi de `http://` vers `https://` | environnement de test seulement (Chrome, agents 1.18 et 1.19 sous Linux) ; ports 443 et 80 pas encore essayés avec Docker |
+| Contrôle avant installation | environnement de test seulement (Nginx sous Ubuntu) ; pas encore testé sous Windows |
+| Révocation | environnement de test seulement (Pebble, l'autorité d'essai de Let's Encrypt) |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
@@ -604,7 +645,7 @@ Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
 
 - Un seul compte administrateur local. Un rôle vaut pour tous les certificats et tous les serveurs.
 - Un seul serveur central, sans haute disponibilité. S'il s'arrête, les certificats installés continuent de fonctionner.
-- Une machine retirée garde les certificats déjà installés : révoquez-les auprès de l'autorité si elle est compromise.
+- Une machine retirée garde les certificats déjà installés : [révoquez-les](#révoquer-un-certificat) si elle est compromise.
 - Les anciens certificats ne sont pas supprimés du magasin Windows.
 - Un site déjà en service se gère en un clic avec Nginx et Apache sous Linux, pas encore avec IIS, HAProxy ou Docker.
 

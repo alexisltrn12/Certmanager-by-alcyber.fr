@@ -18,6 +18,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"certmanager/internal/proto"
 )
 
 type Version struct {
@@ -32,6 +34,7 @@ type Version struct {
 	NotAfter    time.Time `json:"notAfter"`
 	IssuerCN    string    `json:"issuerCn"`
 	SANs        []string  `json:"sans"`
+	RevokedAt   time.Time `json:"revokedAt,omitzero"`
 }
 
 type Certificate struct {
@@ -89,7 +92,8 @@ type Agent struct {
 	CreatedAt    time.Time `json:"createdAt"`
 	OfflineAlert bool      `json:"offlineAlert"`
 
-	Update *AgentUpdate `json:"update,omitempty"`
+	Update *AgentUpdate  `json:"update,omitempty"`
+	Target *proto.Target `json:"target,omitempty"` // annoncé par l'agent à chaque passage
 }
 
 // AgentUpdate est une mise à jour demandée depuis l'interface, effacée une fois réussie.
@@ -148,7 +152,8 @@ type DB struct {
 	Backup       *BackupSettings         `json:"backup,omitempty"`
 	BackupState  *BackupState            `json:"backupState,omitempty"`
 	BackupSSHEnc string                  `json:"backupSshEnc,omitempty"` // clé SSH du serveur, pour déposer les sauvegardes
-	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"`   // mot de passe PFX par défaut
+	Web          *WebSettings            `json:"web,omitempty"`
+	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }
 
 // Store garde l'état dans une base SQLite, avec une copie en mémoire pour la lecture.

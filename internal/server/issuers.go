@@ -213,10 +213,12 @@ func (a *acmeIssuer) Issue(ctx context.Context, _ crypto.Signer, csr []byte, dom
 	if err := a.authorizeAll(ctx, cli, order.AuthzURLs); err != nil {
 		return nil, err
 	}
-	if order, err = cli.WaitOrder(ctx, order.URI); err != nil {
+	uri := order.URI
+	if order, err = cli.WaitOrder(ctx, uri); err != nil {
 		return nil, fmt.Errorf("commande ACME : %w", err)
 	}
-	ders, _, err := cli.CreateOrderCert(ctx, order.FinalizeURL, csr, true)
+	order.URI = uri // toutes les autorités ne la répètent pas dans leurs réponses
+	ders, _, err := cli.CreateCertFromOrder(ctx, order, csr, true)
 	if err != nil {
 		return nil, fmt.Errorf("émission ACME : %w", err)
 	}

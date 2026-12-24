@@ -158,7 +158,7 @@ func (s *Server) totpSetup(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err != nil {
 		return nil, err
 	}
-	c, _ := r.Cookie(cookieName)
+	c, _ := r.Cookie(s.cookieName())
 	s.auth.mu.Lock()
 	x, ok := s.auth.sessions[hashToken(c.Value)]
 	if ok {
@@ -227,7 +227,7 @@ func (s *Server) totpEnable(_ http.ResponseWriter, r *http.Request) (any, error)
 // keepOnly ferme les autres sessions du compte connecté et dit si la sienne doit encore activer la
 // double authentification.
 func (s *Server) keepOnly(r *http.Request, enroll bool) {
-	c, _ := r.Cookie(cookieName)
+	c, _ := r.Cookie(s.cookieName())
 	keep := hashToken(c.Value)
 	s.auth.mu.Lock()
 	defer s.auth.mu.Unlock()

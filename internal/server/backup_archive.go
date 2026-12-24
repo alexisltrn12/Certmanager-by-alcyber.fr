@@ -39,7 +39,8 @@ const (
 	backupMaster   = "data/master.key"
 	backupManifest = "manifest.json"
 	backupSig      = "manifest.sig"
-	backupSmall    = 16 << 20 // taille maximale des fichiers gardés en mémoire
+	backupCompose  = "config/compose/" // compose.yaml et .env, depuis la 1.24
+	backupSmall    = 16 << 20          // taille maximale des fichiers gardés en mémoire
 )
 
 type backupFile struct {
@@ -55,8 +56,9 @@ type manifest struct {
 	Version   string       `json:"version"`
 	CreatedAt time.Time    `json:"createdAt"`
 	Host      string       `json:"host"`
-	EnvKey    bool         `json:"envKey"`          // la clé maîtresse venait de CERTMANAGER_MASTER_KEY
-	Hooks     [][]string   `json:"hooks,omitempty"` // commandes externes, dont les scripts ne sont pas sauvegardés
+	EnvKey    bool         `json:"envKey"`            // la clé maîtresse venait de CERTMANAGER_MASTER_KEY
+	Service   string       `json:"service,omitempty"` // nom de Certmanager dans compose.yaml
+	Hooks     [][]string   `json:"hooks,omitempty"`   // commandes externes, dont les scripts ne sont pas sauvegardés
 	Files     []backupFile `json:"files"`
 }
 
@@ -75,7 +77,7 @@ var recoveryKey = regexp.MustCompile(`AGE-SECRET-KEY-1[0-9A-Z]{58}`)
 func parseRecoveryKey(s string) (*age.X25519Identity, error) {
 	id, err := age.ParseX25519Identity(recoveryKey.FindString(strings.ToUpper(strings.Join(strings.Fields(s), ""))))
 	if err != nil {
-		return nil, bad("clé de restauration illisible : copiez-la en entier, de « AGE-SECRET-KEY- » jusqu'à la fin")
+		return nil, errKeyText
 	}
 	return id, nil
 }
@@ -157,7 +159,30 @@ func (s *Server) backupFiles(db string) ([]backupFile, *manifest, error) {
 	if env.Len() > 0 {
 		files = append(files, memFile("config/variables.env", "", []byte(env.String())))
 	}
+	if x := s.composeCopy(); x != nil && !x.Shared {
+		m.Service = x.Service
+		for _, f := range x.Files {
+			files = append(files, memFile(backupCompose+path.Base(f.Path), f.Path, f.Content))
+		}
+	}
 	return files, m, nil
+}
+
+// composeCopy lit la copie déposée par certupdater ; nil si elle n'existe pas ou n'est pas utilisable.
+func (s *Server) composeCopy() *proto.ComposeCopy {
+	var x proto.ComposeCopy
+	if !readSmall(filepath.Join(s.cfg.DataDir, proto.ComposeFile), &x) || !x.Shared && (x.Service == "" || len(x.Files) == 0) {
+		return nil
+	}
+	seen := map[string]bool{"": true, ".": true, "..": true, "/": true}
+	for _, f := range x.Files {
+		n := path.Base(f.Path)
+		if seen[n] || f.Env != (n == ".env") { // cas rares : deux dossiers, ou un autre nom que .env
+			return nil
+		}
+		seen[n] = true
+	}
+	return &x
 }
 
 // writeBackup écrit une sauvegarde chiffrée dans w, en se servant du dossier tmp pour la copie de la base.
@@ -226,6 +251,14 @@ type backupContent struct {
 	BadKeys []string // certificats dont une clé privée est illisible
 }
 
+var (
+	errOtherKey = errors.New("cette clé de restauration n'est pas celle de cette sauvegarde")
+	errKeyText  = bad("clé de restauration illisible : copiez-la en entier, de « AGE-SECRET-KEY- » jusqu'à la fin")
+)
+
+// WrongKey dit si une nouvelle saisie de la clé peut suffire.
+func WrongKey(err error) bool { return errors.Is(err, errOtherKey) || errors.Is(err, errKeyText) }
+
 func errDamaged(err error) error { return fmt.Errorf("sauvegarde incomplète ou abîmée (%w)", err) }
 
 // readBackup déchiffre une sauvegarde, vérifie sa signature et chaque fichier, puis ouvre la base et essaie toutes les
@@ -235,7 +268,7 @@ func readBackup(r io.Reader, id age.Identity, pub ed25519.PublicKey, dir string,
 	if err != nil {
 		var no *age.NoIdentityMatchError
 		if errors.As(err, &no) {
-			return nil, errors.New("cette clé de restauration n'est pas celle de cette sauvegarde")
+			return nil, errOtherKey
 		}
 		return nil, errDamaged(err)
 	}

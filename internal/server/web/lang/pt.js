@@ -652,7 +652,6 @@ loadCatalog({
   "Chaque jour à {0}:00 vers {1}, avec {2} jours gardés.": "Todos os dias às {0}:00 para {1}, guardando {2} dias.",
   "Chaque jour, une copie chiffrée de tout Certmanager part sur une autre machine : base, clés privées, autorités internes, configuration et journal.": "Todos os dias, uma cópia cifrada de todo o Certmanager vai para outra máquina: base de dados, chaves privadas, autoridades internas, configuração e registo.",
   "Clé SSH de Certmanager": "Chave SSH do Certmanager",
-  "Clé de restauration Certmanager {0} ({1})\n\n{2}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer : certserver restore --from SAUVEGARDE.tar.gz.age --to NOUVEAU_DOSSIER_DE_DONNÉES\n": "Chave de restauro do Certmanager {0} ({1})\n\n{2}\n\nSem ela, as cópias são ilegíveis. Guarde-a fora do servidor, por exemplo num cofre de palavras-passe.\nCom ela e uma cópia obtêm-se todas as suas chaves privadas.\n\nPara restaurar: certserver restore --from COPIA.tar.gz.age --to NOVA_PASTA_DE_DADOS\n",
   "Clé de restauration {0}": "Chave de restauro {0}",
   "Comparez-la avec celle affichée par cette machine, pour être sûr de parler à la bonne :": "Compare-a com a apresentada por essa máquina, para ter a certeza de que fala com a certa:",
   "Connexion": "Ligação",
@@ -776,8 +775,17 @@ loadCatalog({
   "Une commande à lancer une seule fois installe un petit programme à côté de Certmanager. Lui seul a le droit de le remplacer, et il n'accepte que les versions officielles, signées.": "Um comando a executar uma única vez instala um pequeno programa ao lado do Certmanager. Só ele o pode substituir, e apenas aceita versões oficiais assinadas.",
   "Vos données sont copiées juste avant. Si la nouvelle version ne démarre pas, l'ancienne revient toute seule.": "Os seus dados são copiados imediatamente antes. Se a nova versão não arrancar, a antiga volta sozinha.",
   "Vous pouvez fermer cette fenêtre : la mise à jour continue. Il faudra vous connecter de nouveau à la fin.": "Pode fechar esta janela: a atualização continua. No fim, terá de iniciar sessão novamente.",
-  "Vous serez prévenu dans le menu dès qu'une nouvelle version sort.": "O menu avisa-o assim que sair uma nova versão."
-},
+  "Vous serez prévenu dans le menu dès qu'une nouvelle version sort.": "O menu avisa-o assim que sair uma nova versão.",
+  "Clé de restauration Certmanager {0} ({1})\n\n{2}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer avec Docker, sur une machine neuve, en root :\n{3}\nPour un simple essai, effacé à la fin :\n{4} --test\n": "Chave de restauro do Certmanager {0} ({1})\n\n{2}\n\nSem ela, as cópias são ilegíveis. Guarde-a fora do servidor, por exemplo num cofre de palavras-passe.\nCom ela e uma cópia obtêm-se todas as suas chaves privadas.\n\nPara restaurar com Docker, numa máquina nova, como root:\n{3}\nPara um simples teste, apagado no fim:\n{4} --test\n",
+  "Essai de restauration.": "Teste de restauro.",
+  "Cette copie n'a pas de réseau et sera effacée. On peut tout consulter et exporter une clé, mais rien changer. Vos serveurs y sont affichés absents : c'est normal.": "Esta cópia não tem rede e será apagada. Pode consultar tudo e exportar uma chave, mas não alterar nada. Os seus servidores aparecem ausentes aqui: é normal.",
+  "Les fichiers compose.yaml et .env sont sauvegardés aussi.": "Os ficheiros compose.yaml e .env também são guardados na cópia de segurança.",
+  "compose.yaml n'est pas sauvegardé, car il décrit aussi d'autres services, dont les mots de passe ne doivent pas arriver ici. Gardez-en une copie.": "compose.yaml não é guardado na cópia, porque descreve também outros serviços, cujas palavras-passe não devem chegar aqui. Guarde uma cópia.",
+  "compose.yaml n'est pas sauvegardé : gardez-en une copie. Si le bouton de mise à jour est activé, il s'ajoutera de lui-même en quelques minutes.": "compose.yaml não é guardado na cópia: guarde uma. Se o botão de atualização estiver ativado, será acrescentado sozinho em poucos minutos.",
+  "Restaurer, ou essayer une sauvegarde pour de vrai": "Restaurar, ou testar uma cópia a sério",
+  "Pour un essai, sur n'importe quelle machine Linux avec Docker, en root. La copie démarre à part, sans réseau, et tout est effacé à la fin :": "Para um teste, em qualquer máquina Linux com Docker, como root. A cópia arranca à parte, sem rede, e tudo é apagado no fim:",
+  "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Para substituir um servidor perdido, na nova máquina:"
+ },
  "server": {
   "Ancienne autorité interne retirée": "Autoridade interna antiga removida",
   "Autorité interne remplacée, tous les serveurs connaissent la nouvelle": "Autoridade interna substituída, todos os servidores conhecem a nova",
@@ -1237,6 +1245,7 @@ loadCatalog({
   "version inattendue : {0}": "versão inesperada: {0}",
   "{0} est absent de l'archive": "{0} não está no arquivo",
   "l'ancienne version et ses données sont de nouveau en service : {0}": "a versão antiga e os seus dados estão de novo em serviço: {0}",
-  "la version {0} n'est pas encore prête : réessayez dans quelques minutes": "a versão {0} ainda não está pronta: tente novamente dentro de alguns minutos"
-}
+  "la version {0} n'est pas encore prête : réessayez dans quelques minutes": "a versão {0} ainda não está pronta: tente novamente dentro de alguns minutos",
+  "ce serveur est un essai de restauration : on peut seulement le consulter": "este servidor é um teste de restauro: só pode ser consultado"
+ }
 });

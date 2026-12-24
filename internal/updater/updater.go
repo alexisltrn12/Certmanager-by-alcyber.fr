@@ -122,6 +122,7 @@ func (u *Updater) Run(ctx context.Context) error {
 		if time.Since(seen) >= seenEvery {
 			seen = time.Now()
 			u.report()
+			u.shareCompose(ctx)
 			if u.st.Phase == phaseKept && time.Since(u.st.At) > keepFor {
 				if err := u.forget(ctx); err != nil {
 					log.Print(err)
@@ -173,6 +174,14 @@ func (u *Updater) report() {
 }
 
 func (u *Updater) writeStatus() error {
+	b, err := json.Marshal(u.st.Status)
+	if err != nil {
+		return err
+	}
+	return u.writeData(proto.UpdaterStatusFile, b)
+}
+
+func (u *Updater) writeData(name string, b []byte) error {
 	root, err := os.OpenRoot(u.data)
 	if err != nil {
 		return err
@@ -182,20 +191,20 @@ func (u *Updater) writeStatus() error {
 	if err != nil {
 		return err
 	}
-	const tmp = ".tmp-" + proto.UpdaterStatusFile
+	tmp := ".tmp-" + name
 	root.RemoveAll(tmp)
 	f, err := root.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
-	err = json.NewEncoder(f).Encode(u.st.Status)
+	_, err = f.Write(b)
 	if own, ok := dir.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 {
 		err = errors.Join(err, f.Chown(int(own.Uid), int(own.Gid)))
 	}
 	if err = errors.Join(err, f.Close()); err != nil {
 		return err
 	}
-	return root.Rename(tmp, proto.UpdaterStatusFile)
+	return root.Rename(tmp, name)
 }
 
 func (u *Updater) step(s string) {

@@ -31,6 +31,9 @@ type Config struct {
 	TrustedProxies []string `json:"trusted_proxies"`
 	proxies        []netip.Prefix
 
+	// Essai de restauration : l'interface se consulte, mais rien ne part et rien n'est renouvelé. Voir restore_docker.go.
+	Trial bool `json:"-"`
+
 	path string // emplacement de ce fichier, pour le sauvegarder
 }
 
@@ -112,6 +115,12 @@ func LoadConfig(path string) (*Config, error) {
 		if c.CheckUpdates, err = strconv.ParseBool(v); err != nil {
 			return nil, errors.New("configuration : CERTMANAGER_CHECK_UPDATES doit valoir true ou false")
 		}
+	}
+	if v := os.Getenv(trialEnv); v != "" {
+		if c.Trial, err = strconv.ParseBool(v); err != nil {
+			return nil, errors.New("configuration : " + trialEnv + " doit valoir true ou false")
+		}
+		c.CheckUpdates = c.CheckUpdates && !c.Trial
 	}
 	if len(c.Hostnames) == 0 {
 		return nil, errors.New("configuration : « hostnames » (ou la variable CERTMANAGER_HOSTNAMES) doit contenir le nom ou l'adresse IP du serveur")

@@ -125,13 +125,15 @@ func (s *Server) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.ctx = ctx
-	s.wg.Add(6)
-	go func() { defer s.wg.Done(); s.notifier(ctx) }()
-	go func() { defer s.wg.Done(); s.scheduler(ctx) }()
-	go func() { defer s.wg.Done(); s.watchAccounts(ctx) }()
-	go func() { defer s.wg.Done(); s.siemRun(ctx) }()
-	go func() { defer s.wg.Done(); s.backupRun(ctx) }()
-	go func() { defer s.wg.Done(); s.watchUpdate(ctx) }()
+	if !s.cfg.Trial {
+		s.wg.Add(6)
+		go func() { defer s.wg.Done(); s.notifier(ctx) }()
+		go func() { defer s.wg.Done(); s.scheduler(ctx) }()
+		go func() { defer s.wg.Done(); s.watchAccounts(ctx) }()
+		go func() { defer s.wg.Done(); s.siemRun(ctx) }()
+		go func() { defer s.wg.Done(); s.backupRun(ctx) }()
+		go func() { defer s.wg.Done(); s.watchUpdate(ctx) }()
+	}
 
 	if s.cfg.CheckUpdates {
 		s.wg.Add(1)
@@ -236,6 +238,9 @@ func (s *Server) success(r *http.Request, format string, a ...any) {
 }
 
 func (s *Server) queue(a alert) {
+	if s.cfg.Trial {
+		return
+	}
 	select {
 	case s.notifyCh <- a:
 	default:

@@ -68,6 +68,8 @@ func readJSON(r *http.Request, v any) error {
 	return nil
 }
 
+var errTrial = httpError{403, "ce serveur est un essai de restauration : on peut seulement le consulter"}
+
 // action est une adresse de l'interface, avec le rôle minimal pour l'utiliser.
 type action struct {
 	pattern string
@@ -161,21 +163,26 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/login", reply(s.loginOptions))
 
 	for _, a := range s.api() {
+		if s.cfg.Trial && !trialAllowed(a) {
+			a.h = func(http.ResponseWriter, *http.Request) (any, error) { return nil, errTrial }
+		}
 		mux.HandleFunc(a.pattern, reply(s.csrf(s.allow(a.min, a.h))))
 	}
 
-	for _, m := range []string{"POST", "GET", "DELETE"} { // les deux derniers sont refusés par le protocole, avec le bon code
-		mux.Handle(m+" "+mcpPath, s.mcpHandler())
-	}
+	if !s.cfg.Trial { // ni agents, ni IA : ils parlent au vrai serveur
+		for _, m := range []string{"POST", "GET", "DELETE"} { // les deux derniers sont refusés par le protocole, avec le bon code
+			mux.Handle(m+" "+mcpPath, s.mcpHandler())
+		}
 
-	mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
-	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
-	mux.HandleFunc("POST "+syncPath, reply(s.agent(s.agentSync)))
-	mux.HandleFunc("POST /agent/v1/relink", reply(s.agentRelink))
-	mux.HandleFunc("GET /agent/v1/check", reply(s.agent(func(*Agent, *http.Request) (any, error) { return nil, nil })))
-	mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
-	mux.HandleFunc("POST /agent/v1/deployments/{id}/report", reply(s.agent(s.agentReport)))
-	mux.HandleFunc("POST /agent/v1/discovery", reply(s.agent(s.agentDiscovery)))
+		mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
+		mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
+		mux.HandleFunc("POST "+syncPath, reply(s.agent(s.agentSync)))
+		mux.HandleFunc("POST /agent/v1/relink", reply(s.agentRelink))
+		mux.HandleFunc("GET /agent/v1/check", reply(s.agent(func(*Agent, *http.Request) (any, error) { return nil, nil })))
+		mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
+		mux.HandleFunc("POST /agent/v1/deployments/{id}/report", reply(s.agent(s.agentReport)))
+		mux.HandleFunc("POST /agent/v1/discovery", reply(s.agent(s.agentDiscovery)))
+	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.RemoteAddr = net.JoinHostPort(realIP(r, s.cfg.proxies), "0")
@@ -204,6 +211,14 @@ type session struct {
 	setupExp time.Time
 }
 
+// cookieName diffère pendant un essai : un navigateur ne sépare pas les ports, et l'essai fermerait la session du vrai serveur.
+func (s *Server) cookieName() string {
+	if s.cfg.Trial {
+		return "__Host-cm-essai"
+	}
+	return "__Host-cm"
+}
+
 func (x session) local() bool { return x.account == "" }
 
 type auth struct {
@@ -220,7 +235,6 @@ const (
 	sessionTTL  = 8 * time.Hour
 	failWindow  = 15 * time.Minute
 	maxFailures = 5
-	cookieName  = "__Host-cm"
 )
 
 func newAuth() *auth {
@@ -334,7 +348,7 @@ func (s *Server) session(r *http.Request) (session, bool) {
 	if x, ok := r.Context().Value(sessionKey{}).(session); ok { // posée par withKey seulement
 		return x, true
 	}
-	c, err := r.Cookie(cookieName)
+	c, err := r.Cookie(s.cookieName())
 	if err != nil {
 		return session{}, false
 	}
@@ -501,7 +515,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	s.auth.sessions[hashToken(tok)] = x
 	s.auth.mu.Unlock()
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Secure: true, HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: tok, Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	if x.local() {
 		s.eventBy(r, "info", "Connexion de %s depuis %s", localAdmin, clientIP(r))
@@ -512,12 +526,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 func (s *Server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
-	if c, err := r.Cookie(cookieName); err == nil {
+	if c, err := r.Cookie(s.cookieName()); err == nil {
 		s.auth.mu.Lock()
 		delete(s.auth.sessions, hashToken(c.Value))
 		s.auth.mu.Unlock()
 	}
-	http.SetCookie(w, &http.Cookie{Name: cookieName, Path: "/", Secure: true, HttpOnly: true, MaxAge: -1})
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Path: "/", Secure: true, HttpOnly: true, MaxAge: -1})
 	return nil, nil
 }
 
@@ -550,7 +564,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 		return nil, err
 	}
 	// Les autres sessions sont fermées.
-	c, _ := r.Cookie(cookieName)
+	c, _ := r.Cookie(s.cookieName())
 	keep := hashToken(c.Value)
 	s.auth.mu.Lock()
 	for k := range s.auth.sessions {
@@ -664,7 +678,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		ev = ev[:200]
 	}
 	out := map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
-		"login": me.login, "role": me.role.key(), "totp": totpView(db, me.account), "agentFiles": s.agentFiles(), "now": time.Now().UTC()}
+		"login": me.login, "role": me.role.key(), "totp": totpView(db, me.account), "agentFiles": s.agentFiles(), "now": time.Now().UTC(), "trial": s.cfg.Trial}
 	if me.role >= roleAdmin { // les réglages ne sont pas envoyés aux autres
 		out["trash"], out["pfxDefault"] = db.trashView(), db.PFXPassEnc != ""
 		out["alerts"], out["webhook"], out["alertDays"] = s.alertsConfigured(), s.cfg.Alerts.WebhookURL != "", s.alertDays()

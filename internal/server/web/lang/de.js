@@ -652,7 +652,6 @@ loadCatalog({
   "Chaque jour à {0}:00 vers {1}, avec {2} jours gardés.": "Täglich um {0}:00 nach {1}, {2} Tage werden aufbewahrt.",
   "Chaque jour, une copie chiffrée de tout Certmanager part sur une autre machine : base, clés privées, autorités internes, configuration et journal.": "Jeden Tag geht eine verschlüsselte Kopie von ganz Certmanager auf eine andere Maschine: Datenbank, private Schlüssel, interne Zertifizierungsstellen, Konfiguration und Protokoll.",
   "Clé SSH de Certmanager": "SSH-Schlüssel von Certmanager",
-  "Clé de restauration Certmanager {0} ({1})\n\n{2}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer : certserver restore --from SAUVEGARDE.tar.gz.age --to NOUVEAU_DOSSIER_DE_DONNÉES\n": "Certmanager-Wiederherstellungsschlüssel {0} ({1})\n\n{2}\n\nOhne ihn sind die Sicherungen unlesbar. Bewahren Sie ihn außerhalb des Servers auf, zum Beispiel in einem Passwort-Tresor.\nMit ihm und einer Sicherung erhält man alle Ihre privaten Schlüssel.\n\nWiederherstellen: certserver restore --from SICHERUNG.tar.gz.age --to NEUER_DATENORDNER\n",
   "Clé de restauration {0}": "Wiederherstellungsschlüssel {0}",
   "Comparez-la avec celle affichée par cette machine, pour être sûr de parler à la bonne :": "Vergleichen Sie ihn mit dem, den diese Maschine anzeigt, um sicher mit der richtigen zu sprechen:",
   "Connexion": "Anmeldung",
@@ -776,8 +775,17 @@ loadCatalog({
   "Une commande à lancer une seule fois installe un petit programme à côté de Certmanager. Lui seul a le droit de le remplacer, et il n'accepte que les versions officielles, signées.": "Ein nur einmal auszuführender Befehl installiert ein kleines Programm neben Certmanager. Nur dieses darf ihn ersetzen, und es akzeptiert nur offizielle, signierte Versionen.",
   "Vos données sont copiées juste avant. Si la nouvelle version ne démarre pas, l'ancienne revient toute seule.": "Ihre Daten werden unmittelbar davor kopiert. Startet die neue Version nicht, kommt die alte von selbst zurück.",
   "Vous pouvez fermer cette fenêtre : la mise à jour continue. Il faudra vous connecter de nouveau à la fin.": "Sie können dieses Fenster schließen: Die Aktualisierung läuft weiter. Am Ende müssen Sie sich erneut anmelden.",
-  "Vous serez prévenu dans le menu dès qu'une nouvelle version sort.": "Das Menü informiert Sie, sobald eine neue Version erscheint."
-},
+  "Vous serez prévenu dans le menu dès qu'une nouvelle version sort.": "Das Menü informiert Sie, sobald eine neue Version erscheint.",
+  "Clé de restauration Certmanager {0} ({1})\n\n{2}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer avec Docker, sur une machine neuve, en root :\n{3}\nPour un simple essai, effacé à la fin :\n{4} --test\n": "Certmanager-Wiederherstellungsschlüssel {0} ({1})\n\n{2}\n\nOhne ihn sind die Sicherungen unlesbar. Bewahren Sie ihn außerhalb des Servers auf, zum Beispiel in einem Passwort-Tresor.\nMit ihm und einer Sicherung erhält man alle Ihre privaten Schlüssel.\n\nMit Docker wiederherstellen, auf einem neuen Rechner, als root:\n{3}\nNur zum Testen, am Ende gelöscht:\n{4} --test\n",
+  "Essai de restauration.": "Wiederherstellungstest.",
+  "Cette copie n'a pas de réseau et sera effacée. On peut tout consulter et exporter une clé, mais rien changer. Vos serveurs y sont affichés absents : c'est normal.": "Diese Kopie hat kein Netzwerk und wird gelöscht. Sie können alles ansehen und einen Schlüssel exportieren, aber nichts ändern. Ihre Server erscheinen hier als abwesend: Das ist normal.",
+  "Les fichiers compose.yaml et .env sont sauvegardés aussi.": "Die Dateien compose.yaml und .env werden ebenfalls gesichert.",
+  "compose.yaml n'est pas sauvegardé, car il décrit aussi d'autres services, dont les mots de passe ne doivent pas arriver ici. Gardez-en une copie.": "compose.yaml wird nicht gesichert, weil sie auch andere Dienste beschreibt, deren Passwörter nicht hierher gelangen dürfen. Bewahren Sie eine Kopie auf.",
+  "compose.yaml n'est pas sauvegardé : gardez-en une copie. Si le bouton de mise à jour est activé, il s'ajoutera de lui-même en quelques minutes.": "compose.yaml wird nicht gesichert: Bewahren Sie eine Kopie auf. Ist die Aktualisierungsschaltfläche aktiviert, wird die Datei innerhalb weniger Minuten von selbst hinzugefügt.",
+  "Restaurer, ou essayer une sauvegarde pour de vrai": "Wiederherstellen oder eine Sicherung wirklich ausprobieren",
+  "Pour un essai, sur n'importe quelle machine Linux avec Docker, en root. La copie démarre à part, sans réseau, et tout est effacé à la fin :": "Für einen Test, auf einem beliebigen Linux-Rechner mit Docker, als root. Die Kopie startet getrennt, ohne Netzwerk, und am Ende wird alles gelöscht:",
+  "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Um einen verlorenen Server zu ersetzen, auf dem neuen Rechner:"
+ },
  "server": {
   "Ancienne autorité interne retirée": "Alte interne Zertifizierungsstelle entfernt",
   "Autorité interne remplacée, tous les serveurs connaissent la nouvelle": "Interne Zertifizierungsstelle ersetzt, alle Server kennen die neue",
@@ -1237,6 +1245,7 @@ loadCatalog({
   "version inattendue : {0}": "unerwartete Version: {0}",
   "{0} est absent de l'archive": "{0} fehlt im Archiv",
   "l'ancienne version et ses données sont de nouveau en service : {0}": "die alte Version und ihre Daten sind wieder in Betrieb: {0}",
-  "la version {0} n'est pas encore prête : réessayez dans quelques minutes": "Version {0} ist noch nicht bereit: Versuchen Sie es in einigen Minuten erneut"
-}
+  "la version {0} n'est pas encore prête : réessayez dans quelques minutes": "Version {0} ist noch nicht bereit: Versuchen Sie es in einigen Minuten erneut",
+  "ce serveur est un essai de restauration : on peut seulement le consulter": "dieser Server ist ein Wiederherstellungstest: Er kann nur angesehen werden"
+ }
 });

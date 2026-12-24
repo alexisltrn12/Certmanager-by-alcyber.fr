@@ -30,6 +30,8 @@ type compose struct {
 
 	conf  *Config
 	fresh string // image vérifiée par prepare
+
+	seen, shareErr string // dernier état copié pour la sauvegarde, et dernière erreur
 }
 
 func (c *compose) cmd(ctx context.Context, args ...string) (string, error) {

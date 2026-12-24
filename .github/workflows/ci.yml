@@ -1,7 +1,7 @@
 name: CI
 on:
   push:
-    branches: [main]
+    branches: [main, "version-*"]
     tags: ["v*"]
   pull_request:
 permissions:
@@ -39,6 +39,30 @@ jobs:
           systemctl is-active certupdater
           curl -fsSk -o /dev/null https://localhost:8443/
           sudo sh < /tmp/install.sh
+      - name: Sauvegarder, essayer la sauvegarde à part, puis tout restaurer
+        run: |
+          api() { curl -fsSk -b /tmp/c -c /tmp/c -H 'X-Certmanager: 1' -X "$1" "https://localhost:8443$2" -d "$3"; }
+          # compose.yaml fait partie de la sauvegarde : certupdater en dépose une copie.
+          sudo mkdir -m 777 /srv/sauvegardes
+          sudo sed -i 's#- donnees:/data#- donnees:/data\n      - /srv/sauvegardes:/sauvegardes#' /opt/certmanager/compose.yaml
+          (cd /opt/certmanager && sudo docker compose up -d --wait)
+          data=$(docker volume inspect certmanager_donnees --format '{{.Mountpoint}}')
+          sudo rm -f "$data/compose.json" # la copie d'avant ce changement
+          timeout 150 sh -c "until sudo grep -q certmanager $data/compose.json; do sleep 3; done"
+          api POST /api/login '{"login":"admin","password":"certmanager"}'
+          api POST /api/password '{"next":"mot-de-passe-de-la-ci"}'
+          key=$(api POST /api/backup/prepare '{}' | jq -r .key); echo "$key" > /tmp/cle
+          api POST /api/backup "{\"kind\":\"folder\",\"dir\":\"/sauvegardes\",\"hour\":2,\"keep\":30,\"recoveryKey\":\"$key\",\"confirm\":\"mot-de-passe-de-la-ci\"}"
+          timeout 60 sh -c 'until ls /srv/sauvegardes/*.age; do sleep 1; done'
+          restore() { sudo sh -s -- restore --from /srv/sauvegardes --key-file /tmp/cle "$@" < /tmp/install.sh; }
+          restore --test --yes
+          test ! -e /opt/certmanager-essai
+          if restore --yes; then echo "une installation en service a été remplacée"; exit 1; fi
+          (cd /opt/certmanager && sudo docker compose down -v) && sudo rm -rf /opt/certmanager
+          restore --yes
+          grep -q /srv/sauvegardes <(sudo cat /opt/certmanager/compose.yaml)
+          systemctl is-active certupdater
+          api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
   # Une version publiée sans signature priverait tous les agents de cette mise à jour.
   signature:
     if: startsWith(github.ref, 'refs/tags/v')

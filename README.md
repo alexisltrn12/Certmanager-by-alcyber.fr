@@ -153,6 +153,10 @@ L'agent peut venir de trois endroits :
 - **GitHub** : l'archive de la même version ;
 - **un fichier que vous avez déjà**, par exemple pris avec le bouton « Télécharger l'agent ».
 
+Une machine retirée dans « Serveurs » se relie avec une nouvelle commande, sans rien de plus : ses réglages locaux sont gardés. Si
+son accès est encore valable, ou si son serveur ne répond pas, l'agent ne change rien et explique pourquoi ; `--force`, après
+`enroll`, passe outre.
+
 Le fichier de l'agent se télécharge sans connexion, à l'adresse `/agent/v1/download/…` : il ne contient aucun secret.
 
 ## 3. Installer un certificat
@@ -343,8 +347,28 @@ sauvegardes sont inutilisables. Avec elle et une sauvegarde, on obtient toutes v
 - **Durée** : la dernière sauvegarde de chaque jour est gardée, 30 jours par défaut.
 - **Contre un rançongiciel** : le serveur peut effacer ses sauvegardes, donc un pirate qui le contrôle aussi. Activez les
   instantanés (snapshots) sur le NAS, ou copiez-y les fichiers ailleurs.
-- **Non compris** : `compose.yaml` et les scripts `dns_hook` ou `command`. Gardez-en une copie. La restauration rappelle le nom
-  de ces scripts.
+- **`compose.yaml` et `.env`** (Docker) : compris depuis la 1.24, si le [bouton de mise à jour](#activer-le-bouton) est
+  activé. Le conteneur ne voit pas ces fichiers : c'est `certupdater` qui en dépose une copie dans le dossier de données, à
+  chaque changement. Si votre `compose.yaml` décrit aussi d'autres services, rien n'est copié, pour ne pas donner leurs mots de
+  passe à Certmanager. « Réglages » dit ce qu'il en est ; s'ils ne sont pas compris, gardez-en une copie.
+- **Non compris** : les scripts `dns_hook` ou `command`. Gardez-en une copie. La restauration rappelle leur nom.
+
+### Essayer une sauvegarde
+
+Sur n'importe quelle machine Linux avec Docker, même celle du vrai serveur, en root :
+
+```sh
+curl -fsSL https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/latest/download/install.sh | sh -s -- restore --test
+```
+
+La commande demande où est la sauvegarde (`\\serveur\partage\dossier`, `sftp://utilisateur@serveur/dossier` ou un fichier de la
+machine), laquelle prendre, puis la clé de restauration. Elle démarre une copie de Certmanager et donne son adresse, sur le port 9443.
+Regardez, connectez-vous, puis appuyez sur Entrée : tout est effacé, même si vous perdez la connexion à la machine avant.
+
+Cette copie ne peut gêner ni votre vrai serveur, ni vos machines. Elle est sur un réseau Docker sans issue, et Certmanager
+sait qu'il s'agit d'un essai : pas d'e-mail, de renouvellement, de sauvegarde ni d'agent. On peut la consulter et exporter une
+clé, rien d'autre. Vos serveurs y sont affichés absents, et seul le compte `admin` peut s'y connecter. Si la machine s'éteint
+pendant l'essai, `/opt/certmanager-essai` reste sur son disque : le prochain essai l'efface, ou supprimez-le à la main.
 
 ### Restaurer
 
@@ -352,24 +376,24 @@ Ce qui a changé depuis la dernière sauvegarde est perdu : un certificat import
 machine ajoutée entre-temps est à relier de nouveau. L'ancien serveur doit être arrêté. Gardez le même nom et le même port :
 les agents se reconnectent alors seuls.
 
-**Avec Docker**, sur la nouvelle machine, avec la sauvegarde copiée dans `/root/sauvegarde.tar.gz.age` :
+**Avec Docker**, sur la nouvelle machine, en root :
 
 ```sh
-mkdir -p /opt/certmanager/data && chown 10001:10001 /opt/certmanager/data
-docker run --rm -it --network none --user 0 -v /opt/certmanager:/opt/certmanager \
-  -v /root/sauvegarde.tar.gz.age:/sauvegarde.age:ro ghcr.io/alexisltrn12/certmanager:latest \
-  restore --from /sauvegarde.age --to /opt/certmanager/data
+curl -fsSL https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/latest/download/install.sh | sh -s -- restore
 ```
 
-La clé de restauration est demandée. Le dossier `a-remettre-en-place` contient ensuite `server.json` et les variables :
-remettez-les à côté de votre `compose.yaml`, qui doit monter `./data` sur `/data`, effacez ce dossier, puis lancez
-`docker compose up -d --wait`.
+Elle pose les mêmes questions que l'essai, remet tout dans `/opt/certmanager`, démarre Certmanager et active le bouton de mise
+à jour. Elle refuse de toucher à une installation existante. Vos fichiers `compose.yaml` et `.env` reviennent tels quels ; un
+fichier de plus, `compose.restauration.yaml`, indique où sont les données et les réglages restaurés. Gardez-le. Pour une
+sauvegarde faite avant la 1.24, sans `compose.yaml`, celui d'origine est repris : si vous aviez changé les ports, remettez-les.
+
+Pour ne pas répondre aux questions : `--from ADRESSE`, `--key-file FICHIER` et `--yes`.
 
 **Sans Docker** : `sudo ./certserver restore --from sauvegarde.tar.gz.age --to /var/lib/certmanager`, remettez `server.json` dans
-`/etc/certmanager`, puis `sudo ./certserver install`.
+`/etc/certmanager`, puis `sudo ./certserver install`. `--from` accepte aussi un dossier, un partage Windows ou une adresse `sftp://`.
 
 Rien n'est écrit si la sauvegarde est abîmée, si la clé n'est pas la bonne ou si le dossier n'est pas vide. Avec `--check` à la
-place de `--to`, la commande contrôle la sauvegarde sans rien restaurer. Le format est celui
+place de `--to`, `certserver restore` contrôle la sauvegarde sans rien restaurer. Le format est celui
 d'[age](https://age-encryption.org) : en dernier recours, `age -d -i cle.txt sauvegarde.tar.gz.age | tar xz` suffit.
 
 Revenir à une version antérieure à la 1.17 efface ce réglage.
@@ -784,6 +808,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Accès pour une IA (MCP) | environnement de test seulement |
 | Envoi du journal vers un SIEM | environnement de test seulement (rsyslog), pas encore essayé avec un SIEM du commerce |
 | Sauvegarde et restauration | environnement de test seulement (OpenSSH en SFTP, partage Samba, Docker), avec perte complète du serveur ; pas encore essayé avec un NAS du commerce ni avec un partage de Windows Server |
+| Restauration en une commande, essai isolé | environnement de test seulement (Docker 29, x86-64) : sauvegardes 1.22, 1.23 et 1.24, partage Samba, connexion coupée au milieu |
 | Adresse de l'interface, renvoi de `http://` vers `https://` | environnement de test seulement (Chrome, agents 1.18 et 1.19 sous Linux) ; ports 443 et 80 pas encore essayés avec Docker |
 | Contrôle avant installation | environnement de test seulement (Nginx sous Ubuntu) ; pas encore testé sous Windows |
 | Révocation | environnement de test seulement (Pebble, l'autorité d'essai de Let's Encrypt) |

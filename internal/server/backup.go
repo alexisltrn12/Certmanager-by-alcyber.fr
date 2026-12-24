@@ -438,6 +438,7 @@ type backupView struct {
 	State       *BackupState `json:"state"`
 	Running     string       `json:"running"`
 	Next        time.Time    `json:"next"`
+	Compose     string       `json:"compose"` // yes | shared | no ; vide sans Docker
 }
 
 // recoveryID est un nom court pour la clé de restauration, affiché dans l'interface et dans le fichier téléchargé.
@@ -448,9 +449,17 @@ func (s *Server) backupView(db *DB, now time.Time) *backupView {
 	if c == nil {
 		return nil
 	}
-	v := &backupView{c.Kind, c.Host, c.Port, c.User, c.Auth, c.HostKey, "", c.Dir, c.where(), c.Hour, c.Keep, recoveryID(c.Recipient), db.BackupState, "", backupNext(c, db.BackupState, now)}
+	v := &backupView{c.Kind, c.Host, c.Port, c.User, c.Auth, c.HostKey, "", c.Dir, c.where(), c.Hour, c.Keep, recoveryID(c.Recipient), db.BackupState, "", backupNext(c, db.BackupState, now), ""}
 	if k, _, _, _, err := ssh.ParseAuthorizedKey([]byte(c.HostKey)); err == nil {
 		v.Fingerprint = ssh.FingerprintSHA256(k)
+	}
+	if x := s.composeCopy(); s.cfg.Trial {
+	} else if x != nil && x.Shared {
+		v.Compose = "shared"
+	} else if x != nil {
+		v.Compose = "yes"
+	} else if inDocker() {
+		v.Compose = "no"
 	}
 	s.backup.mu.Lock()
 	v.Running = s.backup.running

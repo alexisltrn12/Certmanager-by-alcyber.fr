@@ -148,6 +148,7 @@ button.row:focus-visible { outline-offset: -3px; }
 .notice { border-radius: var(--r-s); padding: .75rem 1rem; background: color-mix(in srgb, var(--bad) 10%, transparent); overflow-wrap: anywhere; white-space: pre-wrap; }
 .remind { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem 1.5rem; margin-bottom: 1.25rem; padding: 1rem 1.25rem; white-space: normal; }
 .remind p { flex: 1 1 20rem; }
+.trial { margin-bottom: 1.25rem; background: color-mix(in srgb, var(--action) 12%, transparent); }
 
 /* ---- Premiers pas ---- */
 .steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); gap: 1rem; margin-top: 1.25rem; }

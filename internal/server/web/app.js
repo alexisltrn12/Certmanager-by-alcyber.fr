@@ -1053,7 +1053,8 @@ function siemSection() {
 }
 
 // ---- Sauvegarde ----
-const backupKeyText = (k) => T`Clé de restauration Certmanager ${k.keyId} (${location.host})\n\n${k.key}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer : certserver restore --from SAUVEGARDE.tar.gz.age --to NOUVEAU_DOSSIER_DE_DONNÉES\n`;
+const RESTORE = "curl -fsSL https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/latest/download/install.sh | sh -s -- restore";
+const backupKeyText = (k) => T`Clé de restauration Certmanager ${k.keyId} (${location.host})\n\n${k.key}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer avec Docker, sur une machine neuve, en root :\n${RESTORE}\nPour un simple essai, effacé à la fin :\n${RESTORE} --test\n`;
 
 // Première étape : la destination. draft garde la saisie quand on revient de la seconde.
 async function dlgBackup(draft) {
@@ -1148,12 +1149,18 @@ function backupSection() {
     x.checkErr && h("p", { class: "notice error" }, T`Le dernier test de restauration a échoué : ${fromServer(x.checkErr)}`),
     has(x.checkedAt) ? h("p", null, T`Restauration testée avec votre clé le ${fmtTime(x.checkedAt)} : ${x.certs} certificat(s), ${x.agents} serveur(s).`)
       : h("p", null, T`Restauration jamais testée avec votre clé ${b.keyId}. Faites-le une fois, puis de temps en temps.`),
+    b.compose === "yes" && h("p", null, T`Les fichiers compose.yaml et .env sont sauvegardés aussi.`),
+    b.compose === "shared" && h("p", { class: "notice" }, T`compose.yaml n'est pas sauvegardé, car il décrit aussi d'autres services, dont les mots de passe ne doivent pas arriver ici. Gardez-en une copie.`),
+    b.compose === "no" && h("p", { class: "notice" }, T`compose.yaml n'est pas sauvegardé : gardez-en une copie. Si le bouton de mise à jour est activé, il s'ajoutera de lui-même en quelques minutes.`),
     !S.alerts && h("p", { class: "notice" }, T`Aucune alerte n'est réglée : personne ne sera prévenu si une sauvegarde échoue. Réglez l'e-mail dans « Notifications ».`),
     h("div", { class: "actions" },
       h("button", { class: "btn", disabled: !!b.running, onclick: async () => { try { await api("POST", "/api/backup/run"); await refresh(); } catch (e) { toast(e.message); } } }, T`Sauvegarder maintenant`),
       h("button", { class: "btn", disabled: !!b.running || !has(x.lastOk), onclick: dlgBackupCheck }, T`Tester la restauration`),
       h("button", { class: "btn", onclick: () => dlgBackup() }, T`Modifier`),
       h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver la sauvegarde`, T`Certmanager ne sera plus sauvegardé. Les sauvegardes déjà faites restent à destination.`, T`Désactiver`, async () => { await api("DELETE", "/api/backup"); toast(T`Sauvegarde désactivée`); await refresh(); }) }, T`Désactiver`)),
+    h("details", null, h("summary", null, T`Restaurer, ou essayer une sauvegarde pour de vrai`), h("div", { class: "stack" },
+      h("p", null, T`Pour un essai, sur n'importe quelle machine Linux avec Docker, en root. La copie démarre à part, sans réseau, et tout est effacé à la fin :`), copyBlock(RESTORE + " --test"),
+      h("p", null, T`Pour remplacer un serveur perdu, sur la nouvelle machine :`), copyBlock(RESTORE))),
   ];
 }
 
@@ -1633,7 +1640,9 @@ function render() {
       h("button", { title: T`Se déconnecter`, "aria-label": T`Se déconnecter`, onclick: async () => { try { await api("POST", "/api/logout"); } catch { /* session déjà fermée */ } S = null; renderLogin(); } }, icon("out"), h("span", null, T`Se déconnecter`))));
   // La page est redessinée en entier : le champ ou le bouton utilisé garde sa place.
   const used = document.activeElement?.id, caret = used && document.activeElement.selectionStart;
-  $app.replaceChildren(nav, h("main", { class: shown !== key && "enter" }, pages[key][1]()));
+  $app.replaceChildren(nav, h("main", { class: shown !== key && "enter" },
+    S.trial && h("p", { class: "notice trial", role: "status" }, h("b", null, T`Essai de restauration.`), " ", T`Cette copie n'a pas de réseau et sera effacée. On peut tout consulter et exporter une clé, mais rien changer. Vos serveurs y sont affichés absents : c'est normal.`),
+    pages[key][1]()));
   const again = used && document.getElementById(used);
   if (again) { again.focus({ preventScroll: true }); if (caret != null) again.setSelectionRange(caret, caret); }
   document.title = `${pages[key][0]} - Certmanager`;

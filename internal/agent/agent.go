@@ -201,6 +201,27 @@ func fetchCA(server, want string) (string, error) {
 	return found, nil
 }
 
+// revoked renvoie nil si le serveur de cet agent, reconnu par son autorité, dit lui-même que son accès n'existe plus.
+// Dans le doute, l'enrôlement en place est gardé.
+func revoked(dir string) error {
+	c, err := Load(dir)
+	if err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		err = c.Check(ctx)
+	}
+	var e *apiError
+	switch {
+	case err == nil:
+		return fmt.Errorf("cet agent est déjà enrôlé, et %s l'accepte : rien n'a été changé. Pour le relier de nouveau, retirez d'abord cette machine "+
+			"dans « Serveurs », ou ajoutez --force après « enroll »", c.Server)
+	case errors.As(err, &e) && e.code == http.StatusUnauthorized:
+		return nil
+	}
+	return fmt.Errorf("cet agent est déjà enrôlé (%s), et son serveur n'a pas confirmé l'avoir retiré : rien n'a été changé (%w). "+
+		"Pour le remplacer quand même, ajoutez --force après « enroll »", filepath.Join(dir, "agent.json"), err)
+}
+
 func Enroll(dir, server, token, name, fingerprint string, force bool) error {
 	server = strings.TrimRight(server, "/")
 	if !strings.HasPrefix(server, "https://") {
@@ -208,7 +229,10 @@ func Enroll(dir, server, token, name, fingerprint string, force bool) error {
 	}
 	path := filepath.Join(dir, "agent.json")
 	if _, err := os.Stat(path); err == nil && !force && !readMachine(dir).Blocked { // une copie n'a rien à perdre
-		return fmt.Errorf("cet agent est déjà enrôlé (%s) ; ajoutez --force pour recommencer", path)
+		if err := revoked(dir); err != nil {
+			return err
+		}
+		fmt.Println("Cette machine avait été retirée de Certmanager : elle est reliée de nouveau.")
 	}
 	c := &Config{Server: server, IntervalSec: 60, AllowedPaths: defaultPaths(), Hooks: map[string]Hook{}, dir: dir}
 	if old, err := Load(dir); err == nil { // garde les réglages locaux

@@ -652,7 +652,6 @@ loadCatalog({
   "Chaque jour à {0}:00 vers {1}, avec {2} jours gardés.": "Every day at {0}:00 to {1}, keeping {2} days.",
   "Chaque jour, une copie chiffrée de tout Certmanager part sur une autre machine : base, clés privées, autorités internes, configuration et journal.": "Every day, an encrypted copy of all of Certmanager goes to another machine: database, private keys, internal authorities, configuration and log.",
   "Clé SSH de Certmanager": "Certmanager's SSH key",
-  "Clé de restauration Certmanager {0} ({1})\n\n{2}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer : certserver restore --from SAUVEGARDE.tar.gz.age --to NOUVEAU_DOSSIER_DE_DONNÉES\n": "Certmanager recovery key {0} ({1})\n\n{2}\n\nWithout it, the backups cannot be read. Keep it off the server, for example in a password vault.\nWith it and a backup, anyone can get all your private keys.\n\nTo restore: certserver restore --from BACKUP.tar.gz.age --to NEW_DATA_FOLDER\n",
   "Clé de restauration {0}": "Recovery key {0}",
   "Comparez-la avec celle affichée par cette machine, pour être sûr de parler à la bonne :": "Compare it with the one shown by that machine, to be sure you are talking to the right one:",
   "Connexion": "Sign-in",
@@ -776,8 +775,17 @@ loadCatalog({
   "Une commande à lancer une seule fois installe un petit programme à côté de Certmanager. Lui seul a le droit de le remplacer, et il n'accepte que les versions officielles, signées.": "A command you run only once installs a small program next to Certmanager. Only that program may replace it, and it accepts only official, signed versions.",
   "Vos données sont copiées juste avant. Si la nouvelle version ne démarre pas, l'ancienne revient toute seule.": "Your data is copied just before. If the new version does not start, the old one comes back by itself.",
   "Vous pouvez fermer cette fenêtre : la mise à jour continue. Il faudra vous connecter de nouveau à la fin.": "You can close this window: the update continues. You will need to sign in again at the end.",
-  "Vous serez prévenu dans le menu dès qu'une nouvelle version sort.": "The menu will tell you as soon as a new version is out."
-},
+  "Vous serez prévenu dans le menu dès qu'une nouvelle version sort.": "The menu will tell you as soon as a new version is out.",
+  "Clé de restauration Certmanager {0} ({1})\n\n{2}\n\nSans elle, les sauvegardes sont illisibles. Gardez-la hors du serveur, par exemple dans un coffre de mots de passe.\nAvec elle et une sauvegarde, on obtient toutes vos clés privées.\n\nPour restaurer avec Docker, sur une machine neuve, en root :\n{3}\nPour un simple essai, effacé à la fin :\n{4} --test\n": "Certmanager recovery key {0} ({1})\n\n{2}\n\nWithout it, the backups cannot be read. Keep it off the server, for example in a password vault.\nWith it and a backup, anyone can get all your private keys.\n\nTo restore with Docker, on a new machine, as root:\n{3}\nFor a simple trial, erased at the end:\n{4} --test\n",
+  "Essai de restauration.": "Restore trial.",
+  "Cette copie n'a pas de réseau et sera effacée. On peut tout consulter et exporter une clé, mais rien changer. Vos serveurs y sont affichés absents : c'est normal.": "This copy has no network and will be erased. You can view everything and export a key, but change nothing. Your servers appear offline here: this is normal.",
+  "Les fichiers compose.yaml et .env sont sauvegardés aussi.": "The compose.yaml and .env files are backed up too.",
+  "compose.yaml n'est pas sauvegardé, car il décrit aussi d'autres services, dont les mots de passe ne doivent pas arriver ici. Gardez-en une copie.": "compose.yaml is not backed up, because it also describes other services, whose passwords must not end up here. Keep a copy of it.",
+  "compose.yaml n'est pas sauvegardé : gardez-en une copie. Si le bouton de mise à jour est activé, il s'ajoutera de lui-même en quelques minutes.": "compose.yaml is not backed up: keep a copy of it. If the update button is enabled, it will be added automatically within a few minutes.",
+  "Restaurer, ou essayer une sauvegarde pour de vrai": "Restore, or try out a backup for real",
+  "Pour un essai, sur n'importe quelle machine Linux avec Docker, en root. La copie démarre à part, sans réseau, et tout est effacé à la fin :": "For a trial, on any Linux machine with Docker, as root. The copy starts separately, without a network, and everything is erased at the end:",
+  "Pour remplacer un serveur perdu, sur la nouvelle machine :": "To replace a lost server, on the new machine:"
+ },
  "server": {
   "Ancienne autorité interne retirée": "Old internal authority removed",
   "Autorité interne remplacée, tous les serveurs connaissent la nouvelle": "Internal authority replaced, all the servers know the new one",
@@ -1237,6 +1245,7 @@ loadCatalog({
   "version inattendue : {0}": "unexpected version: {0}",
   "{0} est absent de l'archive": "{0} is missing from the archive",
   "l'ancienne version et ses données sont de nouveau en service : {0}": "the old version and its data are back in service: {0}",
-  "la version {0} n'est pas encore prête : réessayez dans quelques minutes": "version {0} is not ready yet: try again in a few minutes"
-}
+  "la version {0} n'est pas encore prête : réessayez dans quelques minutes": "version {0} is not ready yet: try again in a few minutes",
+  "ce serveur est un essai de restauration : on peut seulement le consulter": "this server is a restore trial: it can only be viewed"
+ }
 });

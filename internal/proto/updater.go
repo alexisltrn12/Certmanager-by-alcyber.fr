@@ -30,3 +30,19 @@ type UpdaterStatus struct {
 	Failed  bool   `json:"failed"`
 	Message string `json:"message"`
 }
+
+// ComposeFile est la copie de compose.yaml et de .env que certupdater dépose pour la sauvegarde. Le conteneur ne voit pas ces
+// fichiers, et n'a pas à les voir : il reçoit une copie, et rien ne revient jamais vers les originaux.
+const ComposeFile = "compose.json"
+
+type ComposeCopy struct {
+	Service string         `json:"service"` // nom de Certmanager dans compose.yaml
+	Shared  bool           `json:"shared"`  // d'autres services y sont décrits, avec peut-être leurs mots de passe : rien n'est copié
+	Files   []ComposeEntry `json:"files"`   // dans l'ordre où Docker Compose les lit
+}
+
+type ComposeEntry struct {
+	Path    string `json:"path"` // emplacement sur la machine
+	Env     bool   `json:"env"`
+	Content []byte `json:"content"`
+}

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"certmanager/internal/proto"
 	"certmanager/internal/service"
 )
 
@@ -200,6 +201,12 @@ func findUnit(c *Config) error {
 func Uninstall() error {
 	if err := Service().Uninstall(); err != nil {
 		return err
+	}
+	if u, err := Load(); err == nil { // elle ne serait plus à jour
+		if root, err := os.OpenRoot(u.data); err == nil {
+			root.Remove(proto.ComposeFile)
+			root.Close()
+		}
 	}
 	return errors.Join(os.RemoveAll(stateDir), os.Remove(ConfigPath), os.Remove(Service().Bin()))
 }

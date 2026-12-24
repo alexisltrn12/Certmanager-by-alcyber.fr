@@ -1,12 +1,12 @@
 #!/bin/sh
-# Compile le serveur et l'agent pour chaque système, dans bin/.
+# Compile dans bin/ le serveur pour Linux et l'agent pour Linux et Windows.
 set -eu
 cd "$(dirname "$0")"
 build() { # système, processeur, sortie, programme
   CGO_ENABLED=0 GOOS=$1 GOARCH=$2 go build -trimpath -ldflags "-s -w" -o "$3" "./cmd/$4"
 }
 targets="linux/amd64 linux/arm64 windows/amd64"
-# Les agents d'abord : chaque serveur les contient tous, pour les proposer au téléchargement.
+# Les agents d'abord : le serveur les contient tous, pour les proposer au téléchargement.
 for t in $targets; do
   os=${t%/*} arch=${t#*/} d=bin/$os-$arch
   mkdir -p "$d"
@@ -22,6 +22,6 @@ else
 fi
 for t in $targets; do
   os=${t%/*} arch=${t#*/}
-  build "$os" "$arch" "bin/$os-$arch/" certserver
+  [ "$os" != linux ] || build "$os" "$arch" "bin/$os-$arch/" certserver
 done
 (cd bin && find . -type f ! -name SHA256SUMS -exec sha256sum {} + > SHA256SUMS)

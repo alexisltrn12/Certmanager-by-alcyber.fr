@@ -61,7 +61,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for d in linux-amd64 linux-arm64 windows-amd64; do
-            cp -r README.md compose.yaml examples "bin/$d/"
+            if [ "$d" = windows-amd64 ]; then # l'agent seul : le serveur est réservé à Linux
+              mkdir "bin/$d/examples"
+              cp README.md "bin/$d/"
+              cp examples/action-exchange.ps1 "bin/$d/examples/"
+            else
+              cp -r README.md compose.yaml examples "bin/$d/"
+            fi
             [ ! -f LICENSE ] || cp LICENSE "bin/$d/"
             ./licences.sh "bin/$d/licences"
             (cd bin && zip -r "../certmanager-$d.zip" "$d")

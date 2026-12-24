@@ -3,9 +3,11 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p "$1"
-for os in linux windows; do
-  GOOS=$os go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' ./cmd/certserver ./cmd/certagent
-done | sort -u |
+list() { # système, programmes
+  os=$1; shift
+  GOOS=$os go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Dir}}{{end}}{{end}}' "$@"
+}
+{ list linux ./cmd/certserver ./cmd/certagent; list windows ./cmd/certagent; } | sort -u |
 while read -r mod dir; do
   for f in "$dir"/LICENSE* "$dir"/COPYING*; do
     [ -f "$f" ] || continue

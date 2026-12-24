@@ -5,13 +5,13 @@
   </picture>
 </h1>
 
-Un serveur central gère vos certificats TLS. Un agent, sur chaque machine Windows ou Linux, les installe et les remplace.
+Un serveur central, sous Linux ou Docker, gère vos certificats TLS. Un agent, sur chaque machine Windows ou Linux, les installe et les remplace.
 
-*Self-hosted TLS certificate manager: a central server plus Windows/Linux agents. The interface is available in English, French, Spanish, Italian, Portuguese and German; the documentation is in French.*
+*Self-hosted TLS certificate manager: a central server (Linux or Docker) plus Windows/Linux agents. The interface is available in English, French, Spanish, Italian, Portuguese and German; the documentation is in French.*
 
 ```
  Sources                    certserver                       certagent
- ACME, AD CS, CA interne →  inventaire, renouvellement,  ←   demande ses certificats toutes les 60 s,
+ ACME, CA interne, script → inventaire, renouvellement,  ←   demande ses certificats toutes les 60 s,
  fichiers PFX/PEM, CSR      alertes, interface web           installe, recharge, vérifie, revient en arrière
 ```
 
@@ -23,8 +23,8 @@ L'agent appelle le serveur en HTTPS. Aucun port n'est à ouvrir sur les machines
 Deux façons d'installer le serveur : directement sur la machine (partie 1) ou [avec Docker](#installer-le-serveur-avec-docker).
 Les agents, eux, s'installent toujours directement sur les machines à équiper.
 
-Téléchargez l'archive de votre système dans les [Releases](../../releases). Elle contient les deux programmes et les
-exemples de configuration. Pour les compiler vous-même, voir « Compiler ».
+Téléchargez l'archive de votre système dans les [Releases](../../releases). Celles de Linux contiennent le serveur, l'agent
+et les exemples de configuration ; celle de Windows ne contient que l'agent. Pour les compiler vous-même, voir « Compiler ».
 
 ## 1. Installer le serveur (Linux)
 
@@ -47,8 +47,9 @@ Le navigateur signale une autorité
 inconnue : c'est normal, le serveur a créé la sienne. Pour l'éviter, donnez un vrai nom à l'interface, comme expliqué
 dans « [Ouvrir l'interface sans alerte](#ouvrir-linterface-sans-alerte-du-navigateur) ».
 
-Sous Windows : même principe, avec `C:\ProgramData\CertManager\server.json` et `certserver.exe install` dans un
-PowerShell administrateur. Choisissez par exemple `"data_dir": "C:/ProgramData/CertManagerData"`.
+Le serveur ne s'installe que sous Linux ou avec Docker. La 1.18.0 est la dernière version du serveur pour Windows : pour en
+partir, faites une [sauvegarde](#sauvegarde-automatique-et-restauration), arrêtez l'ancien serveur, puis restaurez-la sous
+Linux avec le même nom et le même port. Vos machines Windows restent gérées par l'agent.
 
 ### Installer le serveur avec Docker
 
@@ -234,7 +235,8 @@ Sans source, vous pouvez importer un PFX ou un PEM, ou créer une CSR à faire s
 - **`http-01`** : l'autorité doit joindre `http://domaine/.well-known/acme-challenge/` sur ce serveur. Si le domaine
   pointe ailleurs, redirigez ce chemin vers le port 80 de certserver, ou utilisez `dns-01`.
 - **`dns-01`** : nécessaire pour `*.exemple.fr`. Fournissez un script `dns_hook` (voir `examples/dns-nsupdate.sh`).
-- **AD CS** : voir `examples/source-adcs.ps1`.
+- **AD CS** : créez une CSR dans Certmanager, faites-la signer par votre autorité, puis collez le certificat reçu. Il n'y a
+  pas de renouvellement automatique.
 - Commencez par la source d'essai de Let's Encrypt : la vraie limite le nombre de demandes.
 
 Le renouvellement se fait au dernier tiers de la validité, sauf réglage contraire. Après un échec : nouvel essai après

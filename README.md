@@ -292,7 +292,7 @@ Exemple en JSON :
 
 Pour vos règles, utilisez `event`, qui ne change pas d'une version à l'autre, plutôt que le texte du message. Les plus utiles :
 `login.refused`, `login.success`, `totp.refused`, `totp.disabled`, `totp.reset`, `account.locked`, `password.changed`,
-`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `agent.address_changed`, `agent.relinked`, `ca.replaced_stolen`, `ca.replace_failed`, `deploy.created`, `deploy.retried`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
+`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `agent.address_changed`, `agent.clone_blocked`, `agent.relinked`, `ca.replaced_stolen`, `ca.replace_failed`, `deploy.created`, `deploy.retried`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
 complète est dans [siem_events.go](internal/server/siem_events.go). Selon l'événement s'ajoutent `user`, `srcip`,
 `certificate`, `server`, `source`, `role`, `account`, `api_key`, `address`, `previous` et `reason`.
 
@@ -562,7 +562,37 @@ L'agent n'est pas bloqué en attendant, pour ne pas empêcher un renouvellement.
 décochez l'alerte dans les réglages de l'e-mail : l'avertissement reste affiché dans « Serveurs ». La première adresse
 vue après la mise à jour en 1.20 sert de référence. Derrière un proxy, déclarez-le dans
 [`trusted_proxies`](#derrière-nginx-ou-un-autre-proxy), sinon tous les agents semblent avoir la même adresse. Une copie
-utilisée depuis la même adresse, par exemple derrière la même box, n'est pas détectée.
+utilisée depuis la même adresse, par exemple derrière la même box, n'est pas détectée ainsi : c'est le rôle de la partie suivante.
+
+## Machine clonée
+
+Cloner une machine déjà reliée copie aussi l'accès de son agent. Depuis la 1.21, une seule machine peut s'en servir : la copie
+est bloquée, ne reçoit ni certificat ni clé, et une alerte part. L'originale continue comme avant. Certmanager reconnaît une
+copie à deux indices :
+
+- **le matériel** : l'identifiant du système (`machine-id`, `MachineGuid` sous Windows) ou toutes les cartes réseau ont changé.
+  Un clone Proxmox reçoit une nouvelle adresse MAC : il est bloqué dès son premier passage. L'agent n'envoie que des empreintes ;
+- **un ticket à usage unique**, remplacé à chaque passage : même si la copie est identique, une seule des deux peut suivre.
+
+Que faire :
+
+- **Vous avez cloné la machine** : « Ajouter un serveur », puis collez la commande sur la copie. Elle devient un serveur à part.
+  Si son nom est déjà pris, ajoutez `--name autre-nom` après `enroll`. Les certificats copiés par le clonage y sont toujours :
+  effacez-les si elle n'en a pas besoin.
+- **C'est la même machine** (cartes réseau remplacées, restauration avec une nouvelle adresse MAC) : cliquez sur « C'est la même
+  machine ». L'autre sera bloquée si elle se connecte encore.
+- **Vous ne la connaissez pas** : retirez le serveur, puis remplacez ses certificats.
+
+Un instantané ou une sauvegarde restaurés sur la même machine ne demandent rien : l'agent est admis de nouveau au bout d'une
+dizaine de minutes. Restaurer Certmanager lui-même ne bloque pas les agents.
+
+Limites :
+
+- il faut l'agent 1.21.0 ou plus récent, sur la machine d'origine. La première machine vue avec cet agent sert de référence : si
+  une copie existe déjà, reliez-la à part avant la mise à jour ;
+- une copie identique en tout point, adresse MAC comprise, est admise si l'originale est éteinte depuis plus de dix minutes. Au
+  retour de l'originale, c'est elle qui est bloquée, avec une alerte : « C'est la même machine » lui rend sa place ;
+- le mieux reste d'installer l'agent après le clonage, pas dans le modèle.
 
 ## Remplacement de l'autorité interne
 
@@ -702,6 +732,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Révocation | environnement de test seulement (Pebble, l'autorité d'essai de Let's Encrypt) |
 | Chiffrement des clés des autorités internes, alerte sur l'adresse des agents | environnement de test seulement (passage de la 1.19 à la 1.20 sous Linux, avec un agent 1.19 relié) |
 | Remplacement de l'autorité interne | environnement de test seulement (Linux, agents 1.20 et 1.21, vol compris) ; pas encore testé sous Windows |
+| Blocage d'une machine clonée | environnement de test seulement (Linux, deux machines avec le même agent, instantané restauré) ; pas encore testé avec un vrai clone Proxmox ni sous Windows |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).

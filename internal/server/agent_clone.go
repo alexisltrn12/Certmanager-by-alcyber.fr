@@ -192,7 +192,7 @@ func (d *DB) forgetClone(in *proto.Identity) {
 	}
 	x := newMachine(in)
 	for _, a := range d.Agents {
-		a.Clones = slices.DeleteFunc(a.Clones, func(c Clone) bool { return !c.Old && c.Host == in.Host && c.sameHardware(&x) })
+		a.Clones = slices.DeleteFunc(a.Clones, func(c Clone) bool { return !c.Old && c.sameHardware(&x) })
 	}
 }
 

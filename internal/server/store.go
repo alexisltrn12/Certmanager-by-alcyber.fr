@@ -92,6 +92,8 @@ type Agent struct {
 	CreatedAt    time.Time `json:"createdAt"`
 	OfflineAlert bool      `json:"offlineAlert"`
 
+	Addresses []AgentAddress `json:"addresses,omitempty"` // la dernière utilisée à la fin
+
 	Update *AgentUpdate  `json:"update,omitempty"`
 	Target *proto.Target `json:"target,omitempty"` // annoncé par l'agent à chaque passage
 }

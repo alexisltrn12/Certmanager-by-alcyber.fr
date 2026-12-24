@@ -716,7 +716,12 @@ loadCatalog({
   "Une révocation ne s'annule pas.": "A revocation cannot be undone.",
   "Vérifier de nouveau": "Check again",
   "Vérifiez l'orthographe. Si le nom est juste, ajoutez-le dans votre DNS, sinon personne ne pourra l'ouvrir.": "Check the spelling. If the name is right, add it to your DNS, otherwise nobody will be able to open it.",
-  "certmanager.exemple.fr": "certmanager.example.com"
+  "certmanager.exemple.fr": "certmanager.example.com",
+  "Adresse confirmée": "Address confirmed",
+  "Adresse {0}": "Address {0}",
+  "C'est normal": "This is expected",
+  "Nouvelle adresse depuis le {0} : {1}. Si vous n'avez pas changé l'adresse de cette machine, son accès a peut-être été copié : retirez ce serveur, puis remplacez ses certificats.": "New address since {0}: {1}. If you did not change this machine's address, its access may have been copied: remove this server, then replace its certificates.",
+  "Prévenir aussi quand un serveur se connecte depuis une nouvelle adresse": "Also notify when a server connects from a new address"
  },
  "server": {
   "l'ancien certificat n'est plus sur cette machine": "the old certificate is no longer on this machine",
@@ -1127,6 +1132,12 @@ loadCatalog({
   "le dossier {0} n'existe pas dans ce partage : créez-le d'abord": "the folder {0} does not exist in this share: create it first",
   "le partage refuse cet utilisateur ou ce mot de passe. Pour un compte de domaine, écrivez DOMAINE\\utilisateur": "the share rejects this user or password. For a domain account, write DOMAIN\\user",
   "Échec de la révocation de {0} : {1}": "Revocation of {0} failed: {1}",
-  "écrivez l'adresse du partage ainsi : \\\\serveur\\partage\\dossier": "write the share address like this: \\\\server\\share\\folder"
+  "écrivez l'adresse du partage ainsi : \\\\serveur\\partage\\dossier": "write the share address like this: \\\\server\\share\\folder",
+  "Clé de l'autorité interne {0} chiffrée": "Key of internal authority {0} encrypted",
+  "Clé de l'autorité interne {0} non chiffrée : {1}": "Key of internal authority {0} not encrypted: {1}",
+  "Le serveur {0} se connecte depuis une nouvelle adresse : {1} au lieu de {2}": "Server {0} is connecting from a new address: {1} instead of {2}",
+  "Nouvelle adresse {0} du serveur {1} confirmée par {2}": "New address {0} of server {1} confirmed by {2}",
+  "Nouvelle installation de {0} sur {1} demandée par {2}": "New installation of {0} on {1} requested by {2}",
+  "relecture incorrecte": "incorrect read-back"
  }
 });

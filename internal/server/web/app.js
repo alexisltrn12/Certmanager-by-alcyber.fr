@@ -510,14 +510,22 @@ function updateButton(a) {
   const auto = a.upgrade === "auto";
   return h("button", { class: "btn", onclick: () => auto ? updateAgents([a.id]) : dlgUpdateByHand(a) }, a.update && auto ? T`Réessayer la mise à jour` : T`Mettre à jour`);
 }
+function addressNote(a) {
+  if (!a.newAddresses?.length) return null;
+  const ips = a.newAddresses.map((x) => x.ip);
+  return h("div", { class: "notice stack" },
+    h("p", null, T`Nouvelle adresse depuis le ${fmtTime(a.newAddresses[0].since)} : ${ips.join(", ")}. Si vous n'avez pas changé l'adresse de cette machine, son accès a peut-être été copié : retirez ce serveur, puis remplacez ses certificats.`),
+    isAdmin() && h("div", { class: "actions" }, h("button", { class: "btn", onclick: async () => { try { await api("POST", `/api/agents/${a.id}/address`, { ips }); toast(T`Adresse confirmée`); await refresh(); } catch (x) { toast(x.message); } } }, T`C'est normal`)));
+}
 function agentCard(a) {
   const deps = S.deployments.filter((d) => d.agentId === a.id), win = a.os === "windows";
   return h("article", { class: "sheet card" },
     h("div", { class: "who" }, osLogo(win), h("div", null, h("h2", null, a.name),
-      h("p", null, T`${win ? "Windows" : "Linux"}, agent ${a.version}, ${plural(deps.length, T`certificat installé`, T`certificats installés`)}`))),
+      h("p", null, T`${win ? "Windows" : "Linux"}, agent ${a.version}, ${plural(deps.length, T`certificat installé`, T`certificats installés`)}`), a.address && h("p", null, T`Adresse ${a.address}`))),
     h("span", { class: "pill " + (a.online ? "good" : "bad") }, a.online ? T`Connecté` : T`Vu le ${fmtTime(a.lastSeen)}`),
     deps.length > 0 && h("ul", { class: "held" }, deps.map((d) => h("li", null, icon(statusIcon[d.status], statusText[d.status][0]),
       h("span", { title: statusText[d.status][1] }, `${S.certs.find((c) => c.id === d.certId)?.name}, ${kinds[d.kind][0]}`)))),
+    addressNote(a),
     updateNote(a),
     a.sites > 0 && h("p", null, h("a", { href: "#discovery" }, plural(a.sites, T`site web peut être géré par Certmanager`, T`sites web peuvent être gérés par Certmanager`))),
     isAdmin() && h("div", { class: "foot" }, updateButton(a), h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
@@ -893,12 +901,13 @@ function dlgMail() {
     field(T`Rappels avant l'expiration, en jours`, "days", { required: true, value: S.alertDays.join(", ") }, T`Pour les certificats qui ne se renouvellent pas tout seuls.`),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "successes", checked: m.successes }), T`Prévenir aussi quand un certificat est renouvelé ou installé`),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "found", checked: m.found ?? true }), T`Prévenir aussi quand un certificat non géré, trouvé par SSL Discovery, va expirer`),
+    h("label", { class: "check" }, h("input", { type: "checkbox", name: "address", checked: m.address ?? true }), T`Prévenir aussi quand un serveur se connecte depuis une nouvelle adresse`),
     caField(m.ca),
   ], T`Envoyer un test et enregistrer`, async (f) => {
     const days = f.get("days").split(/[\s,;]+/).filter(Boolean).map(Number);
     if (days.some((x) => !Number.isInteger(x))) throw new Error(T`Écrivez les rappels en jours, par exemple 30, 14, 7.`);
     await api("POST", "/api/mail", { host: f.get("host"), port: Number(f.get("port")), security: f.get("security"), user: f.get("user"), password: f.get("password"),
-      from: f.get("from"), fromName: f.get("fromName"), to: f.get("to"), ca: f.get("ca"), successes: f.has("successes"), found: f.has("found"), days });
+      from: f.get("from"), fromName: f.get("fromName"), to: f.get("to"), ca: f.get("ca"), successes: f.has("successes"), found: f.has("found"), address: f.has("address"), days });
     await refresh(); d.close(); toast(T`Réglages enregistrés, un e-mail de test est parti`);
   }));
 }
@@ -1469,7 +1478,7 @@ let shown = "";
 function render() {
   if (!S) return;
   const key = pages[location.hash.slice(1)] ? location.hash.slice(1) : "certificats";
-  const alerts = { certificats: manualCerts() + failedCerts(), serveurs: S.agents.filter((a) => !a.online).length, deploiements: failedDeploys() };
+  const alerts = { certificats: manualCerts() + failedCerts(), serveurs: S.agents.filter((a) => !a.online || a.newAddresses?.length).length, deploiements: failedDeploys() };
   const nav = h("header", { class: "side" },
     h("a", { class: "brand", href: "#certificats", "aria-label": T`Certmanager, accueil` }, logo(), h("span", null, "Certmanager")),
     h("nav", { "aria-label": T`Pages` }, Object.entries(pages).map(([k, [t]]) => h("a", { class: "item", id: "nav-" + k, href: "#" + k, title: t, "aria-label": alerts[k] ? `${t} (${alerts[k]})` : t, "aria-current": k === key && "page" },

@@ -35,7 +35,7 @@ func (s *Server) newIssuer(c IssuerConfig) (Issuer, error) {
 	case "command":
 		return &commandIssuer{cfg: c}, nil
 	case "local_ca":
-		return newLocalCA(c)
+		return s.newLocalCA(c)
 	}
 	return nil, fmt.Errorf("type de source inconnu : %s", c.Type)
 }
@@ -48,7 +48,7 @@ type localCA struct {
 	days int
 }
 
-func newLocalCA(c IssuerConfig) (*localCA, error) {
+func (s *Server) newLocalCA(c IssuerConfig) (*localCA, error) {
 	certB, err1 := os.ReadFile(c.CACert)
 	keyB, err2 := os.ReadFile(c.CAKey)
 	if errors.Is(err1, os.ErrNotExist) && errors.Is(err2, os.ErrNotExist) {
@@ -56,11 +56,7 @@ func newLocalCA(c IssuerConfig) (*localCA, error) {
 		if err != nil {
 			return nil, err
 		}
-		kp, err := pki.KeyPEM(key)
-		if err != nil {
-			return nil, err
-		}
-		if err := WriteFileAtomic(c.CAKey, []byte(kp), 0o600); err != nil {
+		if err := s.store.writeCAKey(c.CAKey, key); err != nil {
 			return nil, err
 		}
 		if err := WriteFileAtomic(c.CACert, []byte(pki.CertPEM(cert)), 0o644); err != nil {
@@ -75,6 +71,10 @@ func newLocalCA(c IssuerConfig) (*localCA, error) {
 	if err != nil {
 		return nil, err
 	}
+	keyB, sealed, err := s.store.openCAKey(keyB)
+	if err != nil {
+		return nil, fmt.Errorf("%s : %w", c.CAKey, err)
+	}
 	key, err := pki.ParseKey(keyB)
 	if err != nil {
 		return nil, err
@@ -84,6 +84,9 @@ func newLocalCA(c IssuerConfig) (*localCA, error) {
 	}
 	if _, err := pki.Assemble(certs[:1], key); err != nil {
 		return nil, err
+	}
+	if !sealed { // contrôlée ci-dessus : on ne chiffre qu'une clé qui fonctionne
+		s.protectCAKey(c.Name, c.CAKey, keyB)
 	}
 	return &localCA{certs[0], key, c.Days}, nil
 }

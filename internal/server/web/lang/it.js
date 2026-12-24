@@ -716,7 +716,12 @@ loadCatalog({
   "Une révocation ne s'annule pas.": "Una revoca non si può annullare.",
   "Vérifier de nouveau": "Verifica di nuovo",
   "Vérifiez l'orthographe. Si le nom est juste, ajoutez-le dans votre DNS, sinon personne ne pourra l'ouvrir.": "Controlli l'ortografia. Se il nome è giusto, lo aggiunga al Suo DNS, altrimenti nessuno potrà aprirlo.",
-  "certmanager.exemple.fr": "certmanager.example.com"
+  "certmanager.exemple.fr": "certmanager.example.com",
+  "Adresse confirmée": "Indirizzo confermato",
+  "Adresse {0}": "Indirizzo {0}",
+  "C'est normal": "È normale",
+  "Nouvelle adresse depuis le {0} : {1}. Si vous n'avez pas changé l'adresse de cette machine, son accès a peut-être été copié : retirez ce serveur, puis remplacez ses certificats.": "Nuovo indirizzo dal {0}: {1}. Se non ha cambiato l'indirizzo di questa macchina, il suo accesso potrebbe essere stato copiato: rimuova questo server, poi sostituisca i suoi certificati.",
+  "Prévenir aussi quand un serveur se connecte depuis une nouvelle adresse": "Avvisare anche quando un server si connette da un nuovo indirizzo"
  },
  "server": {
   "l'ancien certificat n'est plus sur cette machine": "il vecchio certificato non è più su questa macchina",
@@ -1127,6 +1132,12 @@ loadCatalog({
   "le dossier {0} n'existe pas dans ce partage : créez-le d'abord": "la cartella {0} non esiste in questa condivisione: la crei prima",
   "le partage refuse cet utilisateur ou ce mot de passe. Pour un compte de domaine, écrivez DOMAINE\\utilisateur": "la condivisione rifiuta questo utente o questa password. Per un account di dominio, scriva DOMINIO\\utente",
   "Échec de la révocation de {0} : {1}": "Revoca di {0} non riuscita: {1}",
-  "écrivez l'adresse du partage ainsi : \\\\serveur\\partage\\dossier": "scriva l'indirizzo della condivisione così: \\\\server\\condivisione\\cartella"
+  "écrivez l'adresse du partage ainsi : \\\\serveur\\partage\\dossier": "scriva l'indirizzo della condivisione così: \\\\server\\condivisione\\cartella",
+  "Clé de l'autorité interne {0} chiffrée": "Chiave dell'autorità interna {0} cifrata",
+  "Clé de l'autorité interne {0} non chiffrée : {1}": "Chiave dell'autorità interna {0} non cifrata: {1}",
+  "Le serveur {0} se connecte depuis une nouvelle adresse : {1} au lieu de {2}": "Il server {0} si connette da un nuovo indirizzo: {1} invece di {2}",
+  "Nouvelle adresse {0} du serveur {1} confirmée par {2}": "Nuovo indirizzo {0} del server {1} confermato da {2}",
+  "Nouvelle installation de {0} sur {1} demandée par {2}": "Nuova installazione di {0} su {1} richiesta da {2}",
+  "relecture incorrecte": "rilettura non corretta"
  }
 });

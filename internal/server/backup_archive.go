@@ -33,7 +33,7 @@ import (
 // pas. Elle commence par un sommaire signé : un fichier fabriqué par quelqu'un d'autre est donc refusé.
 
 const (
-	backupFormat   = 1
+	backupFormat   = 2 // 2 : clés des autorités internes chiffrées (1.20)
 	backupDB       = "data/" + dbFile
 	backupAudit    = "data/audit.log"
 	backupMaster   = "data/master.key"
@@ -267,7 +267,7 @@ func readBackup(r io.Reader, id age.Identity, pub ed25519.PublicKey, dir string,
 	if err := json.Unmarshal(head, &c.manifest); err != nil {
 		return damaged(err)
 	}
-	if c.Format != backupFormat {
+	if c.Format < 1 || c.Format > backupFormat {
 		return nil, errors.New("cette sauvegarde vient d'une version plus récente de Certmanager")
 	}
 	for _, f := range c.Files {
@@ -378,7 +378,11 @@ func (c *backupContent) verify(db string) error {
 		if !ok || !strings.HasSuffix(name, ".crt") {
 			continue
 		}
-		if err := checkPair(string(b), string(k)); err != nil {
+		k, _, err := s.openCAKey(k)
+		if err == nil {
+			err = checkPair(string(b), string(k))
+		}
+		if err != nil {
 			return fmt.Errorf("%s : %w", path.Base(name), err)
 		}
 	}

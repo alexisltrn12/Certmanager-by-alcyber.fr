@@ -141,14 +141,22 @@ func usable(db *DB, c *Certificate, names ...string) error {
 	if v.revoked() {
 		return errRevoked
 	}
-	if time.Now().After(v.NotAfter) {
-		return bad("ce certificat a expiré le %s", v.NotAfter.Format("02/01/2006"))
+	if err := v.expired(); err != nil {
+		return err
 	}
 	list, err := pki.ParseCerts([]byte(v.LeafPEM))
 	if err != nil {
 		return err
 	}
 	return pki.Covers(list[0], names)
+}
+
+// expired renvoie une erreur si le certificat n'est plus valable : l'installer couperait le service.
+func (v *Version) expired() error {
+	if time.Now().After(v.NotAfter) {
+		return bad("ce certificat a expiré le %s", v.NotAfter.Format("02/01/2006"))
+	}
+	return nil
 }
 
 var errRevoked = bad("ce certificat est révoqué : attendez son remplaçant, ou renouvelez-le")

@@ -716,7 +716,12 @@ loadCatalog({
   "Une révocation ne s'annule pas.": "Ein Widerruf lässt sich nicht rückgängig machen.",
   "Vérifier de nouveau": "Erneut prüfen",
   "Vérifiez l'orthographe. Si le nom est juste, ajoutez-le dans votre DNS, sinon personne ne pourra l'ouvrir.": "Prüfen Sie die Schreibweise. Wenn der Name stimmt, tragen Sie ihn in Ihr DNS ein, sonst kann ihn niemand öffnen.",
-  "certmanager.exemple.fr": "certmanager.example.com"
+  "certmanager.exemple.fr": "certmanager.example.com",
+  "Adresse confirmée": "Adresse bestätigt",
+  "Adresse {0}": "Adresse {0}",
+  "C'est normal": "Das ist normal",
+  "Nouvelle adresse depuis le {0} : {1}. Si vous n'avez pas changé l'adresse de cette machine, son accès a peut-être été copié : retirez ce serveur, puis remplacez ses certificats.": "Neue Adresse seit {0}: {1}. Wenn Sie die Adresse dieses Rechners nicht geändert haben, wurde sein Zugang möglicherweise kopiert: Entfernen Sie diesen Server und ersetzen Sie dann seine Zertifikate.",
+  "Prévenir aussi quand un serveur se connecte depuis une nouvelle adresse": "Auch benachrichtigen, wenn sich ein Server von einer neuen Adresse verbindet"
  },
  "server": {
   "l'ancien certificat n'est plus sur cette machine": "das alte Zertifikat ist nicht mehr auf dieser Maschine",
@@ -1127,6 +1132,12 @@ loadCatalog({
   "le dossier {0} n'existe pas dans ce partage : créez-le d'abord": "der Ordner {0} existiert in dieser Freigabe nicht: Legen Sie ihn zuerst an",
   "le partage refuse cet utilisateur ou ce mot de passe. Pour un compte de domaine, écrivez DOMAINE\\utilisateur": "die Freigabe lehnt diesen Benutzer oder dieses Passwort ab. Schreiben Sie bei einem Domänenkonto DOMÄNE\\Benutzer",
   "Échec de la révocation de {0} : {1}": "Widerruf von {0} fehlgeschlagen: {1}",
-  "écrivez l'adresse du partage ainsi : \\\\serveur\\partage\\dossier": "schreiben Sie die Adresse der Freigabe so: \\\\server\\freigabe\\ordner"
+  "écrivez l'adresse du partage ainsi : \\\\serveur\\partage\\dossier": "schreiben Sie die Adresse der Freigabe so: \\\\server\\freigabe\\ordner",
+  "Clé de l'autorité interne {0} chiffrée": "Schlüssel der internen Zertifizierungsstelle {0} verschlüsselt",
+  "Clé de l'autorité interne {0} non chiffrée : {1}": "Schlüssel der internen Zertifizierungsstelle {0} nicht verschlüsselt: {1}",
+  "Le serveur {0} se connecte depuis une nouvelle adresse : {1} au lieu de {2}": "Server {0} verbindet sich von einer neuen Adresse: {1} statt {2}",
+  "Nouvelle adresse {0} du serveur {1} confirmée par {2}": "Neue Adresse {0} des Servers {1} von {2} bestätigt",
+  "Nouvelle installation de {0} sur {1} demandée par {2}": "Neue Installation von {0} auf {1} von {2} angefordert",
+  "relecture incorrecte": "Fehler beim Zurücklesen"
  }
 });

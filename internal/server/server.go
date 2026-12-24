@@ -87,7 +87,7 @@ func New(cfg *Config) (*Server, error) {
 			return nil, fmt.Errorf("source %q : %w", m.Name, err)
 		}
 	}
-	if s.tls, err = newTLSManager(cfg); err != nil {
+	if s.tls, err = s.newTLSManager(cfg); err != nil {
 		return nil, err
 	}
 	if st.View().AdminHash == "" {
@@ -484,11 +484,11 @@ type tlsManager struct {
 	loaded time.Time
 }
 
-func newTLSManager(cfg *Config) (*tlsManager, error) {
+func (s *Server) newTLSManager(cfg *Config) (*tlsManager, error) {
 	t := &tlsManager{cfg: cfg}
 	if cfg.TLSCert == "" {
 		var err error
-		if t.ca, err = newLocalCA(IssuerConfig{Name: "Certmanager - connexion des agents", Days: 90,
+		if t.ca, err = s.newLocalCA(IssuerConfig{Name: "Certmanager - connexion des agents", Days: 90,
 			CACert: filepath.Join(cfg.DataDir, "server-ca.crt"), CAKey: filepath.Join(cfg.DataDir, "server-ca.key")}); err != nil {
 			return nil, err
 		}

@@ -119,6 +119,7 @@ func (s *Server) api() []action {
 		{"POST /api/tokens", roleAdmin, s.tokenCreate},
 		{"DELETE /api/agents/{id}", roleAdmin, s.agentDelete},
 		{"POST /api/agents/update", roleAdmin, s.agentUpdate},
+		{"POST /api/agents/{id}/address", roleAdmin, s.agentAddress},
 		{"POST /api/pfx-password", roleAdmin, s.pfxPasswordSave},
 		{"DELETE /api/pfx-password", roleAdmin, s.pfxPasswordDelete},
 		{"POST /api/alerts/test", roleAdmin, s.alertTest},
@@ -600,6 +601,9 @@ type agentView struct {
 	Upgrade string       `json:"upgrade"`
 	Update  *AgentUpdate `json:"update"`
 	Sites   int          `json:"sites"` // sites trouvés que Certmanager peut gérer
+	Address string       `json:"address"`
+	// Adresses nouvelles, à confirmer par un administrateur.
+	NewAddresses []AgentAddress `json:"newAddresses"`
 }
 
 type issuerView struct {
@@ -633,7 +637,8 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		certs = append(certs, cv)
 	}
 	for _, a := range db.Agents {
-		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor, upgrade(a), a.Update, s.manageable(db, a.ID)})
+		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor, upgrade(a), a.Update, s.manageable(db, a.ID),
+			a.address(), a.pendingAddresses()})
 	}
 	for _, d := range db.Deployments {
 		deps = append(deps, d)
@@ -1032,8 +1037,13 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 		if c == nil || a == nil {
 			return bad("choisissez un certificat et un serveur")
 		}
-		if v := c.Current(); v != nil && v.revoked() {
-			return errRevoked
+		if v := c.Current(); v != nil {
+			if v.revoked() {
+				return errRevoked
+			}
+			if err := v.expired(); err != nil {
+				return err
+			}
 		}
 		if slices.Contains([]string{"iis", "rdp", "winstore"}, in.Kind) && a.OS != "windows" {
 			return bad("ce type d'installation n'existe que sous Windows")
@@ -1067,7 +1077,8 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 
 func (s *Server) deployAgain(_ http.ResponseWriter, r *http.Request) (any, error) {
 	me, _ := s.session(r)
-	return nil, s.store.Update(func(d *DB) error {
+	cert, server := "", ""
+	err := s.store.Update(func(d *DB) error {
 		x := d.Deployments[r.PathValue("id")]
 		if x == nil {
 			return errNotFound
@@ -1079,10 +1090,25 @@ func (s *Server) deployAgain(_ http.ResponseWriter, r *http.Request) (any, error
 		if x.Params["undo"] != "" {
 			return bad("un retour à l'ancien certificat est en cours")
 		}
+		if c := d.Certificates[x.CertID]; c != nil {
+			if v := c.Current(); v != nil {
+				if err := v.expired(); err != nil {
+					return err
+				}
+			}
+			cert = c.Name
+		}
+		if a := d.Agents[x.AgentID]; a != nil {
+			server = a.Name
+		}
 		x.Generation++
 		x.Status, x.Message, x.UpdatedAt = "pending", "", time.Now().UTC()
 		return nil
 	})
+	if err == nil {
+		s.eventBy(r, "info", "Nouvelle installation de %s sur %s demandée par %s", cert, server, s.who(r))
+	}
+	return nil, err
 }
 
 func (s *Server) deployDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -1118,6 +1144,9 @@ func (s *Server) agent(h agentHandler) handler {
 		if a == nil || secret == "" || a.SecretHash != hashToken(secret) {
 			return nil, httpError{401, "agent inconnu ou révoqué"}
 		}
+		if err := s.noteAddress(a, r); err != nil {
+			return nil, err
+		}
 		return h(a, r)
 	}
 }
@@ -1143,6 +1172,7 @@ func (s *Server) agentEnroll(_ http.ResponseWriter, r *http.Request) (any, error
 	secret := newSecret()
 	a := &Agent{ID: newID(), Name: in.Name, OS: in.OS, Arch: clip(in.Arch, 50), Version: clip(in.Version, 50), SecretHash: hashToken(secret),
 		CreatedAt: time.Now().UTC(), LastSeen: time.Now().UTC()}
+	a.seenFrom(limitKey(r))
 	err := s.store.Update(func(d *DB) error {
 		i := valid(d) // relu sous verrou : un code ne sert qu'une fois
 		if i < 0 {
@@ -1230,6 +1260,9 @@ func (s *Server) agentBundle(a *Agent, r *http.Request) (any, error) {
 		return nil, errNotFound
 	}
 	v := c.Current()
+	if err := v.expired(); err != nil {
+		return nil, s.refuseExpired(a, d, c, err)
+	}
 	key, err := s.store.Unseal(v.KeyEnc, "key:"+v.ID)
 	if err != nil {
 		return nil, err
@@ -1237,6 +1270,25 @@ func (s *Server) agentBundle(a *Agent, r *http.Request) (any, error) {
 	s.event("info", "Certificat %s remis à %s", c.Name, a.Name)
 	return proto.Bundle{VersionID: v.ID, LeafPEM: v.LeafPEM, ChainPEM: v.ChainPEM, KeyPEM: key, Fingerprint: v.Fingerprint,
 		Domains: c.Domains, Name: c.Name}, nil
+}
+
+// refuseExpired note l'échec une seule fois : l'agent redemande le certificat à chaque passage.
+func (s *Server) refuseExpired(a *Agent, d *Deployment, c *Certificate, cause error) error {
+	changed := false
+	if err := s.store.Update(func(db *DB) error {
+		x := db.Deployments[d.ID]
+		if x == nil || x.CertID != c.ID || x.Status == "failed" && x.Message == cause.Error() {
+			return nil
+		}
+		x.Status, x.Message, x.UpdatedAt, changed = "failed", cause.Error(), time.Now().UTC(), true
+		return nil
+	}); err != nil {
+		return err
+	}
+	if changed {
+		s.event("error", "Échec de l'installation de %s sur %s : %s", c.Name, a.Name, cause.Error())
+	}
+	return cause
 }
 
 func (s *Server) agentReport(a *Agent, r *http.Request) (any, error) {

@@ -34,6 +34,8 @@ type MailSettings struct {
 	Successes bool   `json:"successes"`
 	FoundOff  bool   `json:"foundOff"` // pas d'alerte pour les certificats non gérés de SSL Discovery
 	Days      []int  `json:"days"`
+
+	AddressOff bool `json:"addressOff,omitempty"` // pas d'alerte quand un agent change d'adresse
 }
 
 const (
@@ -278,6 +280,7 @@ type mailView struct {
 	CA        string `json:"ca"`
 	Successes bool   `json:"successes"`
 	Found     bool   `json:"found"`
+	Address   bool   `json:"address"`
 	FromFile  bool   `json:"fromFile"`
 }
 
@@ -293,7 +296,7 @@ func (s *Server) mailView() *mailView {
 	if t := s.store.View().MailTexts; t != nil && t.FromName != "" {
 		name = t.FromName
 	}
-	return &mailView{m.Host, m.Port, m.Security, m.User, pass != "" || m.PassEnc != "", from, name, m.To, m.CA, m.Successes, !m.FoundOff, s.store.View().Mail == nil}
+	return &mailView{m.Host, m.Port, m.Security, m.User, pass != "" || m.PassEnc != "", from, name, m.To, m.CA, m.Successes, !m.FoundOff, !m.AddressOff, s.store.View().Mail == nil}
 }
 
 func validHost(h string) bool {
@@ -306,13 +309,15 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 		Host, Security, User, Password, From, FromName, To, CA string
 		Port                                                   int
 		Successes, Found                                       bool
+		Address                                                *bool // absent : une page ouverte avant la 1.20
 		Days                                                   []int
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
 	m := &MailSettings{Host: strings.TrimSpace(in.Host), Port: in.Port, Security: in.Security, User: strings.TrimSpace(in.User),
-		To: strings.TrimSpace(in.To), Successes: in.Successes, FoundOff: !in.Found}
+		To: strings.TrimSpace(in.To), Successes: in.Successes, FoundOff: !in.Found,
+		AddressOff: in.Address != nil && !*in.Address}
 	if !validHost(m.Host) {
 		return nil, bad("indiquez le nom du serveur SMTP, sans « https:// » ni port")
 	}

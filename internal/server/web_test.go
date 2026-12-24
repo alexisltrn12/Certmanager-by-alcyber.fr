@@ -201,7 +201,7 @@ func TestPlainHTTP(t *testing.T) {
 // Un nom mal écrit est signalé avant de solliciter l'autorité.
 func TestIssueUnknownName(t *testing.T) {
 	s, c := newTest(t)
-	ca, err := newLocalCA(IssuerConfig{Name: "interne", Days: 90, CACert: filepath.Join(t.TempDir(), "ca.crt"), CAKey: filepath.Join(t.TempDir(), "ca.key")})
+	ca, err := s.newLocalCA(IssuerConfig{Name: "interne", Days: 90, CACert: filepath.Join(t.TempDir(), "ca.crt"), CAKey: filepath.Join(t.TempDir(), "ca.key")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -149,6 +149,8 @@ Le fichier de l'agent se télécharge sans connexion, à l'adresse `/agent/v1/do
 | Bureau à distance | importe le certificat et l'applique |
 | Magasin Windows | importe le certificat, puis lance une action locale (Exchange, SQL Server…) |
 
+Un certificat expiré n'est jamais installé, ni réinstallé : renouvelez-le d'abord.
+
 Le service doit déjà utiliser les chemins indiqués. Avant d'installer, Certmanager vérifie avec l'agent (1.19.0 ou plus
 récent) que le service et le dossier de destination existent. S'il manque quelque chose, il affiche la commande à lancer
 sur la machine, et vous pouvez installer quand même. Pour un site Nginx ou Apache
@@ -248,7 +250,8 @@ Le renouvellement se fait au dernier tiers de la validité, sauf réglage contra
 « Réglages », puis « Configurer l'e-mail (SMTP) ». Un message de test part d'abord : le réglage n'est enregistré que
 s'il est accepté. Le mot de passe est chiffré. Vous êtes prévenu des échecs, des expirations proches et des serveurs
 qui ne répondent plus et, si vous cochez la case, des renouvellements et installations réussis. Une autre case, cochée au
-départ, concerne les certificats non gérés trouvés par SSL Discovery.
+départ, concerne les certificats non gérés trouvés par SSL Discovery. La dernière, cochée aussi, concerne les
+[agents qui changent d'adresse](#adresse-des-agents).
 
 Le nom de l'expéditeur, par exemple « Certmanager EXEMPLE.FR », se règle à côté de son adresse. Certaines messageries
 imposent le leur.
@@ -284,14 +287,14 @@ enregistré que si l'envoi réussit. L'historique n'est pas envoyé.
 Exemple en JSON :
 
 ```json
-{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.19.0"}
+{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.20.0"}
 ```
 
 Pour vos règles, utilisez `event`, qui ne change pas d'une version à l'autre, plutôt que le texte du message. Les plus utiles :
 `login.refused`, `login.success`, `totp.refused`, `totp.disabled`, `totp.reset`, `account.locked`, `password.changed`,
-`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `deploy.created`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
+`cert.key_exported`, `cert.revoked`, `settings.web_changed`, `apikey.created`, `agent.token_created`, `agent.added`, `agent.address_changed`, `deploy.created`, `deploy.retried`, `site.manage_requested`, `siem.disabled`, `backup.failed`, `backup.disabled`. La liste
 complète est dans [siem_events.go](internal/server/siem_events.go). Selon l'événement s'ajoutent `user`, `srcip`,
-`certificate`, `server`, `source`, `role`, `account`, `api_key` et `reason`.
+`certificate`, `server`, `source`, `role`, `account`, `api_key`, `address`, `previous` et `reason`.
 
 Revenir à une version antérieure à la 1.16 efface ce réglage.
 
@@ -546,6 +549,21 @@ Pour revenir à la 1.7 : arrêtez le service, déplacez `certmanager.db` ailleur
 fichiers, puis installez l'ancienne version. Vous retrouvez l'état d'avant la mise à jour : ce qui a changé depuis est
 perdu. Une fois la nouvelle version adoptée, effacez les fichiers `.importe`, car ils contiennent vos clés chiffrées.
 
+## Adresse des agents
+
+L'accès d'un agent tient dans un fichier, `agent.json`. Copié sur une autre machine, il permettrait d'obtenir les clés
+privées des certificats installés sur ce serveur. Certmanager retient donc les adresses IP d'où chaque agent se connecte
+(les dix dernières ; en IPv6, le réseau /64). Une adresse jamais vue s'affiche dans « Serveurs » et déclenche une alerte.
+
+- **Vous avez changé l'adresse de la machine** : cliquez sur « C'est normal ». Cette adresse ne sera plus signalée.
+- **Vous n'avez rien changé** : retirez le serveur, son accès est coupé aussitôt. Remplacez ensuite ses certificats.
+
+L'agent n'est pas bloqué en attendant, pour ne pas empêcher un renouvellement. Si vos machines changent souvent d'adresse,
+décochez l'alerte dans les réglages de l'e-mail : l'avertissement reste affiché dans « Serveurs ». La première adresse
+vue après la mise à jour en 1.20 sert de référence. Derrière un proxy, déclarez-le dans
+[`trusted_proxies`](#derrière-nginx-ou-un-autre-proxy), sinon tous les agents semblent avoir la même adresse. Une copie
+utilisée depuis la même adresse, par exemple derrière la même box, n'est pas détectée.
+
 ## Réglages de l'agent
 
 `/etc/certagent/agent.json` ou `C:\ProgramData\CertAgent\agent.json`. Redémarrez le service après une modification.
@@ -572,8 +590,15 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
 - **Réglez la [sauvegarde automatique](#sauvegarde-automatique-et-restauration).** À la main, copiez tout le dossier de données,
   `master.key` compris, serveur arrêté. Sans elle, les clés privées sont perdues. Celui qui
   possède les deux peut tout lire : protégez cette sauvegarde.
-- Les clés de l'autorité interne (`ca-*.key`) et de `server-ca.key` ne sont pas chiffrées : seuls les droits du
-  dossier les protègent.
+- Les clés des autorités internes (`ca-*.key` et `server-ca.key`) sont chiffrées de la même façon depuis la 1.20 : au premier
+  démarrage, le serveur chiffre celles d'une installation existante, sans changer d'autorité. Une clé que vous avez
+  placée hors du dossier de données (`ca_key`) n'est pas modifiée.
+- Ce chiffrement protège une copie des données **sans** `master.key`. Par défaut, elle est dans le même dossier : pour que
+  quelqu'un qui copie tout le dossier ne puisse rien lire, donnez-la dans `CERTMANAGER_MASTER_KEY`.
+- Les copies faites avant la 1.20 (instantanés, copies du dossier) contiennent encore les clés des autorités en clair :
+  effacez-les quand vous n'en avez plus besoin.
+- Revenir à une version antérieure à la 1.20 : ces versions ne savent pas lire les clés chiffrées et ne démarrent pas.
+  Revenez à l'instantané ou à la sauvegarde d'avant la mise à jour.
 - Le serveur détient toutes vos clés : limitez l'accès au port 8443 à votre réseau interne.
 - Les connexions sont limitées à 5 essais ratés par quart d'heure et par adresse (par réseau /64 en IPv6), et à 5 par
   compte d'annuaire. Un code d'enrôlement sert une fois.
@@ -640,6 +665,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Adresse de l'interface, renvoi de `http://` vers `https://` | environnement de test seulement (Chrome, agents 1.18 et 1.19 sous Linux) ; ports 443 et 80 pas encore essayés avec Docker |
 | Contrôle avant installation | environnement de test seulement (Nginx sous Ubuntu) ; pas encore testé sous Windows |
 | Révocation | environnement de test seulement (Pebble, l'autorité d'essai de Let's Encrypt) |
+| Chiffrement des clés des autorités internes, alerte sur l'adresse des agents | environnement de test seulement (passage de la 1.19 à la 1.20 sous Linux, avec un agent 1.19 relié) |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).

@@ -38,7 +38,7 @@ func (f *fakeAuthority) Revoke(_ context.Context, leaf *x509.Certificate, key cr
 func TestRevoke(t *testing.T) {
 	s, c := newTest(t)
 	dir := t.TempDir()
-	ca, err := newLocalCA(IssuerConfig{Name: "acme", Days: 90, CACert: filepath.Join(dir, "ca.crt"), CAKey: filepath.Join(dir, "ca.key")})
+	ca, err := s.newLocalCA(IssuerConfig{Name: "acme", Days: 90, CACert: filepath.Join(dir, "ca.crt"), CAKey: filepath.Join(dir, "ca.key")})
 	if err != nil {
 		t.Fatal(err)
 	}

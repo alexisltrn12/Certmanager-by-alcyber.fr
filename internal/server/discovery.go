@@ -266,7 +266,7 @@ func (s *Server) discoveryView(db *DB) map[string]any {
 		}
 	}
 	own := ""
-	if s.tls.ca != nil {
+	if s.tls.internal() {
 		if c, err := s.tls.get(nil); err == nil {
 			own = pki.SHA256(c.Leaf)
 		}

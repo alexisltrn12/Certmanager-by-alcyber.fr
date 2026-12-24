@@ -87,6 +87,17 @@ var eventKinds = map[string]eventKind{
 	"Clé de l'autorité interne %q chiffrée":          {"ca.key_encrypted", []string{"source"}},
 	"Clé de l'autorité interne %q non chiffrée : %v": {"ca.key_not_encrypted", []string{"source", "reason"}},
 
+	"Nouvelle autorité interne créée, l'actuelle expire le %s. Les agents la reçoivent avant le changement":                       {"ca.created", nil},
+	"Remplacement de l'autorité interne demandé par %s":                                                                           {"ca.replace_requested", []string{"user"}},
+	"Autorité interne remplacée, tous les serveurs connaissent la nouvelle":                                                       {"ca.replaced", nil},
+	"Autorité interne remplacée. Ces serveurs ne connaissent pas encore la nouvelle : %s":                                         {"ca.replaced", nil},
+	"Autorité interne volée, remplacée en urgence par %s. Serveurs à relier à nouveau : %d":                                       {"ca.replaced_stolen", []string{"user"}},
+	"Ancienne autorité interne retirée":                                                                                           {"ca.retired", nil},
+	"L'ancienne autorité interne expire le %s. Ces serveurs ne connaissent pas la nouvelle et ne pourront plus se connecter : %s": {"ca.agents_left_behind", nil},
+	"Échec du remplacement de l'autorité interne : %v":                                                                            {"ca.replace_failed", []string{"reason"}},
+	"Commande pour relier à nouveau les serveurs créée par %s":                                                                    {"agent.relink_created", []string{"user"}},
+	"Serveur %s relié à nouveau depuis %s":                                                                                        {"agent.relinked", []string{"server"}},
+
 	// Réglages
 	"Source %s ajoutée (Let's Encrypt avec Cloudflare)":                                   {"settings.source_added", []string{"source"}},
 	"Jeton Cloudflare remplacé pour %s":                                                   {"settings.source_token_changed", []string{"source"}},

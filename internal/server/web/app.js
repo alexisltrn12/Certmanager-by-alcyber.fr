@@ -517,18 +517,22 @@ function addressNote(a) {
     h("p", null, T`Nouvelle adresse depuis le ${fmtTime(a.newAddresses[0].since)} : ${ips.join(", ")}. Si vous n'avez pas changé l'adresse de cette machine, son accès a peut-être été copié : retirez ce serveur, puis remplacez ses certificats.`),
     isAdmin() && h("div", { class: "actions" }, h("button", { class: "btn", onclick: async () => { try { await api("POST", `/api/agents/${a.id}/address`, { ips }); toast(T`Adresse confirmée`); await refresh(); } catch (x) { toast(x.message); } } }, T`C'est normal`)));
 }
+function suspendedNote(a) {
+  return a.suspended && h("p", { class: "notice" }, T`Accès suspendu : l'autorité interne a été remplacée après un vol. Les certificats installés fonctionnent encore, mais ne seront plus renouvelés tant que cette machine n'est pas reliée à nouveau.`);
+}
 function agentCard(a) {
   const deps = S.deployments.filter((d) => d.agentId === a.id), win = a.os === "windows";
   return h("article", { class: "sheet card" },
     h("div", { class: "who" }, osLogo(win), h("div", null, h("h2", null, a.name),
       h("p", null, T`${win ? "Windows" : "Linux"}, agent ${a.version}, ${plural(deps.length, T`certificat installé`, T`certificats installés`)}`), a.address && h("p", null, T`Adresse ${a.address}`))),
-    h("span", { class: "pill " + (a.online ? "good" : "bad") }, a.online ? T`Connecté` : T`Vu le ${fmtTime(a.lastSeen)}`),
+    h("span", { class: "pill " + (a.online && !a.suspended ? "good" : "bad") }, a.suspended ? T`À relier à nouveau` : a.online ? T`Connecté` : T`Vu le ${fmtTime(a.lastSeen)}`),
     deps.length > 0 && h("ul", { class: "held" }, deps.map((d) => h("li", null, icon(statusIcon[d.status], statusText[d.status][0]),
       h("span", { title: statusText[d.status][1] }, `${S.certs.find((c) => c.id === d.certId)?.name}, ${kinds[d.kind][0]}`)))),
+    suspendedNote(a),
     addressNote(a),
     updateNote(a),
     a.sites > 0 && h("p", null, h("a", { href: "#discovery" }, plural(a.sites, T`site web peut être géré par Certmanager`, T`sites web peuvent être gérés par Certmanager`))),
-    isAdmin() && h("div", { class: "foot" }, updateButton(a), h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
+    isAdmin() && h("div", { class: "foot" }, a.suspended ? h("button", { class: "btn main", onclick: dlgRelink }, T`Relier à nouveau`) : updateButton(a), h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
 }
 function pageAgents() {
   const rows = [...S.agents].sort((a, b) => a.name.localeCompare(b.name));
@@ -572,9 +576,11 @@ function dlgAgents() {
 // Seul texte français contenu dans une commande ; l'apostrophe est doublée dans PowerShell.
 const shellText = (cmd) => cmd?.replace("Fichier incomplet ou modifié : rien n''a été lancé.", () => T`Fichier incomplet ou modifié : rien n'a été lancé.`.replaceAll("'", "''"));
 
-async function dlgEnroll() {
+const dlgEnroll = () => dlgCommand("/api/tokens", T`Ajouter un serveur`, T`Le code contenu dans la commande sert une seule fois et expire dans une heure.`);
+const dlgRelink = () => dlgCommand("/api/server-ca/relink", T`Relier à nouveau`, T`Lancez cette commande sur chaque machine à relier : la même sert pour toutes, pendant 7 jours. Les réglages, les sites et les certificats installés sont gardés.`);
+async function dlgCommand(path, title, intro) {
   let r;
-  try { r = await api("POST", "/api/tokens"); } catch (x) { toast(x.message); return; }
+  try { r = await api("POST", path); } catch (x) { toast(x.message); return; }
   const A = S.agentFiles;
   let os = platforms[0][0];
   const ways = [["server", T`Depuis ce serveur`], ["github", T`Depuis GitHub`], ["file", T`J'ai déjà le fichier`]].filter(([w]) => w !== "server" || Object.keys(A.files).length);
@@ -595,8 +601,8 @@ async function dlgEnroll() {
       ...(win && way !== "file" ? [h("p", { class: "muted" }, T`Avant Windows Server 2019, la commande curl.exe n'existe pas : choisissez « J'ai déjà le fichier ».`)] : []));
   };
   show();
-  openDialog(T`Ajouter un serveur`, h("div", { class: "stack" },
-    h("p", null, T`Le code contenu dans la commande sert une seule fois et expire dans une heure.`),
+  openDialog(title, h("div", { class: "stack" },
+    h("p", null, intro),
     h("h3", null, T`Système de la machine`), choices(T`Système de la machine`, "os", platforms, (v) => { os = v; show(); }),
     h("h3", null, T`Où prendre l'agent`), choices(T`Où prendre l'agent`, "way", ways, (v) => { way = v; show(); }),
     out));
@@ -1359,6 +1365,7 @@ function pageSettings() {
         h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
         h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgCloudflare }, icon("plus"), T`Ajouter Cloudflare`))),
       card("safe", T`Sauvegarde automatique`, "wide", !!S.backup, backupSection()),
+      S.serverCa && card("server", T`Autorité interne`, "wide", null, serverCASection()),
       card("trash", T`Corbeille des certificats`, "wide", null, trashSection()),
       card("mail", T`Notifications`, "", S.alerts,
         h("p", null, S.mail ? (S.mail.successes ? T`Les échecs, les expirations proches, les renouvellements et les installations réussis sont envoyés à ${S.mail.to}.` : T`Les échecs et les expirations proches sont envoyés à ${S.mail.to}.`) : T`Recevez un e-mail en cas d'échec ou d'expiration proche.`),
@@ -1444,6 +1451,48 @@ function webSection() {
   ];
 }
 
+// ---- Autorité interne, reconnue par les agents ----
+const lateWhy = {
+  suspended: T`accès suspendu, à relier à nouveau`, offline: T`ne répond pas`,
+  version: T`agent trop ancien, à mettre à jour en 1.21 ou plus récent`, wait: T`au prochain passage de l'agent`,
+};
+function serverCASection() {
+  const c = S.serverCa, stuck = c.late.some((a) => a.why === "suspended" || a.why === "offline");
+  return [
+    h("p", null, T`Elle prouve à vos agents qu'ils parlent bien à ce serveur. Elle est valable jusqu'au ${fmtDate(c.until)}.`),
+    c.phase === "ok" && h("p", null, T`Certmanager la remplacera tout seul à partir du ${fmtDate(c.renew)}, sans couper vos sites ni relier vos machines à nouveau.`),
+    c.phase === "sending" && h("p", { role: "status" }, T`Remplacement en cours : les agents reçoivent la nouvelle. Le serveur change quand tous la connaissent, au plus tard le ${fmtDate(c.switchBy)}.`),
+    c.phase === "after" && h("p", { role: "status" }, c.late.length ? T`Elle vient d'être remplacée. Les machines ci-dessous utilisent encore l'ancienne, valable jusqu'au ${fmtDate(c.oldUntil)}.` : T`Elle vient d'être remplacée, et tous les agents la connaissent. L'ancienne sera oubliée 90 jours après le changement.`),
+    c.late.length > 0 && h("ul", { class: "list" }, c.late.map((a) => h("li", null, h("div", { class: "grow" }, h("b", null, a.name), h("p", null, lateWhy[a.why]))))),
+    h("div", { class: "actions" },
+      stuck && h("button", { class: "btn main", onclick: dlgRelink }, T`Relier à nouveau`),
+      h("button", { class: "btn", onclick: dlgServerCA }, T`Remplacer maintenant`)),
+  ];
+}
+function dlgServerCA() {
+  const busy = S.serverCa.phase !== "ok", n = S.agents.length;
+  const text = h("div", { class: "stack" });
+  const show = (why) => text.replaceChildren(...(why === "stolen" ? [
+    h("p", { class: "notice error" }, T`L'accès de tous vos serveurs est suspendu tout de suite (${n}). Il faudra lancer une commande sur chaque machine, la même pour toutes.`),
+    h("p", null, T`C'est nécessaire : le voleur peut se faire passer pour Certmanager auprès de vos agents, donc rien ne peut leur être envoyé de façon sûre.`),
+    h("p", null, T`Vos sites continuent de fonctionner, mais leurs certificats ne sont plus renouvelés tant que leur machine n'est pas reliée.`),
+    h("p", null, T`Sécurisez d'abord ce serveur. Ensuite, remplacez aussi les certificats de vos sites : leurs clés ont pu être lues.`),
+  ] : [
+    h("p", null, T`Vos agents reçoivent la nouvelle autorité, puis le serveur change. Rien à faire sur vos machines, et aucune coupure.`),
+    h("p", { class: "muted" }, T`Si vous avez ajouté l'ancienne autorité dans un navigateur ou un autre programme, ajoutez-y aussi la nouvelle avant la fin de l'ancienne.`),
+  ]));
+  show(busy ? "stolen" : "normal");
+  const why = [["normal", T`Remplacement normal`], ["stolen", T`Elle a été volée, ou je le crains`]];
+  const d = openDialog(T`Remplacer l'autorité interne`, form([
+    choices(T`Raison`, "why", busy ? why.slice(1) : why, show), text, confirmField(),
+  ], T`Remplacer`, async (f) => {
+    const stolen = f.get("why") === "stolen";
+    await api("POST", "/api/server-ca/replace", { stolen, confirm: f.get("confirm") });
+    await refresh(); d.close();
+    if (stolen && S.agents.length) dlgRelink(); else toast(stolen ? T`Autorité interne remplacée` : T`Remplacement commencé`);
+  }, true));
+}
+
 // ---- Nouvelle version du serveur ----
 const GUIDE = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr#mettre-à-jour-le-serveur";
 function updateButton() {
@@ -1478,7 +1527,7 @@ let shown = "";
 function render() {
   if (!S) return;
   const key = pages[location.hash.slice(1)] ? location.hash.slice(1) : "certificats";
-  const alerts = { certificats: manualCerts() + failedCerts(), serveurs: S.agents.filter((a) => !a.online || a.newAddresses?.length).length, deploiements: failedDeploys() };
+  const alerts = { certificats: manualCerts() + failedCerts(), serveurs: S.agents.filter((a) => !a.online || a.suspended || a.newAddresses?.length).length, deploiements: failedDeploys() };
   const nav = h("header", { class: "side" },
     h("a", { class: "brand", href: "#certificats", "aria-label": T`Certmanager, accueil` }, logo(), h("span", null, "Certmanager")),
     h("nav", { "aria-label": T`Pages` }, Object.entries(pages).map(([k, [t]]) => h("a", { class: "item", id: "nav-" + k, href: "#" + k, title: t, "aria-label": alerts[k] ? `${t} (${alerts[k]})` : t, "aria-current": k === key && "page" },

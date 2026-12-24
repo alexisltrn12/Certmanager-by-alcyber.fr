@@ -120,6 +120,8 @@ func (s *Server) api() []action {
 		{"DELETE /api/agents/{id}", roleAdmin, s.agentDelete},
 		{"POST /api/agents/update", roleAdmin, s.agentUpdate},
 		{"POST /api/agents/{id}/address", roleAdmin, s.agentAddress},
+		{"POST /api/server-ca/replace", roleAdmin, s.serverCAReplace},
+		{"POST /api/server-ca/relink", roleAdmin, s.relinkCreate},
 		{"POST /api/pfx-password", roleAdmin, s.pfxPasswordSave},
 		{"DELETE /api/pfx-password", roleAdmin, s.pfxPasswordDelete},
 		{"POST /api/alerts/test", roleAdmin, s.alertTest},
@@ -165,6 +167,7 @@ func (s *Server) routes() http.Handler {
 
 	mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
 	mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
+	mux.HandleFunc("POST /agent/v1/relink", reply(s.agentRelink))
 	mux.HandleFunc("POST /agent/v1/sync", reply(s.agent(s.agentSync)))
 	mux.HandleFunc("GET /agent/v1/check", reply(s.agent(func(*Agent, *http.Request) (any, error) { return nil, nil })))
 	mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
@@ -604,6 +607,7 @@ type agentView struct {
 	Address string       `json:"address"`
 	// Adresses nouvelles, à confirmer par un administrateur.
 	NewAddresses []AgentAddress `json:"newAddresses"`
+	Suspended    bool           `json:"suspended"` // à relier à nouveau
 }
 
 type issuerView struct {
@@ -638,7 +642,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	for _, a := range db.Agents {
 		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor, upgrade(a), a.Update, s.manageable(db, a.ID),
-			a.address(), a.pendingAddresses()})
+			a.address(), a.pendingAddresses(), a.Suspended})
 	}
 	for _, d := range db.Deployments {
 		deps = append(deps, d)
@@ -665,6 +669,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["keys"], out["siem"] = keysView(db), s.siemView(db)
 		out["backup"] = s.backupView(db, time.Now())
 		out["web"], out["docker"] = webViewOf(db), inDocker()
+		out["serverCa"] = s.serverCAView(db)
 		if s.cfg.CheckUpdates {
 			out["update"] = s.update.view(time.Now())
 		}
@@ -1144,6 +1149,9 @@ func (s *Server) agent(h agentHandler) handler {
 		if a == nil || secret == "" || a.SecretHash != hashToken(secret) {
 			return nil, httpError{401, "agent inconnu ou révoqué"}
 		}
+		if a.Suspended {
+			return nil, errSuspended
+		}
 		if err := s.noteAddress(a, r); err != nil {
 			return nil, err
 		}
@@ -1215,6 +1223,7 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		back = x.OfflineAlert
 		x.LastSeen, x.Version, x.Hooks, x.OfflineAlert = time.Now().UTC(), in.Version, in.Hooks, false
 		x.Target = clipTarget(in.Target)
+		x.CAs, x.RelinkHash = clipCAs(in.CAs), ""
 		for id, dep := range d.Deployments {
 			if dep.AgentID == a.ID && dep.Params["site_id"] != "" {
 				dep.OldGone = slices.Contains(in.OldGone, id)
@@ -1234,7 +1243,7 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		s.event("info", "Agent de %s mis à jour en version %s", a.Name, in.Version)
 	}
 	db := s.store.View()
-	out := proto.SyncResponse{Deployments: []proto.Deployment{}, Discover: s.disco.request(a.ID), Update: offer(db.Agents[a.ID])}
+	out := proto.SyncResponse{Deployments: []proto.Deployment{}, Discover: s.disco.request(a.ID), Update: offer(db.Agents[a.ID]), Trust: s.trustFor(db, db.Agents[a.ID])}
 	for _, d := range db.Deployments {
 		c := db.Certificates[d.CertID]
 		if d.AgentID != a.ID || c == nil || c.Current() == nil {

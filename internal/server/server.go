@@ -53,6 +53,9 @@ type Server struct {
 	auth       *auth
 	tls        *tlsManager
 	web        webTLS
+	caOp       sync.Mutex // un seul remplacement de l'autorité à la fois
+	caFiles    sync.Mutex // une sauvegarde ne lit pas ses fichiers pendant leur écriture
+	caNextTry  time.Time
 	update     *updateCheck
 	mcpSchemas *mcp.SchemaCache
 	siem       *siemState
@@ -308,11 +311,12 @@ func (s *Server) tick(now time.Time) {
 		s.checkExpiry(c, now)
 	}
 	s.checkFound(db, now)
+	s.tickServerCA(now)
 	if s.networkDue(now) {
 		s.startNetworkScan()
 	}
 	for _, a := range db.Agents {
-		if off := now.Sub(a.LastSeen) > offlineAfter; off && !a.OfflineAlert {
+		if off := now.Sub(a.LastSeen) > offlineAfter; off && !a.OfflineAlert && !a.Suspended {
 			s.store.Update(func(d *DB) error {
 				if x := d.Agents[a.ID]; x != nil {
 					x.OfflineAlert = true
@@ -480,6 +484,7 @@ type tlsManager struct {
 	cfg    *Config
 	mu     sync.Mutex
 	ca     *localCA
+	extra  []*x509.Certificate // pendant un remplacement : signature croisée et ancienne autorité
 	cert   *tls.Certificate
 	loaded time.Time
 }
@@ -487,22 +492,62 @@ type tlsManager struct {
 func (s *Server) newTLSManager(cfg *Config) (*tlsManager, error) {
 	t := &tlsManager{cfg: cfg}
 	if cfg.TLSCert == "" {
-		var err error
-		if t.ca, err = s.newLocalCA(IssuerConfig{Name: "Certmanager - connexion des agents", Days: 90,
-			CACert: filepath.Join(cfg.DataDir, "server-ca.crt"), CAKey: filepath.Join(cfg.DataDir, "server-ca.key")}); err != nil {
+		if err := s.resumeServerCA(); err != nil {
 			return nil, err
 		}
+		crt, key := cfg.serverCAFiles()
+		ca, err := s.newLocalCA(IssuerConfig{Name: serverCAName, Days: serverCADays, CACert: crt, CAKey: key})
+		if err != nil {
+			return nil, err
+		}
+		if err := s.matchServerCA(ca.cert); err != nil {
+			return nil, err
+		}
+		t.use(ca, s.store.View().serverCA())
 	}
 	_, err := t.get(nil)
 	return t, err
 }
 
+const (
+	serverCAName = "Certmanager - connexion des agents"
+	serverCADays = 90
+)
+
+func (c *Config) serverCAFiles() (crt, key string) {
+	return filepath.Join(c.DataDir, "server-ca.crt"), filepath.Join(c.DataDir, "server-ca.key")
+}
+
+// use met une autorité en service ; nil garde l'actuelle et relit seulement ce qui l'accompagne.
+func (t *tlsManager) use(ca *localCA, st ServerCAState) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if ca != nil {
+		t.ca = ca
+	}
+	t.cert, t.extra = nil, nil
+	for _, p := range []string{st.Cross, st.Previous} {
+		if c := onePEM(p); c != nil {
+			t.extra = append(t.extra, c)
+		}
+	}
+}
+
+// authority est nil quand un certificat fourni par l'utilisateur est utilisé.
+func (t *tlsManager) authority() *localCA {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.ca
+}
+
+func (t *tlsManager) internal() bool { return t.authority() != nil }
+
 // caFingerprint est vide quand un certificat fourni par l'utilisateur est utilisé.
 func (t *tlsManager) caFingerprint() string {
-	if t.ca == nil {
-		return ""
+	if ca := t.authority(); ca != nil {
+		return pki.SHA256(ca.cert)
 	}
-	return pki.SHA256(t.ca.cert)
+	return ""
 }
 
 func (t *tlsManager) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -533,7 +578,17 @@ func (t *tlsManager) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if err != nil {
 			return nil, err
 		}
-		t.cert = &tls.Certificate{Certificate: [][]byte{leaf.Raw, t.ca.cert.Raw}, PrivateKey: key, Leaf: leaf}
+		// La signature croisée d'abord : c'est la première que les programmes essaient. L'ancienne autorité, en dernier,
+		// sert aux commandes d'ajout préparées avant la bascule, qui contiennent son empreinte.
+		chain := [][]byte{leaf.Raw}
+		if len(t.extra) > 0 {
+			chain = append(chain, t.extra[0].Raw)
+		}
+		chain = append(chain, t.ca.cert.Raw)
+		for _, c := range t.extra[min(1, len(t.extra)):] {
+			chain = append(chain, c.Raw)
+		}
+		t.cert = &tls.Certificate{Certificate: chain, PrivateKey: key, Leaf: leaf}
 	}
 	return t.cert, nil
 }

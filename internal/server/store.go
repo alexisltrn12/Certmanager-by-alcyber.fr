@@ -87,6 +87,9 @@ type Agent struct {
 	Arch         string    `json:"arch"`
 	Version      string    `json:"version"`
 	SecretHash   string    `json:"secretHash"`
+	RelinkHash   string    `json:"relinkHash,omitempty"` // accès précédent, jusqu'au premier passage avec le nouveau
+	Suspended    bool      `json:"suspended,omitempty"`  // autorité volée : à relier à nouveau
+	CAs          []string  `json:"cas,omitempty"`        // empreintes des autorités que l'agent reconnaît
 	Hooks        []string  `json:"hooks"`
 	LastSeen     time.Time `json:"lastSeen"`
 	CreatedAt    time.Time `json:"createdAt"`
@@ -156,6 +159,7 @@ type DB struct {
 	BackupState  *BackupState            `json:"backupState,omitempty"`
 	BackupSSHEnc string                  `json:"backupSshEnc,omitempty"` // clé SSH du serveur, pour déposer les sauvegardes
 	Web          *WebSettings            `json:"web,omitempty"`
+	ServerCA     *ServerCAState          `json:"serverCa,omitempty"`
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }
 

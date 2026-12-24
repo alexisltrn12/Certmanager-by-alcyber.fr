@@ -17,6 +17,7 @@ import (
 const usage = `Usage : certagent <commande>
 
   enroll      relie cette machine au serveur central (code donné par l'interface)
+  relink      relie à nouveau cette machine, après le remplacement de l'autorité du serveur
   install     installe et démarre le service système
   run         exécute l'agent ; --once pour un seul passage
   uninstall   retire le service
@@ -63,6 +64,11 @@ func run(cmd, dir, srv, token, name, fp string, force, once bool) error {
 			return errors.New("--server et --token sont obligatoires")
 		}
 		return agent.Enroll(dir, srv, token, name, fp, force)
+	case "relink":
+		if token == "" {
+			return errors.New("--token est obligatoire")
+		}
+		return agent.Relink(dir, token, fp)
 	case "install":
 		if _, err := agent.Load(dir); err != nil {
 			return err

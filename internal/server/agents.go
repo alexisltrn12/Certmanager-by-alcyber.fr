@@ -80,7 +80,11 @@ func (s *Server) agentFiles() map[string]any {
 // enrollCommands prépare, pour chaque système, les commandes qui récupèrent l'agent puis relient la machine.
 // ca est vide si le serveur présente un certificat que les machines reconnaissent déjà.
 func enrollCommands(server, token, ca string) map[string]map[string]string {
-	args := "enroll --server " + server + " --token " + token
+	return agentCommands(server, ca, "enroll --server "+server+" --token "+token)
+}
+
+// agentCommands récupère l'agent, le lance avec args, puis l'installe.
+func agentCommands(server, ca, args string) map[string]map[string]string {
 	if ca != "" {
 		args += " --ca-sha256 " + ca
 	}

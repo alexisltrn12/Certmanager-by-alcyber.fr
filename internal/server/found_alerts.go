@@ -75,7 +75,7 @@ func (s *Server) foundOn(db *DB, now time.Time) map[string]*dueCert {
 			known[v.Fingerprint] = true
 		}
 	}
-	if s.tls.ca != nil {
+	if s.tls.internal() {
 		if c, err := s.tls.get(nil); err == nil {
 			known[pki.SHA256(c.Leaf)] = true
 		}

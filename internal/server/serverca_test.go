@@ -289,7 +289,10 @@ func TestServerCAStolen(t *testing.T) {
 	if a.Suspended || a.SecretHash != hashToken(secret) || a.Name != "n" {
 		t.Errorf("%+v", a)
 	}
-	s.store.Update(func(d *DB) error { d.Agents["n"].SecretHash, d.Agents["n"].RelinkHash = hashToken("s"), hashToken("vieux"); return nil })
+	s.store.Update(func(d *DB) error {
+		d.Agents["n"].SecretHash, d.Agents["n"].RelinkHash = hashToken("s"), hashToken("vieux")
+		return nil
+	})
 	if tr := syncAs(t, c, fresh, old).Trust; tr == nil || len(tr.Drop) != 1 || tr.Drop[0] != old {
 		t.Errorf("%+v", tr)
 	}

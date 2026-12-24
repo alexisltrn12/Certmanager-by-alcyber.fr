@@ -323,7 +323,7 @@ loadCatalog({
   "Vide si le serveur n'en demande pas.": "Leer lassen, wenn der Server keinen verlangt.",
   "Laissez vide pour garder l'actuel.": "Leer lassen, um das aktuelle beizubehalten.",
   "Il est chiffré ici et ne sera plus affiché.": "Es wird hier verschlüsselt und nicht mehr angezeigt.",
-  "Expéditeur": "Absender",
+  "Adresse de l'expéditeur": "Adresse des Absenders",
   "certificats@exemple.fr": "zertifikate@beispiel.de",
   "Destinataires": "Empfänger",
   "Séparez plusieurs adresses par des virgules.": "Trennen Sie mehrere Adressen durch Kommas.",

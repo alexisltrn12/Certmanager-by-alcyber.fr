@@ -191,10 +191,12 @@ s'il est accepté. Le mot de passe est chiffré. Vous êtes prévenu des échecs
 qui ne répondent plus et, si vous cochez la case, des renouvellements et installations réussis. Une autre case, cochée au
 départ, concerne les certificats non gérés trouvés par SSL Discovery.
 
-« Personnaliser les e-mails » change le nom de l'expéditeur (par exemple « Certmanager EXEMPLE.FR »), puis l'objet et le
-texte de chaque sorte d'e-mail. `{message}` est remplacé par ce qui s'est passé, `{lien}` par l'adresse de Certmanager et
+Le nom de l'expéditeur, par exemple « Certmanager EXEMPLE.FR », se règle à côté de son adresse. Certaines messageries
+imposent le leur.
+
+« Personnaliser les e-mails » change l'objet et le texte de chaque sorte d'e-mail. `{message}` est remplacé par ce qui s'est passé, `{lien}` par l'adresse de Certmanager et
 `{date}` par l'heure d'envoi. « Recevoir un exemple » montre le résultat avant d'enregistrer. Les e-mails sont en texte
-simple. Certaines messageries imposent leur propre nom d'expéditeur.
+simple.
 
 Un réglage fait dans l'interface remplace celui de `alerts` dans `server.json`, sauf `webhook_url`, qui reste actif.
 

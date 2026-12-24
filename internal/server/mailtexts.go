@@ -2,7 +2,6 @@ package server
 
 import (
 	"net/http"
-	"net/mail"
 	"strings"
 	"time"
 	"unicode"
@@ -72,7 +71,6 @@ func (t *MailTexts) render(kind, msg, link string, now time.Time) (subject, body
 }
 
 type mailTextsView struct {
-	FromName string              `json:"fromName"`
 	Texts    map[string]MailText `json:"texts"`
 	Defaults map[string]MailText `json:"defaults"`
 }
@@ -87,20 +85,11 @@ func (s *Server) mailTextsView() *mailTextsView {
 	for k := range defaultTexts {
 		v.Texts[k] = t.of(k)
 	}
-	if t != nil {
-		v.FromName = t.FromName
-	}
-	if a, err := mail.ParseAddress(m.From); err == nil && v.FromName == "" {
-		v.FromName = a.Name
-	}
 	return v
 }
 
-func readMailTexts(fromName string, texts map[string]MailText) (*MailTexts, error) {
-	out := &MailTexts{FromName: strings.TrimSpace(fromName), Texts: map[string]MailText{}}
-	if utf8.RuneCountInString(out.FromName) > 100 || strings.ContainsFunc(out.FromName, unicode.IsControl) {
-		return nil, bad("nom de l'expéditeur invalide : 100 caractères au plus, sur une seule ligne")
-	}
+func readMailTexts(texts map[string]MailText) (*MailTexts, error) {
+	out := &MailTexts{Texts: map[string]MailText{}}
 	for k, def := range defaultTexts {
 		x := MailText{strings.TrimSpace(texts[k].Subject), strings.TrimSpace(strings.ReplaceAll(texts[k].Body, "\r\n", "\n"))}
 		if utf8.RuneCountInString(x.Subject) > 200 || strings.ContainsFunc(x.Subject, unicode.IsControl) {
@@ -128,16 +117,18 @@ func readMailTexts(fromName string, texts map[string]MailText) (*MailTexts, erro
 // mailTextsSave enregistre les textes ou, si une sorte est indiquée dans « sample », en envoie seulement un exemple.
 func (s *Server) mailTextsSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		FromName string
-		Texts    map[string]MailText
-		Sample   string
+		Texts  map[string]MailText
+		Sample string
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	t, err := readMailTexts(in.FromName, in.Texts)
+	t, err := readMailTexts(in.Texts)
 	if err != nil {
 		return nil, err
+	}
+	if old := s.store.View().MailTexts; old != nil {
+		t.FromName = old.FromName // réglé avec l'adresse, dans « Notifications par e-mail »
 	}
 	if in.Sample != "" {
 		m, pass, err := s.mailConf()

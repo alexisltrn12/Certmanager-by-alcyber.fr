@@ -119,8 +119,9 @@ func TestMailTexts(t *testing.T) {
 	if _, out := c.call("GET", "/api/state", nil); out["mailTexts"] != nil {
 		t.Error("personnalisation proposée sans e-mail réglé")
 	}
-	if code, out := c.call("POST", "/api/mail", map[string]any{"host": "localhost", "port": port, "security": "starttls", "user": "robot", "password": "secret-smtp",
-		"from": "Ancien <certs@exemple.fr>", "to": "a@exemple.fr", "days": []int{20}, "ca": pki.CertPEM(ca), "found": true}); code != 200 {
+	conf := map[string]any{"host": "localhost", "port": port, "security": "starttls", "user": "robot", "password": "secret-smtp",
+		"from": "Ancien <certs@exemple.fr>", "to": "a@exemple.fr", "days": []int{20}, "ca": pki.CertPEM(ca), "found": true}
+	if code, out := c.call("POST", "/api/mail", conf); code != 200 {
 		t.Fatal(out)
 	}
 	read := func() (from, subject, body string) {
@@ -141,17 +142,30 @@ func TestMailTexts(t *testing.T) {
 	if from, subject, body := read(); from != "Ancien" || subject != "Certmanager : e-mail de test" || !strings.Contains(body, "\n\nhttps://certs.exemple.fr:8443\n") {
 		t.Errorf("%q %q %q", from, subject, body)
 	}
-	in := func(name, subject, body, sample string) map[string]any {
-		return map[string]any{"fromName": name, "sample": sample, "texts": map[string]any{"alert": map[string]any{"subject": subject, "body": body}, "success": defaultTexts["success"]}}
+	in := func(subject, body string) map[string]any {
+		return map[string]any{"texts": map[string]any{"alert": map[string]any{"subject": subject, "body": body}, "success": defaultTexts["success"]}}
 	}
-	for _, x := range []map[string]any{in("a\r\nBcc: x@y.fr", "", "", ""), in("", "a\nb", "", ""), in("", "", "sans repère", ""), in(strings.Repeat("a", 101), "", "", "")} {
-		if code, _ := c.call("POST", "/api/mail/texts", x); code != 400 || s.store.View().MailTexts != nil {
+	for _, x := range []map[string]any{in("a\nb", ""), in("", "sans repère")} {
+		if code, _ := c.call("POST", "/api/mail/texts", x); code != 400 || len(s.store.View().MailTexts.Texts) > 0 {
 			t.Errorf("texte accepté : %v", x)
 		}
 	}
-	mine := in("Certmanager ALCYBER.FR", "[Été] {message}", "Bonjour,\r\n{message}\n.\nVoir {lien}", "")
+	for _, x := range []string{"a\r\nBcc: x@y.fr", strings.Repeat("a", 101)} {
+		conf["fromName"] = x
+		if code, _ := c.call("POST", "/api/mail", conf); code != 400 {
+			t.Errorf("nom accepté : %q", x)
+		}
+	}
+	conf["from"], conf["fromName"] = "certs@exemple.fr", "Certmanager ALCYBER.FR"
+	if code, out := c.call("POST", "/api/mail", conf); code != 200 {
+		t.Fatal(out)
+	}
+	if from, _, _ := read(); from != "Certmanager ALCYBER.FR" {
+		t.Errorf("e-mail de test au nom de %q", from)
+	}
+	mine := in("[Été] {message}", "Bonjour,\r\n{message}\n.\nVoir {lien}")
 	mine["sample"] = "alert"
-	if code, out := c.call("POST", "/api/mail/texts", mine); code != 200 || s.store.View().MailTexts != nil {
+	if code, out := c.call("POST", "/api/mail/texts", mine); code != 200 || len(s.store.View().MailTexts.Texts) > 0 {
 		t.Fatal("l'exemple ne doit rien enregistrer", out)
 	}
 	if from, _, body := read(); from != "Certmanager ALCYBER.FR" || !strings.Contains(body, "Exemple : ") {
@@ -177,5 +191,17 @@ func TestMailTexts(t *testing.T) {
 	}
 	if from, subject, _ := read(); from != "Certmanager ALCYBER.FR" || subject != "Certificat à jour" {
 		t.Errorf("%q %q", from, subject)
+	}
+	// Le nom réglé en 1.13.0 s'affiche dans la fenêtre SMTP ; changer de nom garde les textes, et l'effacer le retire.
+	_, out := c.call("GET", "/api/state", nil)
+	if m := out["mail"].(map[string]any); m["fromName"] != "Certmanager ALCYBER.FR" || m["from"] != "certs@exemple.fr" {
+		t.Errorf("%v", m)
+	}
+	conf["fromName"] = ""
+	if code, out := c.call("POST", "/api/mail", conf); code != 200 {
+		t.Fatal(out)
+	}
+	if from, _, _ := read(); from != "" || len(s.store.View().MailTexts.Texts) != 1 {
+		t.Errorf("nom gardé (%q) ou textes perdus", from)
 	}
 }

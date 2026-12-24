@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // MailSettings est le réglage SMTP fait dans l'interface ; il remplace celui de server.json.
@@ -271,6 +273,7 @@ type mailView struct {
 	User      string `json:"user"`
 	HasPass   bool   `json:"hasPassword"`
 	From      string `json:"from"`
+	FromName  string `json:"fromName"`
 	To        string `json:"to"`
 	CA        string `json:"ca"`
 	Successes bool   `json:"successes"`
@@ -283,7 +286,14 @@ func (s *Server) mailView() *mailView {
 	if m == nil {
 		return nil
 	}
-	return &mailView{m.Host, m.Port, m.Security, m.User, pass != "" || m.PassEnc != "", m.From, m.To, m.CA, m.Successes, !m.FoundOff, s.store.View().Mail == nil}
+	from, name := m.From, ""
+	if a, err := mail.ParseAddress(m.From); err == nil {
+		from, name = a.Address, a.Name
+	}
+	if t := s.store.View().MailTexts; t != nil && t.FromName != "" {
+		name = t.FromName
+	}
+	return &mailView{m.Host, m.Port, m.Security, m.User, pass != "" || m.PassEnc != "", from, name, m.To, m.CA, m.Successes, !m.FoundOff, s.store.View().Mail == nil}
 }
 
 func validHost(h string) bool {
@@ -293,16 +303,16 @@ func validHost(h string) bool {
 // mailSave envoie un message d'essai et n'enregistre le réglage que s'il est accepté.
 func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
-		Host, Security, User, Password, From, To, CA string
-		Port                                         int
-		Successes, Found                             bool
-		Days                                         []int
+		Host, Security, User, Password, From, FromName, To, CA string
+		Port                                                   int
+		Successes, Found                                       bool
+		Days                                                   []int
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
 	m := &MailSettings{Host: strings.TrimSpace(in.Host), Port: in.Port, Security: in.Security, User: strings.TrimSpace(in.User),
-		From: strings.TrimSpace(in.From), To: strings.TrimSpace(in.To), Successes: in.Successes, FoundOff: !in.Found}
+		To: strings.TrimSpace(in.To), Successes: in.Successes, FoundOff: !in.Found}
 	if !validHost(m.Host) {
 		return nil, bad("indiquez le nom du serveur SMTP, sans « https:// » ni port")
 	}
@@ -312,13 +322,26 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if !slices.Contains([]string{"starttls", "tls", "none"}, m.Security) {
 		return nil, bad("choisissez un type de chiffrement")
 	}
-	if _, err := mail.ParseAddress(m.From); err != nil {
+	from, err := mail.ParseAddress(strings.TrimSpace(in.From))
+	if err != nil {
 		return nil, bad("adresse de l'expéditeur invalide")
 	}
+	m.From = from.Address
+	name := strings.TrimSpace(in.FromName)
+	if name == "" {
+		name = from.Name // « Nom <adresse> » saisi dans le champ de l'adresse
+	}
+	if utf8.RuneCountInString(name) > 100 || strings.ContainsFunc(name, unicode.IsControl) {
+		return nil, bad("nom de l'expéditeur invalide : 100 caractères au plus, sur une seule ligne")
+	}
+	texts := MailTexts{}
+	if t := s.store.View().MailTexts; t != nil {
+		texts = *t
+	}
+	texts.FromName = name
 	if _, err := parseTo(m.To); err != nil {
 		return nil, bad("adresse de destinataire invalide : séparez plusieurs adresses par des virgules")
 	}
-	var err error
 	if m.CA, err = cleanCA(in.CA); err != nil {
 		return nil, err
 	}
@@ -348,10 +371,17 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		m.PassEnc = s.store.Seal(pass, mailLabel)
 	}
-	if err := s.sendMail(m, pass, s.store.View().MailTexts, mailTest, testMessage); err != nil {
+	if err := s.sendMail(m, pass, &texts, mailTest, testMessage); err != nil {
 		return nil, bad("Rien n'a été enregistré, l'e-mail de test a échoué : %v", err)
 	}
-	if err := s.store.Update(func(d *DB) error { d.Mail = m; return nil }); err != nil {
+	if err := s.store.Update(func(d *DB) error {
+		d.Mail = m
+		if d.MailTexts == nil {
+			d.MailTexts = &MailTexts{}
+		}
+		d.MailTexts.FromName = name
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	s.event("info", "Notifications par e-mail réglées sur %s par %s", m.Host, s.who(r))

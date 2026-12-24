@@ -754,8 +754,9 @@ function dlgMail() {
     h("div", { class: "two" }, sec, port),
     h("div", { class: "two" }, field(T`Identifiant`, "user", { value: m.user || "" }, T`Vide si le serveur n'en demande pas.`),
       field(T`Mot de passe`, "password", { type: "password", autocomplete: "new-password" }, m.hasPassword ? T`Laissez vide pour garder l'actuel.` : T`Il est chiffré ici et ne sera plus affiché.`)),
-    h("div", { class: "two" }, field(T`Expéditeur`, "from", { required: true, value: m.from || "", placeholder: T`certificats@exemple.fr` }),
-      field(T`Destinataires`, "to", { required: true, value: m.to || "" }, T`Séparez plusieurs adresses par des virgules.`)),
+    h("div", { class: "two" }, field(T`Nom de l'expéditeur`, "fromName", { value: m.fromName || "", maxlength: 100, placeholder: T`Certmanager EXEMPLE.FR` }, T`Affiché à la place de l'adresse, pour tous les e-mails.`),
+      field(T`Adresse de l'expéditeur`, "from", { required: true, value: m.from || "", placeholder: T`certificats@exemple.fr` })),
+    field(T`Destinataires`, "to", { required: true, value: m.to || "" }, T`Séparez plusieurs adresses par des virgules.`),
     field(T`Rappels avant l'expiration, en jours`, "days", { required: true, value: S.alertDays.join(", ") }, T`Pour les certificats qui ne se renouvellent pas tout seuls.`),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "successes", checked: m.successes }), T`Prévenir aussi quand un certificat est renouvelé ou installé`),
     h("label", { class: "check" }, h("input", { type: "checkbox", name: "found", checked: m.found ?? true }), T`Prévenir aussi quand un certificat non géré, trouvé par SSL Discovery, va expirer`),
@@ -764,7 +765,7 @@ function dlgMail() {
     const days = f.get("days").split(/[\s,;]+/).filter(Boolean).map(Number);
     if (days.some((x) => !Number.isInteger(x))) throw new Error(T`Écrivez les rappels en jours, par exemple 30, 14, 7.`);
     await api("POST", "/api/mail", { host: f.get("host"), port: Number(f.get("port")), security: f.get("security"), user: f.get("user"), password: f.get("password"),
-      from: f.get("from"), to: f.get("to"), ca: f.get("ca"), successes: f.has("successes"), found: f.has("found"), days });
+      from: f.get("from"), fromName: f.get("fromName"), to: f.get("to"), ca: f.get("ca"), successes: f.has("successes"), found: f.has("found"), days });
     await refresh(); d.close(); toast(T`Réglages enregistrés, un e-mail de test est parti`);
   }));
 }
@@ -783,18 +784,17 @@ function dlgMailTexts() {
   const sent = h("p", { role: "status" });
   const sample = h("button", { class: "btn", type: "button", onclick: async () => {
     keep(); sample.disabled = true; sent.textContent = "";
-    try { await api("POST", "/api/mail/texts", { fromName: el.fromName.value, texts, sample: kind }); sent.textContent = T`Exemple envoyé à ${S.mail.to}. Rien n'est encore enregistré.`; }
+    try { await api("POST", "/api/mail/texts", { texts, sample: kind }); sent.textContent = T`Exemple envoyé à ${S.mail.to}. Rien n'est encore enregistré.`; }
     catch (x) { sent.textContent = x.message; }
     sample.disabled = false;
   } }, T`Recevoir un exemple`);
   const el = form([
-    field(T`Nom de l'expéditeur`, "fromName", { value: M.fromName, maxlength: 100, placeholder: T`Certmanager EXEMPLE.FR` }, T`Affiché à la place de l'adresse, pour tous les e-mails.`),
     which, subject, body,
     h("div", { class: "actions" }, sample, h("button", { class: "btn", type: "button", onclick: () => { texts[kind] = { ...M.defaults[kind] }; show(); } }, T`Remettre le texte d'origine`)),
     sent,
-  ], T`Enregistrer`, async (f) => {
+  ], T`Enregistrer`, async () => {
     keep();
-    await api("POST", "/api/mail/texts", { fromName: f.get("fromName"), texts });
+    await api("POST", "/api/mail/texts", { texts });
     await refresh(); d.close(); toast(T`E-mails personnalisés`);
   });
   const d = openDialog(T`Personnaliser les e-mails`, el);

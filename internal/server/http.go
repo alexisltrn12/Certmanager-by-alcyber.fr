@@ -119,6 +119,8 @@ func (s *Server) api() []action {
 		{"POST /api/mail", roleAdmin, s.mailSave},
 		{"DELETE /api/mail", roleAdmin, s.mailDelete},
 		{"POST /api/mail/texts", roleAdmin, s.mailTextsSave},
+		{"POST /api/siem", roleAdmin, s.siemSave},
+		{"DELETE /api/siem", roleAdmin, s.siemDelete},
 		{"POST /api/ldap", roleAdmin, s.ldapSave},
 		{"DELETE /api/ldap", roleAdmin, s.ldapDelete},
 		{"DELETE /api/accounts/{id}", roleAdmin, s.accountReset},
@@ -332,7 +334,7 @@ func (s *Server) who(r *http.Request) string {
 	if !x.local() {
 		return x.login
 	}
-	return "l'administrateur local"
+	return localAdmin
 }
 
 // confirm redemande le mot de passe du compte connecté avant une action sensible.
@@ -378,7 +380,7 @@ func (s *Server) verifyLDAP(r *http.Request, login, pw string) (ldapUser, error)
 		if len(login) > 100 {
 			login = login[:100]
 		}
-		s.event("warn", "Connexion refusée pour %q depuis %s", login, ip)
+		s.eventBy(r, "warn", "Connexion refusée pour %q depuis %s", login, ip)
 		return ldapUser{}, err
 	}
 	s.auth.refund(key)
@@ -423,7 +425,7 @@ func (s *Server) verifyPassword(r *http.Request, pw string) error {
 	ok := checkPassword(s.store.View().AdminHash, pw)
 	<-s.auth.slots
 	if !ok {
-		s.event("warn", "Mot de passe refusé depuis %s", ip)
+		s.eventBy(r, "warn", "Mot de passe refusé depuis %s", ip)
 		return errPassword
 	}
 	s.auth.forgive(key)
@@ -483,9 +485,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: tok, Path: "/", Secure: true, HttpOnly: true,
 		SameSite: http.SameSiteStrictMode, MaxAge: int(sessionTTL.Seconds())})
 	if x.local() {
-		s.event("info", "Connexion de %s depuis %s", "l'administrateur local", clientIP(r))
+		s.eventBy(r, "info", "Connexion de %s depuis %s", localAdmin, clientIP(r))
 	} else if !x.enroll {
-		s.event("info", "Connexion de %s (%s) depuis %s", x.login, x.role, clientIP(r))
+		s.eventBy(r, "info", "Connexion de %s (%s) depuis %s", x.login, x.role, clientIP(r))
 	}
 	return nil, nil
 }
@@ -539,7 +541,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	}
 	s.auth.mu.Unlock()
 	os.Remove(filepath.Join(s.cfg.DataDir, initialPwFile))
-	s.event("info", "Mot de passe administrateur modifié")
+	s.eventBy(r, "info", "Mot de passe administrateur modifié")
 	return nil, nil
 }
 
@@ -639,7 +641,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["alerts"], out["webhook"], out["alertDays"] = s.alertsConfigured(), s.cfg.Alerts.WebhookURL != "", s.alertDays()
 		out["mail"], out["mailTexts"] = s.mailView(), s.mailTextsView()
 		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
-		out["keys"] = keysView(db)
+		out["keys"], out["siem"] = keysView(db), s.siemView(db)
 		if s.cfg.CheckUpdates {
 			out["update"] = s.update.view(time.Now())
 		}
@@ -689,7 +691,7 @@ func (s *Server) certImport(_ http.ResponseWriter, r *http.Request) (any, error)
 		if c == nil {
 			return nil, errNotFound
 		}
-		return nil, s.addVersion(c.ID, certs, m.Key, c.Domains)
+		return nil, s.addVersion(r, c.ID, certs, m.Key, c.Domains)
 	}
 	c := &Certificate{Name: in.Name, Source: "import", Domains: sans(m.Leaf)}
 	if c.Name == "" && len(c.Domains) > 0 {
@@ -698,7 +700,7 @@ func (s *Server) certImport(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := s.createCert(c); err != nil {
 		return nil, err
 	}
-	if err := s.addVersion(c.ID, certs, m.Key, nil); err != nil {
+	if err := s.addVersion(r, c.ID, certs, m.Key, nil); err != nil {
 		s.store.Update(func(d *DB) error { delete(d.Certificates, c.ID); return nil })
 		return nil, err
 	}
@@ -762,7 +764,7 @@ func (s *Server) certIssue(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err := s.createCert(c); err != nil {
 		return nil, err
 	}
-	s.event("info", "Demande du certificat %s auprès de %s", c.Name, c.Issuer)
+	s.eventBy(r, "info", "Demande du certificat %s auprès de %s", c.Name, c.Issuer)
 	s.startIssue(c.ID)
 	return map[string]string{"id": c.ID}, nil
 }
@@ -802,7 +804,7 @@ func (s *Server) certCSR(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err := s.createCert(c); err != nil {
 		return nil, err
 	}
-	s.event("info", "CSR créée pour %s", c.Name)
+	s.eventBy(r, "info", "CSR créée pour %s", c.Name)
 	return map[string]string{"id": c.ID, "csr": csr}, nil
 }
 
@@ -830,7 +832,7 @@ func (s *Server) certComplete(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	return nil, s.addVersion(c.ID, certs, key, c.Domains)
+	return nil, s.addVersion(r, c.ID, certs, key, c.Domains)
 }
 
 func (s *Server) certRenew(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -843,7 +845,7 @@ func (s *Server) certRenew(_ http.ResponseWriter, r *http.Request) (any, error) 
 		if !s.startIssue(c.ID) {
 			return nil, bad("une demande est déjà en cours")
 		}
-		s.event("info", "Renouvellement de %s demandé", c.Name)
+		s.eventBy(r, "info", "Renouvellement de %s demandé", c.Name)
 		return nil, nil
 	case "csr":
 		if c.PendingCSR != "" {
@@ -862,7 +864,7 @@ func (s *Server) certRenew(_ http.ResponseWriter, r *http.Request) (any, error) 
 			return nil
 		})
 		if err == nil {
-			s.event("info", "CSR de renouvellement créée pour %s", c.Name)
+			s.eventBy(r, "info", "CSR de renouvellement créée pour %s", c.Name)
 		}
 		return map[string]string{"csr": csr}, err
 	}
@@ -890,14 +892,14 @@ func (s *Server) certSettings(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil
 	})
 	if err == nil {
-		s.event("info", "Réglages de renouvellement modifiés pour %s", name)
+		s.eventBy(r, "info", "Réglages de renouvellement modifiés pour %s", name)
 	}
 	return nil, err
 }
 
 // ---- Serveurs et déploiements ----
 
-func (s *Server) tokenCreate(http.ResponseWriter, *http.Request) (any, error) {
+func (s *Server) tokenCreate(_ http.ResponseWriter, r *http.Request) (any, error) {
 	tok := newSecret()
 	err := s.store.Update(func(d *DB) error {
 		d.Tokens = slices.DeleteFunc(d.Tokens, func(t Token) bool { return time.Now().After(t.ExpiresAt) })
@@ -907,7 +909,7 @@ func (s *Server) tokenCreate(http.ResponseWriter, *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.event("info", "Code d'enrôlement créé")
+	s.eventBy(r, "info", "Code d'enrôlement créé")
 	return enrollCommands(s.publicURL(), tok, s.tls.caFingerprint()), nil
 }
 
@@ -931,7 +933,7 @@ func (s *Server) agentDelete(_ http.ResponseWriter, r *http.Request) (any, error
 		if err := s.disco.update(func(d *discoveryData) { delete(d.Agents, id); delete(d.Requests, id) }); err != nil {
 			log.Printf("inventaire de %s non effacé : %v", name, err)
 		}
-		s.event("warn", "Serveur %s retiré, son accès est révoqué", name)
+		s.eventBy(r, "warn", "Serveur %s retiré, son accès est révoqué", name)
 	}
 	return nil, err
 }
@@ -1026,7 +1028,7 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	s.event("info", "Déploiement de %s sur %s programmé (%s)", cn, an, in.Kind)
+	s.eventBy(r, "info", "Déploiement de %s sur %s programmé (%s)", cn, an, in.Kind)
 	return map[string]string{"id": dep.ID}, nil
 }
 
@@ -1051,7 +1053,7 @@ func (s *Server) deployDelete(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil
 	})
 	if err == nil {
-		s.event("warn", "Déploiement retiré (les fichiers restent en place sur le serveur)")
+		s.eventBy(r, "warn", "Déploiement retiré (les fichiers restent en place sur le serveur)")
 	}
 	return nil, err
 }
@@ -1118,7 +1120,7 @@ func (s *Server) agentEnroll(_ http.ResponseWriter, r *http.Request) (any, error
 		log.Printf("enrôlement refusé depuis %s : %v", clientIP(r), err)
 		return nil, err
 	}
-	s.event("info", "Serveur %s ajouté (%s) depuis %s", a.Name, a.OS, clientIP(r))
+	s.eventBy(r, "info", "Serveur %s ajouté (%s) depuis %s", a.Name, a.OS, clientIP(r))
 	return proto.EnrollResponse{AgentID: a.ID, Secret: secret}, nil
 }
 
@@ -1217,7 +1219,7 @@ func (s *Server) agentReport(a *Agent, r *http.Request) (any, error) {
 	})
 	if err == nil && changed {
 		if in.OK {
-			s.success("%s installé sur %s", name, a.Name)
+			s.success(r, "%s installé sur %s", name, a.Name)
 		} else {
 			s.event("error", "Échec de l'installation de %s sur %s : %s", name, a.Name, in.Message)
 		}

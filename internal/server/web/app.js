@@ -852,6 +852,49 @@ function dlgLDAP() {
   }));
 }
 
+// ---- Envoi du journal vers un SIEM ----
+function dlgSIEM() {
+  const m = S.siem || { port: 6514, proto: "tls", format: "json", header: "rfc3164", framing: "lf" };
+  const pick = (label, name, opts, attrs) => { const el = select(label, name, opts, attrs); el.querySelector("select").value = m[name]; return el; };
+  const proto = pick(T`Transport`, "proto", [["tls", T`TLS, chiffré (port 6514)`], ["tcp", T`TCP, en clair (port 514)`], ["udp", T`UDP, en clair et sans garantie (port 514)`]], { onchange: () => sync() });
+  const port = field(T`Port`, "port", { type: "number", min: 1, max: 65535, required: true, value: String(m.port) });
+  linkPort(proto, port, { tls: 6514, tcp: 514, udp: 514 });
+  const framing = pick(T`Séparation des messages`, "framing", [["lf", T`Retour à la ligne (le plus courant)`], ["octets", T`Longueur en tête (RFC 5425)`]]);
+  const ca = caField(m.ca), warn = h("p", { class: "notice" });
+  function sync() {
+    const p = proto.querySelector("select").value;
+    ca.hidden = p !== "tls"; framing.hidden = p === "udp"; warn.hidden = p === "tls";
+    warn.textContent = p === "udp" ? T`Le journal circule en clair, et un événement perdu en route n'est pas renvoyé. Préférez TLS en production.` : T`Le journal circule en clair sur le réseau. Préférez TLS en production.`;
+  }
+  sync();
+  const d = openDialog(T`Envoi du journal vers un SIEM`, form([
+    h("p", { class: "muted" }, T`Chaque nouvel événement du journal est envoyé en syslog. Il contient les noms de vos serveurs, domaines et comptes, jamais de clé privée ni de mot de passe.`),
+    field(T`Adresse du SIEM`, "host", { required: true, value: m.host || "", placeholder: T`siem.exemple.local` }, T`En TLS, le nom inscrit dans son certificat.`),
+    h("div", { class: "two" }, proto, port), warn,
+    pick(T`Format`, "format", [["json", T`JSON (Wazuh, Elastic, Splunk, Graylog)`], ["cef", T`CEF (Microsoft Sentinel, QRadar, ArcSight)`], ["text", T`Texte simple`]]),
+    ca,
+    h("details", { open: m.header !== "rfc3164" || m.framing !== "lf" }, h("summary", null, T`Options avancées`),
+      h("div", { class: "two" }, pick(T`En-tête syslog`, "header", [["rfc3164", T`RFC 3164 (accepté partout)`], ["rfc5424", T`RFC 5424 (plus récent)`]]), framing)),
+  ], T`Envoyer un essai et enregistrer`, async (f) => {
+    const r = await api("POST", "/api/siem", { ...Object.fromEntries(f), port: Number(f.get("port")) });
+    await refresh(); d.close();
+    toast(r.confirmed ? T`Réglages enregistrés, le SIEM a reçu l'événement d'essai` : T`Réglages enregistrés. Vérifiez dans le SIEM que l'événement d'essai est arrivé`);
+  }));
+}
+function siemSection() {
+  const x = S.siem;
+  return [
+    h("p", null, x ? T`Le journal est envoyé à ${x.host}, port ${x.port} (${x.proto.toUpperCase()}).` : T`Envoyez chaque événement du journal à l'outil où votre entreprise centralise ses traces de sécurité.`),
+    x?.error && h("p", { class: "notice error" }, T`En panne depuis le ${fmtTime(x.since)} : ${fromServer(x.error)}`),
+    x?.error && h("p", null, T`Événements en attente : ${x.waiting}. Ils partiront dès que le SIEM répondra.`),
+    x && !x.error && x.lastSent && h("p", null, T`Dernier envoi le ${fmtTime(x.lastSent)}.`),
+    x && !x.confirms && h("p", null, T`Ce récepteur ne confirme pas la réception : un événement peut se perdre sans que Certmanager le sache.`),
+    h("div", { class: "actions" },
+      h("button", { class: x ? "btn" : "btn main", onclick: dlgSIEM }, x ? T`Modifier` : T`Relier un SIEM`),
+      x && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'envoi vers le SIEM`, T`Le SIEM ne recevra plus le journal. Il en est prévenu par un dernier événement. Le journal reste complet dans audit.log.`, T`Désactiver`, async () => { await api("DELETE", "/api/siem"); toast(T`Envoi vers le SIEM désactivé`); await refresh(); }) }, T`Désactiver`)),
+  ];
+}
+
 // ---- Double authentification ----
 const codeField = (label = T`Code de l'application, ou code de secours`) => field(label, "code", { required: true, autocomplete: "one-time-code", maxlength: 24 });
 function qrCode(size, path) {
@@ -1089,6 +1132,7 @@ function pageSettings() {
           S.mailTexts && h("button", { class: "btn", onclick: dlgMailTexts }, T`Personnaliser les e-mails`),
           S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast(T`Alerte de test envoyée`); } catch (x) { toast(x.message); } } }, T`Envoyer une alerte de test`),
           S.mail && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'e-mail`, T`Vous ne recevrez plus de notification par e-mail. Le réglage et son mot de passe seront effacés.`, T`Désactiver`, async () => { await api("DELETE", "/api/mail"); toast(T`E-mail désactivé`); await refresh(); }) }, T`Désactiver`))),
+      card("log", T`Envoi du journal vers un SIEM`, "", !!S.siem, siemSection()),
       card("users", T`Connexion par annuaire (LDAP)`, "", !!S.ldap,
         h("p", null, S.ldap ? T`Relié à ${S.ldap.host}.` : T`Connectez-vous à Certmanager avec un compte Active Directory ou LDAP.`),
         S.ldap && h("dl", null, [[T`Administrateurs`, S.ldap.groupDn], [T`Opérateurs`, S.ldap.operatorDn], [T`Lecture seule`, S.ldap.readerDn]].map(([t, g]) => [h("dt", null, t), h("dd", null, g || T`Aucun groupe`)])),

@@ -175,7 +175,7 @@ func (s *Server) agentUpdate(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	for _, n := range names {
-		s.event("info", "Mise à jour de l'agent de %s en version %s demandée", n, proto.AgentVersion)
+		s.eventBy(r, "info", "Mise à jour de l'agent de %s en version %s demandée", n, proto.AgentVersion)
 	}
 	return nil, nil
 }

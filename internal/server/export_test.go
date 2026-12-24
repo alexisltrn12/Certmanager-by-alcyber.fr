@@ -292,7 +292,7 @@ func TestMail(t *testing.T) {
 			t.Error("rappels ignorés")
 		}
 		s.event("error", "Échec à corriger")
-		s.success("Certificat installé")
+		s.success(nil, "Certificat installé")
 		for _, want := range []string{"Échec à corriger", "Certificat installé"} {
 			if err := s.notify(<-s.notifyCh); err != nil {
 				t.Fatal(err)

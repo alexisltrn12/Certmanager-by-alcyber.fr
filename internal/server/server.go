@@ -37,6 +37,7 @@ const (
 	// Compte local. Le mot de passe de départ est public : rien n'est accessible avant de l'avoir changé.
 	adminLogin = "admin"
 	startPw    = "certmanager"
+	localAdmin = "l'administrateur local"
 )
 
 type Server struct {
@@ -53,6 +54,7 @@ type Server struct {
 	tls        *tlsManager
 	update     *updateCheck
 	mcpSchemas *mcp.SchemaCache
+	siem       *siemState
 	wg         sync.WaitGroup
 	ctx        context.Context
 }
@@ -63,8 +65,9 @@ func New(cfg *Config) (*Server, error) {
 		return nil, err
 	}
 	s := &Server{cfg: cfg, store: st, disco: openDiscovery(st.conn), issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
-		auth: newAuth(), update: newUpdateCheck(), mcpSchemas: mcp.NewSchemaCache(), ctx: context.Background()}
-	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err != nil {
+		auth: newAuth(), update: newUpdateCheck(), mcpSchemas: mcp.NewSchemaCache(),
+		siem: &siemState{wake: make(chan struct{}, 1)}, ctx: context.Background()}
+	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return nil, err
 	}
 	for _, c := range cfg.Issuers {
@@ -116,10 +119,11 @@ func (s *Server) Run(ctx context.Context) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s.ctx = ctx
-	s.wg.Add(3)
+	s.wg.Add(4)
 	go func() { defer s.wg.Done(); s.notifier(ctx) }()
 	go func() { defer s.wg.Done(); s.scheduler(ctx) }()
 	go func() { defer s.wg.Done(); s.watchAccounts(ctx) }()
+	go func() { defer s.wg.Done(); s.siemRun(ctx) }()
 
 	if s.cfg.CheckUpdates {
 		s.wg.Add(1)
@@ -173,12 +177,18 @@ func (s *Server) publicURL() string {
 
 // ---- Journal et alertes ----
 
-func (s *Server) event(level, format string, a ...any) {
+func (s *Server) event(level, format string, a ...any) { s.eventBy(nil, level, format, a...) }
+
+// eventBy note aussi, pour audit.log et le SIEM, le compte et l'adresse d'où vient la demande.
+func (s *Server) eventBy(r *http.Request, level, format string, a ...any) {
 	msg := fmt.Sprintf(format, a...)
 	e := Event{At: time.Now().UTC(), Level: level, Message: msg}
 	log.Printf("[%s] %s", level, msg)
-	line, _ := json.Marshal(e)
-	s.audit.Write(append(line, '\n'))
+	line, _ := json.Marshal(s.newAuditLine(r, e, format, a))
+	if _, err := s.audit.Write(append(line, '\n')); err != nil {
+		log.Printf("audit.log : %v", err)
+	}
+	s.siem.signal()
 	if err := s.store.Update(func(d *DB) error {
 		d.Events = append(d.Events, e)
 		if n := len(d.Events); n > keepEvents {
@@ -194,8 +204,8 @@ func (s *Server) event(level, format string, a ...any) {
 }
 
 // success journalise une bonne nouvelle, et l'envoie par e-mail si c'est demandé.
-func (s *Server) success(format string, a ...any) {
-	s.event("info", format, a...)
+func (s *Server) success(r *http.Request, format string, a ...any) {
+	s.eventBy(r, "info", format, a...)
 	if m := s.store.View().Mail; m != nil && !m.Off && m.Successes {
 		s.queue(alert{fmt.Sprintf(format, a...), mailSuccess})
 	}
@@ -372,12 +382,12 @@ func (s *Server) issue(ctx context.Context, c *Certificate) error {
 	if err != nil {
 		return err
 	}
-	return s.addVersion(c.ID, certs, key, c.Domains)
+	return s.addVersion(nil, c.ID, certs, key, c.Domains)
 }
 
 // addVersion contrôle le certificat puis en fait la version courante :
-// les agents l'installeront à leur prochain passage.
-func (s *Server) addVersion(id string, certs []*x509.Certificate, key crypto.Signer, must []string) error {
+// les agents l'installeront à leur prochain passage. r est nil pour une émission automatique.
+func (s *Server) addVersion(r *http.Request, id string, certs []*x509.Certificate, key crypto.Signer, must []string) error {
 	m, err := pki.Assemble(certs, key)
 	if err != nil {
 		return err
@@ -428,7 +438,7 @@ func (s *Server) addVersion(id string, certs []*x509.Certificate, key crypto.Sig
 		return nil
 	})
 	if err == nil {
-		s.success("Nouvelle version de %s, valable jusqu'au %s (%d déploiement(s) à faire)", name, v.NotAfter.Format("02/01/2006"), count)
+		s.success(r, "Nouvelle version de %s, valable jusqu'au %s (%d déploiement(s) à faire)", name, v.NotAfter.Format("02/01/2006"), count)
 	}
 	return err
 }

@@ -112,14 +112,14 @@ func (s *Server) verifyCode(r *http.Request, account, code string) error {
 		return nil
 	})
 	if errors.Is(err, errTOTPCode) {
-		s.event("warn", "Code de double authentification refusé pour %s depuis %s", s.accountName(account), clientIP(r))
+		s.eventBy(r, "warn", "Code de double authentification refusé pour %s depuis %s", s.accountName(account), clientIP(r))
 	}
 	if err != nil {
 		return err
 	}
 	s.auth.forgive(limiter)
 	if left >= 0 {
-		s.event("warn", "Code de secours utilisé par %s depuis %s, il en reste %d", s.accountName(account), clientIP(r), left)
+		s.eventBy(r, "warn", "Code de secours utilisé par %s depuis %s, il en reste %d", s.accountName(account), clientIP(r), left)
 	}
 	return nil
 }
@@ -220,7 +220,7 @@ func (s *Server) totpEnable(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	// Une session ouverte sans code ne doit pas survivre à l'activation.
 	s.keepOnly(r, false)
-	s.event("warn", "Double authentification activée pour %s depuis %s", s.who(r), clientIP(r))
+	s.eventBy(r, "warn", "Double authentification activée pour %s depuis %s", s.who(r), clientIP(r))
 	return map[string]any{"codes": codes}, nil
 }
 
@@ -279,7 +279,7 @@ func (s *Server) totpRecovery(_ http.ResponseWriter, r *http.Request) (any, erro
 	}); err != nil {
 		return nil, err
 	}
-	s.event("warn", "Nouveaux codes de secours créés pour %s depuis %s", s.who(r), clientIP(r))
+	s.eventBy(r, "warn", "Nouveaux codes de secours créés pour %s depuis %s", s.who(r), clientIP(r))
 	return map[string]any{"codes": codes}, nil
 }
 
@@ -303,7 +303,7 @@ func (s *Server) totpDisable(_ http.ResponseWriter, r *http.Request) (any, error
 	if !me.local() {
 		s.keepOnly(r, true)
 	}
-	s.event("warn", "Double authentification désactivée pour %s depuis %s", s.who(r), clientIP(r))
+	s.eventBy(r, "warn", "Double authentification désactivée pour %s depuis %s", s.who(r), clientIP(r))
 	return nil, nil
 }
 
@@ -322,7 +322,7 @@ func (s *Server) ResetTOTP() error {
 // accountName nomme un compte dans le journal avant l'ouverture de sa session.
 func (s *Server) accountName(account string) string {
 	if account == "" {
-		return "l'administrateur local"
+		return localAdmin
 	}
 	if a := s.store.View().Accounts[account]; a != nil {
 		return a.Name

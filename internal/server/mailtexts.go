@@ -147,6 +147,6 @@ func (s *Server) mailTextsSave(_ http.ResponseWriter, r *http.Request) (any, err
 	if err := s.store.Update(func(d *DB) error { d.MailTexts = t; return nil }); err != nil {
 		return nil, err
 	}
-	s.event("info", "Textes des e-mails modifiés par %s", s.who(r))
+	s.eventBy(r, "info", "Textes des e-mails modifiés par %s", s.who(r))
 	return nil, nil
 }

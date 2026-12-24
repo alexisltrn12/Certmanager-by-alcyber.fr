@@ -384,7 +384,7 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}); err != nil {
 		return nil, err
 	}
-	s.event("info", "Notifications par e-mail réglées sur %s par %s", m.Host, s.who(r))
+	s.eventBy(r, "info", "Notifications par e-mail réglées sur %s par %s", m.Host, s.who(r))
 	return nil, nil
 }
 
@@ -392,6 +392,6 @@ func (s *Server) mailDelete(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err := s.store.Update(func(d *DB) error { d.Mail = &MailSettings{Off: true}; return nil }); err != nil {
 		return nil, err
 	}
-	s.event("warn", "Notifications par e-mail désactivées par %s", s.who(r))
+	s.eventBy(r, "warn", "Notifications par e-mail désactivées par %s", s.who(r))
 	return nil, nil
 }

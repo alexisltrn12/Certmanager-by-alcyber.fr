@@ -91,7 +91,7 @@ var notShown = []string{
 	"clé maîtresse", "base %s illisible", "agent non enrôlé", "agent.json", "le serveur a répondu", "l'empreinte ne correspond pas",
 	"--server doit", "cet agent est déjà enrôlé", "SSL Discovery : ", "Certmanager", "la source %q existe à la fois",
 	"agent inconnu ou révoqué", "trop d'actions avec cette clé API", "agent révoqué", "nom ou système invalide", "code d'enrôlement invalide", "un serveur nommé",
-	"redémarrage pour changer de version", "M%d", "bytes ", "curl", "linux", "-----",
+	"redémarrage pour changer de version", "<%d>1 ", "M%d", "bytes ", "curl", "linux", "-----",
 }
 
 // serverTexts relève dans le code Go les messages que l'interface peut afficher.
@@ -101,7 +101,7 @@ func serverTexts(t *testing.T) map[string]bool {
 		more, _ := filepath.Glob(p)
 		files = append(files, more...)
 	}
-	calls := []string{"bad", "event", "success", "New", "Errorf", "Sprintf", "append"}
+	calls := []string{"bad", "event", "eventBy", "success", "New", "Errorf", "Sprintf", "append"}
 	out := map[string]bool{}
 	add := func(n ast.Node) {
 		lit, ok := n.(*ast.BasicLit)

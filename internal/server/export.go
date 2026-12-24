@@ -70,7 +70,7 @@ func (s *Server) certExport(_ http.ResponseWriter, r *http.Request) (any, error)
 	if err != nil {
 		return nil, err
 	}
-	s.event("warn", "Clé privée de %s exportée (%s) par %s depuis %s", c.Name, label, s.who(r), clientIP(r))
+	s.eventBy(r, "warn", "Clé privée de %s exportée (%s) par %s depuis %s", c.Name, label, s.who(r), clientIP(r))
 	if label == "PFX" && in.SaveDefault && !in.UseDefault {
 		if err := s.setPFXPassword(r, in.Password); err != nil {
 			return nil, err
@@ -93,7 +93,7 @@ func (s *Server) setPFXPassword(r *http.Request, p string) error {
 	if err := s.store.Update(func(d *DB) error { d.PFXPassEnc = enc; return nil }); err != nil {
 		return err
 	}
-	s.event("warn", "Mot de passe PFX par défaut défini par %s", s.who(r))
+	s.eventBy(r, "warn", "Mot de passe PFX par défaut défini par %s", s.who(r))
 	return nil
 }
 
@@ -116,7 +116,7 @@ func (s *Server) pfxPasswordDelete(_ http.ResponseWriter, r *http.Request) (any,
 	if err := s.store.Update(func(d *DB) error { d.PFXPassEnc = ""; return nil }); err != nil {
 		return nil, err
 	}
-	s.event("warn", "Mot de passe PFX par défaut supprimé par %s", s.who(r))
+	s.eventBy(r, "warn", "Mot de passe PFX par défaut supprimé par %s", s.who(r))
 	return nil, nil
 }
 

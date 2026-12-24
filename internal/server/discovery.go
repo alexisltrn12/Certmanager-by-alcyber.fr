@@ -346,10 +346,10 @@ func (s *Server) discoveryNetwork(_ http.ResponseWriter, r *http.Request) (any, 
 		return nil, err
 	}
 	if len(scan.Targets) == 0 {
-		s.event("info", "Analyse du réseau désactivée par %s", s.who(r))
+		s.eventBy(r, "info", "Analyse du réseau désactivée par %s", s.who(r))
 		return nil, nil
 	}
-	s.event("info", "Analyse du réseau réglée par %s : %s", s.who(r), clip(strings.Join(scan.Targets, ", "), 300))
+	s.eventBy(r, "info", "Analyse du réseau réglée par %s : %s", s.who(r), clip(strings.Join(scan.Targets, ", "), 300))
 	s.startNetworkScan()
 	return nil, nil
 }

@@ -64,7 +64,7 @@ func (s *Server) certDelete(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil
 	})
 	if err == nil {
-		s.event("warn", "Certificat %s mis à la corbeille", name)
+		s.eventBy(r, "warn", "Certificat %s mis à la corbeille", name)
 	}
 	return nil, err
 }
@@ -93,9 +93,9 @@ func (s *Server) trashRestore(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	if name != old {
-		s.event("info", "Certificat %s restauré sous le nom %s", old, name)
+		s.eventBy(r, "info", "Certificat %s restauré sous le nom %s", old, name)
 	} else {
-		s.event("info", "Certificat %s restauré", name)
+		s.eventBy(r, "info", "Certificat %s restauré", name)
 	}
 	return map[string]any{"name": name, "renamed": name != old}, nil
 }
@@ -112,12 +112,12 @@ func (s *Server) trashDelete(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil
 	})
 	if err == nil {
-		s.event("warn", "Certificat %s supprimé définitivement", name)
+		s.eventBy(r, "warn", "Certificat %s supprimé définitivement", name)
 	}
 	return nil, err
 }
 
-func (s *Server) trashEmpty(http.ResponseWriter, *http.Request) (any, error) {
+func (s *Server) trashEmpty(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var names []string
 	err := s.store.Update(func(d *DB) error {
 		for _, t := range d.Trash {
@@ -128,7 +128,7 @@ func (s *Server) trashEmpty(http.ResponseWriter, *http.Request) (any, error) {
 	})
 	if err == nil && len(names) > 0 {
 		slices.Sort(names)
-		s.event("warn", "Corbeille des certificats vidée : %s", strings.Join(names, ", "))
+		s.eventBy(r, "warn", "Corbeille des certificats vidée : %s", strings.Join(names, ", "))
 	}
 	return nil, err
 }

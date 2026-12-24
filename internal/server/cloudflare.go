@@ -224,7 +224,7 @@ func (s *Server) cloudflareAdd(_ http.ResponseWriter, r *http.Request) (any, err
 		return nil, err
 	}
 	s.setIssuer(m.Name, is)
-	s.event("info", "Source %s ajoutée (Let's Encrypt avec Cloudflare)", m.Name)
+	s.eventBy(r, "info", "Source %s ajoutée (Let's Encrypt avec Cloudflare)", m.Name)
 	return map[string]any{"zones": zones}, nil
 }
 
@@ -263,7 +263,7 @@ func (s *Server) cloudflareToken(_ http.ResponseWriter, r *http.Request) (any, e
 		return nil, err
 	}
 	s.setIssuer(m.Name, is)
-	s.event("info", "Jeton Cloudflare remplacé pour %s", m.Name)
+	s.eventBy(r, "info", "Jeton Cloudflare remplacé pour %s", m.Name)
 	return map[string]any{"zones": zones}, nil
 }
 
@@ -288,6 +288,6 @@ func (s *Server) cloudflareDelete(_ http.ResponseWriter, r *http.Request) (any, 
 		return nil, err
 	}
 	s.setIssuer(in.Name, nil)
-	s.event("warn", "Source %s supprimée", in.Name)
+	s.eventBy(r, "warn", "Source %s supprimée", in.Name)
 	return nil, nil
 }

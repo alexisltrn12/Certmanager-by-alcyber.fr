@@ -143,6 +143,8 @@ type DB struct {
 	TOTP         *TOTPSettings           `json:"totp,omitempty"`
 	Accounts     map[string]*Account     `json:"accounts,omitempty"` // comptes de l'annuaire, par identifiant stable
 	APIKeys      []APIKey                `json:"apiKeys,omitempty"`
+	SIEM         *SIEMSettings           `json:"siem,omitempty"`
+	SIEMPos      int64                   `json:"siemPos,omitempty"`    // octets d'audit.log déjà envoyés
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }
 

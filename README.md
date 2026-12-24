@@ -200,6 +200,42 @@ simple.
 
 Un réglage fait dans l'interface remplace celui de `alerts` dans `server.json`, sauf `webhook_url`, qui reste actif.
 
+## Envoyer le journal vers un SIEM
+
+« Réglages », puis « Relier un SIEM ». Chaque nouvel événement du journal part en syslog : connexions, exports de clés,
+changements de réglages, renouvellements, installations, pannes. Un événement d'essai part d'abord : le réglage n'est
+enregistré que si l'envoi réussit. L'historique n'est pas envoyé.
+
+| Réglage | Choix |
+|---|---|
+| Transport | **TLS** (conseillé, le certificat du SIEM est vérifié), TCP ou UDP, tous deux en clair |
+| Format | JSON (Wazuh, Elastic, Splunk, Graylog), CEF (Microsoft Sentinel, QRadar, ArcSight) ou texte |
+| En-tête (options avancées) | RFC 3164, accepté partout et nécessaire pour Wazuh, ou RFC 5424 |
+| Séparation (options avancées) | retour à la ligne, ou longueur en tête si votre récepteur suit strictement la RFC 5425 |
+
+- **SIEM en panne** : les événements attendent dans `audit.log` et partent dans l'ordre dès son retour, même après un
+  redémarrage de Certmanager. Au bout de 10 minutes, vous êtes prévenu par e-mail ou webhook si une alerte est réglée.
+- **Doublons** : après une coupure, un même événement peut arriver deux fois, avec le même `id` (`externalId` en CEF).
+- **Réception** : syslog n'a pas d'accusé. En TCP et TLS, Certmanager attend que le récepteur ferme la connexion après
+  avoir tout lu ; la page de réglages indique si le vôtre ne le fait pas. En UDP, un événement perdu n'est pas renvoyé.
+- **Désactivation ou changement de SIEM** : l'ancien en est prévenu par un dernier événement, s'il est joignable.
+- **`audit.log`** : ne le déplacez pas et ne le videz pas pendant que des événements attendent.
+- Le certificat client (TLS mutuel) et l'envoi par HTTP, comme Splunk HEC, ne sont pas pris en charge.
+
+Exemple en JSON :
+
+```json
+{"app":"certmanager","at":"2026-12-24T08:12:03.52Z","event":"login.refused","id":"5f0c…","level":"warn","message":"Connexion refusée pour \"alice\" depuis 192.168.1.20","srcip":"192.168.1.20","user":"alice","version":"1.16.0"}
+```
+
+Pour vos règles, utilisez `event`, qui ne change pas d'une version à l'autre, plutôt que le texte du message. Les plus utiles :
+`login.refused`, `login.success`, `totp.refused`, `totp.disabled`, `totp.reset`, `account.locked`, `password.changed`,
+`cert.key_exported`, `apikey.created`, `agent.token_created`, `agent.added`, `deploy.created`, `siem.disabled`. La liste
+complète est dans [siem_events.go](internal/server/siem_events.go). Selon l'événement s'ajoutent `user`, `srcip`,
+`certificate`, `server`, `source`, `role`, `account`, `api_key` et `reason`.
+
+Revenir à une version antérieure à la 1.16 efface ce réglage.
+
 ## Connexion par annuaire (Active Directory, LDAP)
 
 Les droits de chacun viennent de son groupe dans l'annuaire :
@@ -468,6 +504,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Double authentification (TOTP) | environnement de test seulement |
 | Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |
 | Accès pour une IA (MCP) | environnement de test seulement |
+| Envoi du journal vers un SIEM | environnement de test seulement (rsyslog), pas encore essayé avec un SIEM du commerce |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).

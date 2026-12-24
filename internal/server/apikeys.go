@@ -93,7 +93,7 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, err
 	}
 	s.auth.sawOwner(k.Account)
-	s.event("warn", "Clé API %q créée par %s, droits : %s, valable jusqu'au %s", k.Name, s.who(r), keyRoles[k.Role], k.ExpiresAt.Format("02/01/2006"))
+	s.eventBy(r, "warn", "Clé API %q créée par %s, droits : %s, valable jusqu'au %s", k.Name, s.who(r), keyRoles[k.Role], k.ExpiresAt.Format("02/01/2006"))
 	return map[string]string{"key": secret}, nil
 }
 

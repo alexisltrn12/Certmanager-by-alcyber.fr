@@ -200,7 +200,8 @@ secondes avant ce retour. L'agent ne refait pas d'essai seul. S'il est arrêté 
 - **Sites partageant un certificat** : ils changent ensemble, et la fenêtre les affiche tous.
 - **Configuration modifiée depuis votre accord** : l'agent refuse et demande une nouvelle analyse. Il refuse aussi si des
   modifications attendent un rechargement, pour ne pas les activer à votre place.
-- **« Remettre comme avant »**, dans « Déploiements », rend au site son ancien certificat, tant que ses fichiers existent.
+- **« Remettre comme avant »**, dans « Déploiements », rend au site son ancien certificat. Le bouton
+  disparaît une ou deux minutes après la suppression des anciens fichiers (agent 1.20.0 ou plus récent).
 - **Ancien certificat Certbot** : une fois qu'aucun site ne l'utilise, Certmanager affiche la commande pour le supprimer. Il
   ne la lance pas : la suppression est définitive, et un autre programme peut encore s'en servir.
 

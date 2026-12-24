@@ -153,6 +153,23 @@ func TestSites(t *testing.T) {
 	if n := s.manageable(s.store.View(), "n"); n != 0 {
 		t.Error("site géré encore proposé")
 	}
+	// Ancien certificat supprimé de la machine : plus de retour possible, jusqu'à ce qu'il revienne.
+	for _, gone := range []bool{true, false} {
+		in := proto.SyncRequest{Version: "1.20.0"}
+		if gone {
+			in.OldGone = []string{id, "inconnu"}
+		}
+		agent("/agent/v1/sync", in, nil)
+		if get().OldGone != gone {
+			t.Errorf("ancien certificat absent : %v, attendu %v", get().OldGone, gone)
+		}
+		if code, _ := c.call("POST", "/api/deployments/"+id+"/undo", nil); gone && (code == 200 || get().Params["undo"] != "") {
+			t.Error("retour accepté sans ancien certificat")
+		} else if !gone && code != 200 {
+			t.Error("retour refusé alors que l'ancien certificat est là")
+		}
+	}
+	report(false)
 	for _, ok := range []bool{false, true} {
 		if code, out := c.call("POST", "/api/deployments/"+id+"/undo", nil); code != 200 {
 			t.Fatal(out)

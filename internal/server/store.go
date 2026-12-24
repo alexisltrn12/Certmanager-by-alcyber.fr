@@ -121,6 +121,7 @@ type Deployment struct {
 	Message    string            `json:"message"`
 	AppliedID  string            `json:"appliedId"`
 	UpdatedAt  time.Time         `json:"updatedAt"`
+	OldGone    bool              `json:"oldGone,omitempty"` // l'ancien certificat du site n'est plus sur la machine
 }
 
 type Event struct {

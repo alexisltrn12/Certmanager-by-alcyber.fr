@@ -1185,6 +1185,11 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		back = x.OfflineAlert
 		x.LastSeen, x.Version, x.Hooks, x.OfflineAlert = time.Now().UTC(), in.Version, in.Hooks, false
 		x.Target = clipTarget(in.Target)
+		for id, dep := range d.Deployments {
+			if dep.AgentID == a.ID && dep.Params["site_id"] != "" {
+				dep.OldGone = slices.Contains(in.OldGone, id)
+			}
+		}
 		done = x.updated(in.UpdateFailure)
 		return nil
 	}); err != nil {

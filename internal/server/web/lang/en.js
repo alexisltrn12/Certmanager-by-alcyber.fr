@@ -719,6 +719,7 @@ loadCatalog({
   "certmanager.exemple.fr": "certmanager.example.com"
  },
  "server": {
+  "l'ancien certificat n'est plus sur cette machine": "the old certificate is no longer on this machine",
   "{0}, site vérifié": "{0}, site checked",
   "Apache refuse sa configuration actuelle : {0}": "Apache refuses its current configuration: {0}",
   "Nginx refuse sa configuration actuelle : {0}": "Nginx refuses its current configuration: {0}",

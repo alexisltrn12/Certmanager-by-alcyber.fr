@@ -446,6 +446,16 @@ func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Mat
 	return out, nil
 }
 
+// oldPair relit l'ancien certificat du site, qu'un retour en arrière remettrait en service.
+func oldPair(p map[string]string) (*pki.Material, error) {
+	if c := p["old_chain"]; c != "" {
+		if _, err := os.Stat(c); err != nil {
+			return nil, err
+		}
+	}
+	return loadPair(p["old_cert"], p["old_key"], p["old_chain"])
+}
+
 // undoSite remet l'ancien certificat en service, puis efface les fichiers devenus inutiles.
 func (c *Config) undoSite(ctx context.Context, d proto.Deployment) (string, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
@@ -454,7 +464,7 @@ func (c *Config) undoSite(ctx context.Context, d proto.Deployment) (string, erro
 	if !exists(p["cert_path"]) {
 		return "rien à remettre : le site n'avait pas été modifié", nil
 	}
-	m, err := loadPair(p["old_cert"], p["old_key"], p["old_chain"])
+	m, err := oldPair(p)
 	if err != nil {
 		return "", fmt.Errorf("l'ancien certificat n'est plus disponible : %w", err)
 	}

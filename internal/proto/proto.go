@@ -22,6 +22,7 @@ type SyncRequest struct {
 
 	UpdateFailure *UpdateFailure `json:"updateFailure,omitempty"`
 	Target        *Target        `json:"target,omitempty"`
+	OldGone       []string       `json:"oldGone,omitempty"` // sites gérés dont l'ancien certificat n'est plus sur la machine
 }
 
 // Target dit ce qui est prêt sur la machine pour recevoir un certificat.

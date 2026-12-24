@@ -66,3 +66,20 @@ func TestDiff(t *testing.T) {
 		t.Errorf("%+v", d)
 	}
 }
+
+// Le bouton « Remettre comme avant » dépend de ce contrôle : il manque un seul fichier et le retour est impossible.
+func TestOldPair(t *testing.T) {
+	b, _ := bundle(t)
+	files := map[string]string{"old_cert": b.LeafPEM, "old_key": b.KeyPEM, "old_chain": b.LeafPEM}
+	for _, missing := range []string{"", "old_cert", "old_key", "old_chain"} {
+		dir, p := t.TempDir(), map[string]string{}
+		for k, data := range files {
+			if p[k] = filepath.Join(dir, k); k != missing {
+				os.WriteFile(p[k], []byte(data), 0o600)
+			}
+		}
+		if _, err := oldPair(p); (err != nil) != (missing != "") {
+			t.Errorf("sans %q : %v", missing, err)
+		}
+	}
+}

@@ -251,7 +251,8 @@ type applied struct {
 	At         time.Time    `json:"at"`
 	Report     proto.Report `json:"report"`
 	Sent       bool         `json:"sent"`
-	Hold       bool         `json:"hold,omitempty"` // première gestion d'un site refusée : pas de nouvel essai sans accord
+	Hold       bool         `json:"hold,omitempty"`    // première gestion d'un site refusée : pas de nouvel essai sans accord
+	OldGone    bool         `json:"oldGone,omitempty"` // l'ancien certificat du site a été supprimé de la machine
 }
 
 const retryAfter = time.Hour
@@ -297,11 +298,6 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 		hooks = append(hooks, n)
 	}
 	slices.Sort(hooks)
-	var sync proto.SyncResponse
-	if err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus(), Target: c.target()}, &sync); err != nil {
-		return err
-	}
-	c.confirmUpdate()
 	statePath := filepath.Join(c.dir, "state.json")
 	state := map[string]applied{}
 	if b, err := os.ReadFile(statePath); err == nil {
@@ -309,6 +305,17 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 			state = map[string]applied{} // état illisible : on réinstalle
 		}
 	}
+	var gone []string
+	for id, st := range state {
+		if st.OldGone {
+			gone = append(gone, id)
+		}
+	}
+	var sync proto.SyncResponse
+	if err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus(), Target: c.target(), OldGone: gone}, &sync); err != nil {
+		return err
+	}
+	c.confirmUpdate()
 	keep := map[string]applied{}
 	var errs []error
 	for _, d := range sync.Deployments {
@@ -352,6 +359,10 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 			} else {
 				st.Sent = true
 			}
+		}
+		if d.Params["site_id"] != "" { // annoncé au prochain passage
+			_, err := oldPair(d.Params)
+			st.OldGone = err != nil
 		}
 		keep[d.ID] = st
 		// Enregistré à chaque étape : un arrêt brutal ne fait rien réinstaller.

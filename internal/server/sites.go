@@ -256,6 +256,9 @@ func (s *Server) siteUndo(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if x.Params["undo"] != "" {
 			return bad("un retour à l'ancien certificat est en cours")
 		}
+		if x.OldGone {
+			return bad("l'ancien certificat n'est plus sur cette machine")
+		}
 		x.Params["undo"] = "1"
 		x.Generation++
 		x.Status, x.Message, x.UpdatedAt = "pending", "", time.Now().UTC()

@@ -774,10 +774,10 @@ function deployItem(d, withCert = true) {
       d.message && h("p", { class: d.status === "failed" ? "notice" : "" }, capital(fromServer(d.message)))),
     h("span", { class: "pill " + cls }, txt),
     canOperate() && h("div", { class: "actions" },
-      withCert && lineage(d) && d.appliedId && !p.undo && isAdmin() && h("button", { class: "btn", type: "button", onclick: async () => {
+      withCert && lineage(d) && d.appliedId && !d.oldGone && !p.undo && isAdmin() && h("button", { class: "btn", type: "button", onclick: async () => {
         try { S = await api("GET", "/api/state?discovery"); dlgCertbot(d); } catch (x) { toast(x.message); }
       } }, T`Ancien certificat Certbot`),
-      withCert && p.site_id && d.appliedId && !p.undo && isAdmin() && h("button", { class: "btn", type: "button", onclick: () => confirmDialog(T`Remettre comme avant`, T`Le site ${p.site_name} reprendra son ancien certificat, et Certmanager ne le gérera plus. Vérifiez que l'ancien certificat est encore renouvelé.`, T`Remettre comme avant`, async () => { await api("POST", `/api/deployments/${d.id}/undo`); toast(T`Retour en arrière au prochain passage de l'agent (moins d'une minute)`); await refresh(); }) }, T`Remettre comme avant`),
+      withCert && p.site_id && d.appliedId && !d.oldGone && !p.undo && isAdmin() && h("button", { class: "btn", type: "button", onclick: () => confirmDialog(T`Remettre comme avant`, T`Le site ${p.site_name} reprendra son ancien certificat, et Certmanager ne le gérera plus. Vérifiez que l'ancien certificat est encore renouvelé.`, T`Remettre comme avant`, async () => { await api("POST", `/api/deployments/${d.id}/undo`); toast(T`Retour en arrière au prochain passage de l'agent (moins d'une minute)`); await refresh(); }) }, T`Remettre comme avant`),
       !p.undo && (!p.site_id || d.appliedId || isAdmin()) && h("button", { class: "btn", type: "button", onclick: async () => { try { await api("POST", `/api/deployments/${d.id}/redeploy`); toast(T`Réinstallation au prochain passage de l'agent`); await refresh(); } catch (x) { toast(x.message); } } }, T`Réinstaller`),
       withCert && h("button", { class: "btn danger", type: "button", onclick: () => confirmDialog(T`Retirer le déploiement`, T`L'agent n'installera plus les prochaines versions. Le certificat en place n'est pas supprimé.`, T`Retirer`, async () => { await api("DELETE", `/api/deployments/${d.id}`); toast(T`Déploiement retiré`); await refresh(); }) }, T`Retirer`)));
 }

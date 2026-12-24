@@ -1,7 +1,7 @@
 // Package proto décrit les messages échangés entre l'agent et le serveur.
 package proto
 
-const AgentVersion = "1.20.0"
+const AgentVersion = "1.21.0"
 
 type EnrollRequest struct {
 	Token   string `json:"token"`
@@ -18,12 +18,21 @@ type EnrollResponse struct {
 	Secret  string `json:"secret"`
 }
 
+// RelinkRequest accompagne l'accès actuel de l'agent ; la réponse, EnrollResponse, en contient un nouveau.
+type RelinkRequest struct {
+	Token   string `json:"token"`
+	Version string `json:"version"`
+
+	Machine *Identity `json:"machine,omitempty"`
+}
+
 type SyncRequest struct {
 	Version string   `json:"version"`
 	Hooks   []string `json:"hooks"`
 
 	UpdateFailure *UpdateFailure `json:"updateFailure,omitempty"`
 	Target        *Target        `json:"target,omitempty"`
+	CAs           []string       `json:"cas,omitempty"`     // empreintes SHA-256 des autorités reconnues pour joindre le serveur
 	OldGone       []string       `json:"oldGone,omitempty"` // sites gérés dont l'ancien certificat n'est plus sur la machine
 
 	Machine *Identity `json:"machine,omitempty"` // absent avant la 1.21
@@ -57,6 +66,13 @@ type SyncResponse struct {
 	Deployments []Deployment `json:"deployments"`
 	Discover    int          `json:"discover"` // l'agent relance l'analyse quand ce numéro change
 	Update      *Update      `json:"update,omitempty"`
+	Trust       *Trust       `json:"trust,omitempty"`
+}
+
+// Trust remplace peu à peu l'autorité du serveur, sur une connexion que l'agent a déjà vérifiée.
+type Trust struct {
+	Add  string   `json:"add,omitempty"`  // PEM
+	Drop []string `json:"drop,omitempty"` // empreintes SHA-256
 }
 
 // Update propose une nouvelle version de l'agent, à prendre sur /agent/v1/download.

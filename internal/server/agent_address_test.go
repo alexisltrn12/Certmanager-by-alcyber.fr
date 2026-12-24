@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -11,7 +12,7 @@ import (
 	"certmanager/internal/proto"
 )
 
-func agentFrom(c *testClient, ip, method, path string, in any) (int, string) {
+func agentRequest(ip, method, path string, in any) *http.Request {
 	b, _ := json.Marshal(in)
 	r := httptest.NewRequest(method, path, bytes.NewReader(b))
 	r.RemoteAddr = ip + ":1234"
@@ -19,8 +20,12 @@ func agentFrom(c *testClient, ip, method, path string, in any) (int, string) {
 		r.RemoteAddr = "[" + ip + "]:1234"
 	}
 	r.Header.Set("Authorization", "Bearer n.s")
+	return r
+}
+
+func agentFrom(c *testClient, ip, method, path string, in any) (int, string) {
 	w := httptest.NewRecorder()
-	c.h.ServeHTTP(w, r)
+	c.h.ServeHTTP(w, agentRequest(ip, method, path, in))
 	return w.Code, w.Body.String()
 }
 

@@ -54,7 +54,8 @@ type Config struct {
 	bin         string // programme du service ; vide si l'agent ne doit pas se mettre à jour
 	scanRequest int
 	nextScan    time.Time
-	unsaved     *machineState // machine.json, tant qu'il ne peut pas être écrit
+	unsaved     *machineState        // machine.json, tant qu'il ne peut pas être écrit
+	tls         *tls.ConnectionState // dernière connexion au serveur
 }
 
 func DefaultDir() string {
@@ -146,6 +147,7 @@ func call(ctx context.Context, cli *http.Client, c *Config, method, path string,
 		return err
 	}
 	defer resp.Body.Close()
+	c.tls = resp.TLS
 	b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	if err != nil {
 		return err
@@ -183,9 +185,8 @@ func fetchCA(server, want string) (string, error) {
 				if s := sha256.Sum256(c.Raw); hex.EncodeToString(s[:]) != want || !c.IsCA {
 					continue
 				}
-				pool := x509.NewCertPool()
-				pool.AddCert(c)
-				if _, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: pool, DNSName: u.Hostname()}); err != nil {
+				// L'empreinte peut être celle de l'ancienne autorité, si le serveur vient d'en changer : elle a signé la nouvelle.
+				if err := verifyPeer(cs.PeerCertificates, []*x509.Certificate{c}, u.Hostname()); err != nil {
 					return err
 				}
 				found = pki.CertPEM(c)
@@ -284,7 +285,14 @@ func (c *Config) Run(ctx context.Context, once bool) error {
 	}
 	started := time.Now()
 	for {
+		ca := c.CAPEM
 		err := c.pass(ctx, cli)
+		if c.CAPEM != ca {
+			next, e := c.httpClient()
+			if err = errors.Join(err, e); e == nil {
+				cli = next
+			}
+		}
 		if once {
 			return err
 		}
@@ -325,14 +333,17 @@ func (c *Config) pass(ctx context.Context, cli *http.Client) error {
 		}
 	}
 	var sync proto.SyncResponse
-	err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus(), Target: c.target(), OldGone: gone, Machine: c.identity()}, &sync)
+	err := call(ctx, cli, c, "POST", "/agent/v1/sync", proto.SyncRequest{Version: proto.AgentVersion, Hooks: hooks, UpdateFailure: c.updateStatus(), Target: c.target(), OldGone: gone, CAs: c.trusted(), Machine: c.identity()}, &sync)
 	c.synced(err)
 	if err != nil {
 		return err
 	}
 	c.confirmUpdate()
-	keep := map[string]applied{}
 	var errs []error
+	if err := c.trust(sync.Trust); err != nil {
+		errs = append(errs, fmt.Errorf("autorité du serveur : %w", err))
+	}
+	keep := map[string]applied{}
 	for _, d := range sync.Deployments {
 		st, known := state[d.ID]
 		same := known && st.VersionID == d.VersionID && st.Generation == d.Generation

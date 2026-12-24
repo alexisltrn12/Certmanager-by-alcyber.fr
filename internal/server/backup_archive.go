@@ -129,7 +129,10 @@ func (s *Server) backupFiles(db string) ([]backupFile, *manifest, error) {
 	}
 	list := []string{s.cfg.path, s.cfg.TLSCert, s.cfg.TLSKey}
 	if s.cfg.TLSCert == "" { // les agents ne reconnaissent que cette autorité
-		list = append(list, filepath.Join(s.cfg.DataDir, "server-ca.crt"), filepath.Join(s.cfg.DataDir, "server-ca.key"))
+		s.caFiles.Lock()
+		defer s.caFiles.Unlock()
+		crt, key := s.cfg.serverCAFiles()
+		list = append(list, crt, key)
 	}
 	for _, c := range s.cfg.Issuers {
 		list = append(list, c.CACert, c.CAKey, c.CAFile)

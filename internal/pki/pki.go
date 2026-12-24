@@ -278,6 +278,25 @@ func NewCA(cn string) (*x509.Certificate, crypto.Signer, error) {
 	return c, key, err
 }
 
+// CrossSign rend l'autorité ca, avec la même clé et le même nom, signée par old : qui ne connaît que old reconnaît ainsi
+// ce que ca signe, jusqu'à la fin de old.
+func CrossSign(old *x509.Certificate, oldKey crypto.Signer, ca *x509.Certificate) (*x509.Certificate, error) {
+	end := ca.NotAfter
+	if old.NotAfter.Before(end) {
+		end = old.NotAfter
+	}
+	t := &x509.Certificate{
+		SerialNumber: serial(), RawSubject: ca.RawSubject, SubjectKeyId: ca.SubjectKeyId,
+		NotBefore: ca.NotBefore, NotAfter: end,
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: ca.KeyUsage,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, t, old, ca.PublicKey, oldKey)
+	if err != nil {
+		return nil, err
+	}
+	return x509.ParseCertificate(der)
+}
+
 func Sign(ca *x509.Certificate, caKey crypto.Signer, pub crypto.PublicKey, domains []string, days int) (*x509.Certificate, error) {
 	dns, ips := split(domains)
 	now := time.Now()

@@ -90,8 +90,10 @@ func messageKey(s string) string {
 var notShown = []string{
 	"clé maîtresse", "base %s illisible", "agent non enrôlé", "agent.json", "le serveur a répondu", "l'empreinte ne correspond pas",
 	"--server doit", "cet agent est déjà enrôlé", "SSL Discovery : ", "Certmanager", "la source %q existe à la fois",
-	"agent inconnu ou révoqué", "trop d'actions avec cette clé API", "agent révoqué", "nom ou système invalide", "code d'enrôlement invalide", "un serveur nommé",
+	"agent inconnu ou révoqué", "trop d'actions avec cette clé API", "agent révoqué", "cette machine est une copie", "Dans Certmanager, « Ajouter", "passage sans ticket", "nom ou système invalide", "code d'enrôlement invalide", "un serveur nommé",
 	"redémarrage pour changer de version", "<%d>1 ", "M%d", "%s : contenu modifié", "%s : fichier inattendu", "fichier en trop", "integrity_check", "clé relevée", "réglage modifié pendant la sauvegarde",
+	"autorité du serveur", "changement refusé", "connexion au serveur non vérifiée", "le certificat reçu n'est pas une autorité", "aucun certificat présenté",
+	"réponse du serveur incomplète", "trop d'autorités reçues", "--ca-sha256 est", "%w. Si cette machine", "remplacement interrompu", "accès suspendu depuis", "code invalide ou expiré",
 	"bytes ", "curl", "linux", "-----", "Install-WindowsFeature",
 }
 

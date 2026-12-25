@@ -268,7 +268,7 @@ recréé : si vous changez ce nom, retirez le déploiement et gérez le site de 
 | … a été remplacé sur la machine | redémarrez le conteneur : il utilise encore l'ancien fichier |
 | … est recréé à partir d'un modèle | la configuration vient d'un fichier `.template` : changez le chemin du certificat dans ce modèle |
 | … sert aussi au conteneur … | deux conteneurs partagent cette configuration : changez-la à la main |
-| l'image … écrit elle-même sa configuration | Nginx Proxy Manager et nginx-proxy : gérez le certificat dans cet outil |
+| l'image … écrit elle-même sa configuration | Nginx Proxy Manager, nginx-proxy et Mailcow : gérez le certificat dans cet outil, ou installez-le avec le type « Fichiers » là où l'outil lit le sien |
 
 Ne sont pas gérés : Caddy, Traefik, HAProxy, Podman, Docker sans root, Docker Swarm et Kubernetes.
 

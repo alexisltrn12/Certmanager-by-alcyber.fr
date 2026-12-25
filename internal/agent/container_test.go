@@ -149,7 +149,7 @@ func TestJournalPartial(t *testing.T) {
 }
 
 func TestContainerRefusal(t *testing.T) {
-	for image, ok := range map[string]bool{"nginx:1.29": true, "nginxproxy/nginx-proxy:alpine": false, "jc21/nginx-proxy-manager": false, "httpd": true} {
+	for image, ok := range map[string]bool{"nginx:1.29": true, "nginxproxy/nginx-proxy:alpine": false, "jc21/nginx-proxy-manager": false, "ghcr.io/mailcow/nginx:1.30.9-1": false, "httpd": true} {
 		if err := (&container{image: image}).refusal(); (err == nil) != ok {
 			t.Errorf("%s : %v", image, err)
 		}

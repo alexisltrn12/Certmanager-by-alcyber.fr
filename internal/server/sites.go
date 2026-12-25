@@ -71,10 +71,20 @@ type siteView struct {
 	DeployID string `json:"deployId,omitempty"` // installation qui gère déjà ce site, ou qui est en cours
 }
 
-// siteDeploy cherche l'installation liée à ce site : elle écrit le fichier qu'il utilise, ou va le remplacer.
+// feeds dit si cette installation écrit le fichier que le site utilise, ou va le remplacer.
+// Une installation « Fichiers » ne nomme pas de conteneur, mais peut écrire dans un dossier qu'il monte : x.Cert est
+// alors le chemin de la machine.
+func (d *Deployment) feeds(agent string, x foundSite) bool {
+	if d.AgentID != agent || x.Cert == "" || d.Params["container"] != x.Container && d.Kind != "files" {
+		return false
+	}
+	return d.Params["cert_path"] != "" && path.Clean(d.Params["cert_path"]) == x.Cert || d.Params["old_cert"] == x.Cert
+}
+
+// siteDeploy cherche l'installation liée à ce site.
 func siteDeploy(db *DB, agent string, x foundSite) *Deployment {
 	for _, d := range db.Deployments {
-		if d.AgentID == agent && x.Cert != "" && d.Params["container"] == x.Container && (d.Params["cert_path"] != "" && path.Clean(d.Params["cert_path"]) == x.Cert || d.Params["old_cert"] == x.Cert) {
+		if d.feeds(agent, x) {
 			return d
 		}
 	}
@@ -221,8 +231,7 @@ func (s *Server) siteManage(_ http.ResponseWriter, r *http.Request) (any, error)
 		}
 		for id, o := range d.Deployments {
 			// Deux conteneurs peuvent se servir du même certificat : ce sont deux sites.
-			same := o.Params["container"] == x.Container && (o.Params["cert_path"] == x.Cert || o.Params["old_cert"] == x.Cert)
-			if o.AgentID != a.ID || !same && o.Params["cert_path"] != x.NewCert {
+			if o.AgentID != a.ID || !o.feeds(a.ID, x) && o.Params["cert_path"] != x.NewCert {
 				continue
 			}
 			if o.Params["site_id"] == "" || o.AppliedID != "" || o.Status != "failed" {

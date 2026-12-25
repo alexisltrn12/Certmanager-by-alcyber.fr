@@ -248,3 +248,32 @@ func TestContainerSites(t *testing.T) {
 		}
 	}
 }
+
+// Mailcow, par exemple : le certificat est écrit par une installation « Fichiers » dans un dossier que le conteneur monte.
+func TestContainerFedByFiles(t *testing.T) {
+	const pem = "/opt/mailcow/ssl/cert.pem"
+	at := func(cert string) foundSite {
+		return foundSite{Site: proto.Site{Kind: "nginx", Container: "mailcow-nginx-1", Cert: cert, Problem: "x"}}
+	}
+	for _, x := range []struct {
+		why, kind, agent, cert string
+		params                 map[string]string
+		want                   bool
+	}{
+		{"fichiers", "files", "n", pem, nil, true},
+		{"chemin à nettoyer", "files", "n", pem, map[string]string{"cert_path": "/opt/mailcow//ssl/cert.pem"}, true},
+		{"autre machine", "files", "autre", pem, nil, false},
+		{"autre fichier", "files", "n", "/opt/mailcow/ssl/b.pem", nil, false},
+		{"fichier propre au conteneur", "files", "n", "mailcow-nginx-1:" + pem, nil, false},
+		{"Nginx de la machine", "nginx", "n", pem, nil, false}, // il ne recharge pas celui du conteneur
+		{"autre conteneur", "nginx", "n", pem, map[string]string{"cert_path": pem, "container": "web"}, false},
+	} {
+		if x.params == nil {
+			x.params = map[string]string{"cert_path": pem}
+		}
+		db := &DB{Deployments: map[string]*Deployment{"d": {ID: "d", AgentID: x.agent, Kind: x.kind, Params: x.params}}}
+		if v := sitesView(db, "n", &discoveryReport{Sites: []foundSite{at(x.cert)}}); (v[0].DeployID == "d") != x.want {
+			t.Errorf("%s : %+v", x.why, v[0])
+		}
+	}
+}

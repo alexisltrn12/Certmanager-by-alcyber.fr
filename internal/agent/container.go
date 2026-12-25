@@ -258,7 +258,7 @@ func (b *container) certDir(cert string) (string, error) {
 }
 
 // Ces images réécrivent elles-mêmes leur configuration.
-var selfWritten = regexp.MustCompile(`(?i)nginx-proxy|proxy-manager|npmplus|docker-gen|ingress`)
+var selfWritten = regexp.MustCompile(`(?i)nginx-proxy|proxy-manager|npmplus|docker-gen|ingress|mailcow/`)
 
 // refusal dit pourquoi un site de ce conteneur ne peut pas être modifié durablement.
 func (b *container) refusal() error {

@@ -1445,17 +1445,62 @@ function dlgKeyReady(key) {
     copyBlock(`${mcpURL()}\nAuthorization: Bearer ${key}`),
     h("p", { class: "muted" }, T`L'IA doit pouvoir joindre cette adresse. N'ouvrez pas Certmanager sur Internet pour cela.`)));
 }
-function keysSection() {
+const appKey = (k) => !!APP_ROLES[k.role]; // les autres clés sont celles d'une IA
+const keysOn = (keys) => keys.some((k) => new Date(k.expiresAt) > new Date(S.now));
+function keyList(keys, rights, lost) {
   const state = (k) => new Date(k.expiresAt) < new Date(S.now) ? T`Expirée depuis le ${fmtDate(k.expiresAt)}` : T`Valable jusqu'au ${fmtDate(k.expiresAt)}`;
   const never = (k) => new Date(k.lastUsed).getFullYear() < 2000;
+  return keys.length > 0 && h("ul", { class: "list" }, keys.map((k) => h("li", null,
+    h("div", { class: "grow" }, h("b", null, k.name),
+      h("p", null, `${rights(k)}. ${state(k)}.`),
+      h("p", null, T`Créée par ${k.login || T`Administrateur local`}.` + " " + (never(k) ? T`Jamais utilisée.` : T`Dernière utilisation le ${fmtTime(k.lastUsed)} depuis ${k.lastIp}.`))),
+    h("div", { class: "actions" }, h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la clé API`, lost(k), T`Supprimer`, async () => { await api("DELETE", `/api/keys/${k.id}`); toast(T`Clé API supprimée`); await refresh(); }) }, T`Supprimer`)))));
+}
+function keysSection(keys) {
   return [
     h("p", null, T`Une IA qui prend en charge MCP, comme Claude Code, peut consulter Certmanager et agir avec les droits de sa clé. Cet accès est fermé tant qu'aucune clé n'existe.`),
-    S.keys.length > 0 && h("ul", { class: "list" }, S.keys.map((k) => h("li", null,
-      h("div", { class: "grow" }, h("b", null, k.name),
-        h("p", null, `${ROLES[k.role]}. ${state(k)}.`),
-        h("p", null, T`Créée par ${k.login || T`Administrateur local`}.` + " " + (never(k) ? T`Jamais utilisée.` : T`Dernière utilisation le ${fmtTime(k.lastUsed)} depuis ${k.lastIp}.`))),
-      h("div", { class: "actions" }, h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la clé API`, T`L'IA qui utilise ${k.name} perdra aussitôt l'accès à Certmanager.`, T`Supprimer`, async () => { await api("DELETE", `/api/keys/${k.id}`); toast(T`Clé API supprimée`); await refresh(); }) }, T`Supprimer`))))),
+    keyList(keys, (k) => ROLES[k.role], (k) => T`L'IA qui utilise ${k.name} perdra aussitôt l'accès à Certmanager.`),
     h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgKey }, icon("plus"), T`Créer une clé API`)),
+  ];
+}
+
+// ---- API en lecture, pour une application ou la supervision ----
+const API_DOC = "https://github.com/alexisltrn12/Certmanager-by-alcyber.fr#api-en-lecture-pour-vos-applications-et-votre-supervision";
+const APP_ROLES = { status: T`État seulement`, read: T`Lecture complète` };
+const appURL = (path) => `${location.origin}/api/v1/${path}`;
+function dlgAppKey() {
+  const days = select(T`Durée`, "days", []), info = h("p", { class: "notice" });
+  const fill = (role) => {
+    days.querySelector("select").replaceChildren(...(role === "status" ? [["365", T`1 an`], ["1825", T`${5} ans`]] : [["90", T`90 jours`], ["365", T`1 an`]]).map(([v, t]) => h("option", { value: v }, t)));
+    info.className = role === "status" ? "muted" : "notice";
+    info.textContent = role === "status" ? T`Cette clé ne donne que des nombres et des dates : aucun nom de serveur ni de domaine.`
+      : T`Cette clé donne les noms de vos serveurs et de vos domaines, et les messages du journal. Les clés privées et les mots de passe ne sortent jamais par cet accès.`;
+  };
+  const d = openDialog(T`Créer une clé pour une application`, form([
+    field(T`Nom de la clé`, "name", { required: true, maxlength: 60, placeholder: "Zabbix" }, T`Utilisez une clé par application : vous pourrez en supprimer une sans couper les autres.`),
+    select(T`Droits`, "role", [["status", T`État seulement : pour un outil de supervision`], ["read", T`Lecture complète : pour une application interne`]], { onchange: (e) => fill(e.target.value) }),
+    days, info, confirmField(),
+  ], T`Créer la clé`, async (f) => {
+    const role = f.get("role"), r = await api("POST", "/api/keys", { name: f.get("name"), role, days: Number(f.get("days")), confirm: f.get("confirm") });
+    d.close(); await refresh(); dlgAppKeyReady(r.key, role);
+  }));
+  fill("status");
+}
+function dlgAppKeyReady(key, role) {
+  openDialog(T`Clé API créée`, h("div", { class: "stack" },
+    h("p", { class: "notice" }, T`Copiez cette clé maintenant : elle ne sera plus jamais affichée. Qui la possède a ses droits sur Certmanager.`),
+    copyBlock(key),
+    h("h3", null, T`Pour essayer`),
+    copyBlock(`curl -H "Authorization: Bearer ${key}" ${appURL(role === "status" ? "status" : "certificates")}`),
+    h("p", { class: "muted" }, T`La réponse est en JSON. Si curl refuse le certificat de Certmanager, faites-lui reconnaître son autorité au lieu de désactiver la vérification.`),
+    h("p", null, h("a", { href: API_DOC, target: "_blank", rel: "noreferrer" }, T`Voir toutes les adresses de l'API`))));
+}
+function appKeysSection(keys) {
+  return [
+    h("p", null, T`Une application interne ou un outil de supervision, comme Zabbix, Centreon ou PRTG, peut lire l'état de Certmanager. Rien ne peut être modifié par cet accès, fermé tant qu'aucune clé n'existe.`),
+    keyList(keys, (k) => APP_ROLES[k.role], (k) => T`L'application qui utilise ${k.name} perdra aussitôt l'accès à Certmanager.`),
+    h("p", null, h("a", { href: API_DOC, target: "_blank", rel: "noreferrer" }, T`Voir toutes les adresses de l'API`)),
+    h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgAppKey }, icon("plus"), T`Créer une clé pour une application`)),
   ];
 }
 
@@ -1518,6 +1563,7 @@ function trashSection() {
 const card = (name, title, cls, on, ...body) => h("section", { class: "sheet card " + cls },
   h("div", { class: "who" }, tile(name), h("h2", null, title), on != null && h("span", { class: "pill " + (on ? "good" : "muted") }, on ? T`Activé` : T`Désactivé`)), body);
 function pageSettings() {
+  const appKeys = S.keys.filter(appKey), aiKeys = S.keys.filter((k) => !appKey(k));
   const pw = form([
     h("div", { class: "three" }, field(T`Mot de passe actuel`, "current", { type: "password", required: true, autocomplete: "current-password" }),
     field(T`Nouveau mot de passe`, "next", { type: "password", required: true, minlength: 12, autocomplete: "new-password" }, T`12 caractères au minimum.`),
@@ -1595,7 +1641,8 @@ function pageSettings() {
           h("button", { class: S.pfxDefault ? "btn" : "btn main", onclick: dlgPfxPassword }, S.pfxDefault ? T`Changer le mot de passe PFX` : T`Définir le mot de passe PFX`),
           S.pfxDefault && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer le mot de passe PFX par défaut`, T`Il faudra en saisir un à chaque export. Les fichiers déjà exportés gardent le leur.`, T`Supprimer`, async () => { await api("DELETE", "/api/pfx-password"); toast(T`Mot de passe PFX supprimé`); await refresh(); }) }, T`Supprimer`))),
       card("phone", T`Double authentification (TOTP)`, "", !!S.totp, totpSection()),
-      card("key", T`Accès pour une IA (MCP)`, "wide", S.keys.some((k) => new Date(k.expiresAt) > new Date(S.now)), keysSection()),
+      card("network", T`API pour vos applications et votre supervision`, "wide", keysOn(appKeys), appKeysSection(appKeys)),
+      card("key", T`Accès pour une IA (MCP)`, "wide", keysOn(aiKeys), keysSection(aiKeys)),
       card("key", T`Mot de passe administrateur local`, "wide", null, pw)),
   ];
 }

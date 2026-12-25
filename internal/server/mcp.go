@@ -58,14 +58,23 @@ func (s *Server) mcpHandler() http.Handler {
 				return
 			}
 		}
-		r, ok := s.withKey(r)
-		if !ok {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			mcpRefuse(w, http.StatusUnauthorized, "clé API absente, inconnue ou expirée")
+		r, err := s.withKey(r)
+		if err != nil {
+			keyRefuse(w, err)
 			return
 		}
 		sdk.ServeHTTP(w, r)
 	})
+}
+
+// keyRefuse répond à une clé API refusée, avec le code de l'erreur.
+func keyRefuse(w http.ResponseWriter, err error) {
+	he := httpError{503, err.Error()}
+	errors.As(err, &he)
+	if he.code == http.StatusUnauthorized {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+	}
+	mcpRefuse(w, he.code, he.msg)
 }
 
 func mcpRefuse(w http.ResponseWriter, code int, msg string) {

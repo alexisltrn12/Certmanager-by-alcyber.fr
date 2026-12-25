@@ -543,6 +543,111 @@ docker compose exec certmanager cat /data/initial-password.txt    # l'affiche
 
 Si vous n'avez perdu que l'un des deux, ne lancez que la commande `run` qui correspond.
 
+## API en lecture pour vos applications et votre supervision
+
+Une application interne ou un outil de supervision (Zabbix, Centreon, PRTG…) peut lire l'état de Certmanager en JSON. Rien
+ne peut être modifié par cette API. Elle est fermée tant qu'aucune clé n'existe.
+
+1. Dans « Réglages », « API pour vos applications et votre supervision », cliquez sur « Créer une clé pour une application ».
+   Votre mot de passe est redemandé, et la clé ne s'affiche qu'une fois.
+2. Envoyez-la dans l'en-tête `Authorization` de chaque demande :
+
+   ```sh
+   curl -H "Authorization: Bearer cmk_…" https://votre-serveur/api/v1/status
+   ```
+
+| Droits de la clé | Ce qu'elle lit | Durée |
+|---|---|---|
+| **État seulement** | `/api/v1/status` : des nombres, des dates et la version, sans nom de serveur ni de domaine | 1 ou 5 ans |
+| **Lecture complète** | toutes les adresses ci-dessous, avec les noms, les chemins des fichiers et les messages du journal | 90 jours ou 1 an |
+
+**Jamais donnés par l'API** : les clés privées, les mots de passe, les jetons et les réglages. Une clé d'application n'ouvre ni
+l'interface ni l'accès des IA, et la clé d'une IA n'ouvre pas cette API.
+
+### Les adresses
+
+| Adresse (`GET`) | Réponse | Paramètres facultatifs |
+|---|---|---|
+| `/api/v1/status` | résumé d'état | `days` : délai de `expiring`, 30 par défaut |
+| `/api/v1/certificates` | `certificates` : certificats gérés, le plus proche de l'expiration d'abord | `expires_within_days`, `search` (nom ou domaine) |
+| `/api/v1/certificates/{id ou nom}` | `certificate`, son empreinte et ses `installations` | |
+| `/api/v1/servers` | `servers` : machines reliées, `online`, `last_seen`, version de l'agent | |
+| `/api/v1/installations` | `installations` : certificat, serveur, `status` et message | `status` : `ok`, `pending` ou `failed` |
+| `/api/v1/discovered-certificates` | `certificates` trouvés par SSL Discovery, 200 au plus, et leur nombre `total` | `expires_within_days`, `include_managed=true` |
+| `/api/v1/events` | `events` : journal, le plus récent d'abord | `level` (`info`, `warn`, `error`), `search`, `limit` (50 par défaut, 200 au plus) |
+
+Les dates sont en UTC. Une erreur contient `{"error": "…"}` avec l'un de ces codes : `400` paramètre incorrect, `401` clé absente,
+inconnue ou expirée, `403` droits insuffisants, `404` élément introuvable, `503` base de Certmanager indisponible. Des champs peuvent s'ajouter
+d'une version à l'autre : ignorez ceux que vous ne connaissez pas.
+
+Exemple en Python :
+
+```python
+import os, requests
+
+r = requests.get("https://votre-serveur/api/v1/certificates",
+                 headers={"Authorization": "Bearer " + os.environ["CERTMANAGER_KEY"]},
+                 params={"expires_within_days": 30}, timeout=10)
+r.raise_for_status()
+for c in r.json()["certificates"]:
+    print(c["name"], c["days_left"])
+```
+
+Appelez l'API depuis le serveur de votre application, pas depuis la page web : la clé y serait visible, et le navigateur
+bloque cet appel vers un autre site.
+
+### Le résumé d'état
+
+```json
+{
+  "status": "warning", "status_code": 1, "problems": ["servers_offline"],
+  "now": "2026-12-26T08:00:00Z", "version": "1.35.0",
+  "certificates": {"total": 12, "expiring": 0, "expired": 0, "failed": 0, "revoked": 0, "expiring_within_days": 30},
+  "installations": {"total": 15, "failed": 0},
+  "servers": {"total": 8, "online": 7, "offline": 1},
+  "backup": {"status": "ok", "ok": true, "last_success": "2026-12-26T01:00:04Z", "age_hours": 6, "consecutive_failures": 0},
+  "key": {"expires_at": "2027-12-26T07:55:00Z", "days_left": 364}
+}
+```
+
+`status` vaut `ok`, `warning` ou `critical`, et `status_code` 0, 1 ou 2. La réponse HTTP reste `200` dans les trois cas. Si
+Certmanager est arrêté, rien ne répond : réglez aussi une alerte pour cela dans votre outil.
+
+| Code dans `problems` | Gravité | Signification |
+|---|---|---|
+| `certificates_expired` | critique | certificat expiré |
+| `certificates_expiring_urgent` | critique | il expire dans 7 jours au plus |
+| `certificates_expiring` | alerte | il expire dans le délai `days` |
+| `certificates_failed` | alerte | la dernière demande ou le dernier renouvellement a échoué |
+| `installations_failed` | alerte | une installation a échoué sur un serveur |
+| `servers_offline` | alerte | un serveur n'a pas répondu depuis 5 minutes |
+| `backup_failed`, `backup_late` | alerte | la dernière sauvegarde a échoué, ou date de plus de 26 heures |
+| `backup_disabled` | alerte | aucune sauvegarde automatique ; masquez le rappel dans l'interface si vous sauvegardez autrement |
+
+`expiring` ne compte pas un certificat que Certmanager renouvelle seul et sans erreur : un certificat court ne déclenche donc
+pas d'alerte à chaque cycle. Il est compté si son renouvellement échoue ou prend plus d'un jour de retard. Un certificat
+révoqué est seulement compté dans `revoked`.
+
+### Dans votre outil de supervision
+
+- **Zabbix** : un élément « Agent HTTP » vers `/api/v1/status`, avec l'en-tête `Authorization`, de type texte. Puis des éléments
+  dépendants avec un prétraitement JSONPath, par exemple `$.status_code`, `$.certificates.expiring` ou `$.servers.offline`.
+- **PRTG** : le capteur « REST Custom v2 », avec l'en-tête `Authorization: Bearer %restbearertoken` et les mêmes chemins JSONPath, un par canal.
+- **Centreon, Nagios, Icinga** : la sonde [check-certmanager.sh](examples/check-certmanager.sh), qui ne demande que `curl`.
+
+Une demande par minute suffit. L'outil doit reconnaître l'autorité du certificat de Certmanager : ne désactivez pas la vérification.
+
+### À savoir
+
+- **Journal** : la création et la suppression d'une clé y sont notées, ainsi que sa première utilisation depuis une adresse,
+  à nouveau possible après un redémarrage. Les lectures ne le sont pas une par une.
+- **Compte de l'annuaire** : une clé « Lecture complète » créée par un compte de l'annuaire est supprimée s'il n'est plus administrateur, et
+  refusée si l'annuaire ne répond plus depuis 8 heures. Pour une application durable, créez-la avec le compte administrateur
+  local. Une clé « État seulement » ne dépend pas de l'annuaire.
+- **Réseau** : l'API est sur le port de l'interface, jamais sur le port réservé aux machines extérieures. Elle ne répond pas
+  pendant un essai de restauration.
+- Une version antérieure à la 1.35 refuse ces clés.
+
 ## Interroger Certmanager avec une IA (MCP)
 
 Une IA qui prend en charge [MCP](https://modelcontextprotocol.io), comme Claude Code, peut répondre à des questions comme
@@ -905,6 +1010,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Double authentification (TOTP) | environnement de test seulement |
 | Commande d'ajout sous Windows | syntaxe vérifiée, pas encore lancée sur une vraie machine |
 | Accès pour une IA (MCP) | environnement de test seulement |
+| API en lecture | environnement de test seulement (curl et la sonde `check-certmanager.sh`) ; pas encore essayée dans Zabbix, PRTG ni Centreon |
 | Envoi du journal vers un SIEM | environnement de test seulement (rsyslog), pas encore essayé avec un SIEM du commerce |
 | Sauvegarde et restauration | environnement de test seulement (OpenSSH en SFTP, partage Samba, Docker), avec perte complète du serveur ; pas encore essayé avec un NAS du commerce ni avec un partage de Windows Server |
 | Restauration en une commande, essai isolé | environnement de test seulement (Docker 29, x86-64) : sauvegardes 1.22, 1.23 et 1.24, partage Samba, connexion coupée au milieu |

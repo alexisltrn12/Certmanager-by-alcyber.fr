@@ -175,7 +175,8 @@ func (s *Server) routes() http.Handler {
 		mux.HandleFunc(a.pattern, reply(s.csrf(s.allow(a.min, a.h))))
 	}
 
-	if !s.cfg.Trial { // ni agents, ni IA : ils parlent au vrai serveur
+	if !s.cfg.Trial { // ni agents, ni IA, ni applications : ils parlent au vrai serveur
+		s.readRoutes(mux)
 		for _, m := range []string{"POST", "GET", "DELETE"} { // les deux derniers sont refusés par le protocole, avec le bon code
 			mux.Handle(m+" "+mcpPath, s.mcpHandler())
 		}
@@ -240,6 +241,7 @@ type auth struct {
 	started  time.Time
 	owners   map[string]time.Time   // dernière confirmation par l'annuaire des comptes ayant des clés API
 	actions  map[string][]time.Time // actions récentes, par clé API
+	sources  map[keySource]bool     // adresses d'où chaque clé API a déjà servi
 }
 
 const (
@@ -250,7 +252,7 @@ const (
 
 func newAuth() *auth {
 	return &auth{sessions: map[string]session{}, failures: map[string][]time.Time{}, slots: make(chan struct{}, 2),
-		started: time.Now(), owners: map[string]time.Time{}, actions: map[string][]time.Time{}}
+		started: time.Now(), owners: map[string]time.Time{}, actions: map[string][]time.Time{}, sources: map[keySource]bool{}}
 }
 
 func clientIP(r *http.Request) string { h, _, _ := net.SplitHostPort(r.RemoteAddr); return h }

@@ -9,12 +9,12 @@ import (
 	"unicode"
 )
 
-// APIKey ouvre l'accès MCP à une IA. Seule l'empreinte de la clé est gardée.
+// APIKey ouvre l'accès MCP à une IA, ou l'API en lecture à une application. Seule l'empreinte de la clé est gardée.
 type APIKey struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	Hash      string    `json:"hash"`
-	Role      string    `json:"role"`    // reader | operator | admin
+	Role      string    `json:"role"`    // IA : reader | operator | admin ; application : status | read
 	Account   string    `json:"account"` // compte de l'annuaire qui l'a créée, vide pour le compte local
 	Login     string    `json:"login"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -28,10 +28,20 @@ const (
 	maxKeys       = 50
 	maxKeyDays    = 365
 	keyUsedEvery  = 5 * time.Minute // écriture de la dernière utilisation, au plus
+	maxSources    = 1000            // adresses retenues par newSource
 	maxKeyActions = 20              // par heure et par clé : une IA qui boucle ne doit pas épuiser les quotas des autorités
 )
 
+// keyRoles sont les droits d'une clé d'IA. Une clé d'application n'y est pas : elle n'ouvre que l'API en lecture.
 var keyRoles = map[string]role{"reader": roleReader, "operator": roleOperator, "admin": roleAdmin}
+
+// appKeys sont les droits d'une clé d'application, sous le nom écrit dans le journal.
+var appKeys = map[string]string{"status": "état seulement", "read": "lecture par une application"}
+
+// Une clé d'état ne donne que des nombres : elle peut durer aussi longtemps que l'outil de supervision.
+const maxStatusDays = 5 * 365
+
+var errKey = httpError{401, "clé API absente, inconnue ou expirée"}
 
 type keyView struct {
 	ID        string    `json:"id"`
@@ -64,11 +74,18 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if in.Name == "" || len(in.Name) > 100 || strings.ContainsFunc(in.Name, unicode.IsControl) {
 		return nil, bad("donnez un nom à la clé API")
 	}
-	if keyRoles[in.Role] == roleNone {
+	rights, limit := appKeys[in.Role], maxKeyDays
+	if r := keyRoles[in.Role]; r != roleNone {
+		rights = r.String()
+	}
+	if rights == "" {
 		return nil, bad("choisissez les droits de la clé API")
 	}
-	if in.Days < 1 || in.Days > maxKeyDays {
-		return nil, bad("la durée de la clé API doit être comprise entre 1 et 365 jours")
+	if in.Role == "status" {
+		limit = maxStatusDays
+	}
+	if in.Days < 1 || in.Days > limit {
+		return nil, bad("la durée de la clé API doit être comprise entre 1 et %d jours", limit)
 	}
 	// La clé reste valable après la session : une session laissée ouverte ne suffit pas pour en créer une.
 	if err := s.confirm(r, in.Confirm); err != nil {
@@ -78,6 +95,9 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 	secret, now := keyPrefix+newSecret(), time.Now().UTC()
 	k := APIKey{ID: newID(), Name: in.Name, Hash: hashToken(secret), Role: in.Role, Account: x.account, Login: x.login,
 		CreatedAt: now, ExpiresAt: now.AddDate(0, 0, in.Days)}
+	if k.Role == "status" {
+		k.Account = "" // la supervision ne s'arrête pas avec l'annuaire, ni au départ de celui qui l'a réglée
+	}
 	if err := s.store.Update(func(d *DB) error {
 		if len(d.APIKeys) >= maxKeys {
 			return bad("trop de clés API : supprimez celles qui ne servent plus")
@@ -93,7 +113,7 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, err
 	}
 	s.auth.sawOwner(k.Account)
-	s.eventBy(r, "warn", "Clé API %q créée par %s, droits : %s, valable jusqu'au %s", k.Name, s.who(r), keyRoles[k.Role], k.ExpiresAt.Format("02/01/2006"))
+	s.eventBy(r, "warn", "Clé API %q créée par %s, droits : %s, valable jusqu'au %s", k.Name, s.who(r), rights, k.ExpiresAt.Format("02/01/2006"))
 	return map[string]string{"key": secret}, nil
 }
 
@@ -185,24 +205,29 @@ func (s *Server) keyAction(x session, ip, what string) error {
 
 type sessionKey struct{}
 
-// withKey vérifie la clé API de la demande et y attache une session portant ses droits.
-func (s *Server) withKey(r *http.Request) (*http.Request, bool) {
+// useKey vérifie la clé API de la demande et note son utilisation. allowed choisit les droits acceptés.
+func (s *Server) useKey(r *http.Request, allowed func(role string) bool) (APIKey, error) {
 	scheme, tok, _ := strings.Cut(r.Header.Get("Authorization"), " ")
 	if tok = strings.TrimSpace(tok); !strings.EqualFold(scheme, "Bearer") || !strings.HasPrefix(tok, keyPrefix) {
-		return nil, false
+		return APIKey{}, errKey
 	}
 	hash, now := hashToken(tok), time.Now()
 	db := s.store.View()
 	// La clé est aléatoire (256 bits) : comparer les empreintes suffit.
 	i := slices.IndexFunc(db.APIKeys, func(k APIKey) bool { return k.Hash == hash })
 	if i < 0 || db.MustChange {
-		return nil, false
+		return APIKey{}, errKey
 	}
 	k := db.APIKeys[i]
-	if !now.Before(k.ExpiresAt) || keyRoles[k.Role] == roleNone || !s.auth.ownerOK(k.Account) {
-		return nil, false
+	if !now.Before(k.ExpiresAt) || !s.auth.ownerOK(k.Account) {
+		return APIKey{}, errKey
 	}
-	if ip := clientIP(r); ip != k.LastIP || now.Sub(k.LastUsed) > keyUsedEvery {
+	if !allowed(k.Role) {
+		return APIKey{}, httpError{403, "cette clé API n'a pas le droit de lire cette adresse"}
+	}
+	ip := clientIP(r)
+	fresh := ip != k.LastIP && s.auth.newSource(k.ID, ip)
+	if fresh || now.Sub(k.LastUsed) > keyUsedEvery {
 		if err := s.store.Update(func(d *DB) error {
 			for i := range d.APIKeys {
 				if d.APIKeys[i].ID == k.ID {
@@ -211,12 +236,43 @@ func (s *Server) withKey(r *http.Request) (*http.Request, bool) {
 			}
 			return nil
 		}); err != nil {
-			return nil, false
+			s.auth.forgetSource(k.ID, ip)
+			return APIKey{}, httpError{503, err.Error()}
 		}
-		if ip != k.LastIP {
+		if fresh {
 			s.event("info", "Clé API %q utilisée depuis %s", k.Name, ip)
 		}
 	}
+	return k, nil
+}
+
+type keySource struct{ id, ip string }
+
+// newSource dit si la clé sert pour la première fois depuis cette adresse, depuis le démarrage :
+// deux machines qui interrogent en alternance ne doivent pas remplir le journal.
+func (a *auth) newSource(id, ip string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.sources) >= maxSources {
+		clear(a.sources)
+	}
+	seen := a.sources[keySource{id, ip}]
+	a.sources[keySource{id, ip}] = true
+	return !seen
+}
+
+func (a *auth) forgetSource(id, ip string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	delete(a.sources, keySource{id, ip})
+}
+
+// withKey vérifie la clé d'une IA et attache à la demande une session portant ses droits.
+func (s *Server) withKey(r *http.Request) (*http.Request, error) {
+	k, err := s.useKey(r, func(role string) bool { return keyRoles[role] != roleNone })
+	if err != nil {
+		return nil, err
+	}
 	x := session{exp: k.ExpiresAt, account: k.Account, login: k.Login, role: keyRoles[k.Role], keyID: k.ID, keyName: k.Name}
-	return r.WithContext(context.WithValue(r.Context(), sessionKey{}, x)), true
+	return r.WithContext(context.WithValue(r.Context(), sessionKey{}, x)), nil
 }

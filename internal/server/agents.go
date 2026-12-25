@@ -72,19 +72,30 @@ type agentFileView struct {
 func (s *Server) agentFiles() map[string]any {
 	files := map[string]agentFileView{}
 	for id, b := range agentBinaries() {
-		files[id] = agentFileView{"/agent/v1/download/" + id, b.file, len(b.data), b.sum, fromServer(b, s.publicURL(), s.tls.caFingerprint(), "install")}
+		files[id] = agentFileView{"/agent/v1/download/" + id, b.file, len(b.data), b.sum, fromServer(b, s.publicURL(), "", s.tls.caFingerprint(), "install")}
 	}
 	return map[string]any{"version": proto.AgentVersion, "files": files, "github": releasesURL + "/tag/v" + proto.AgentVersion}
 }
 
-// enrollCommands prépare, pour chaque système, les commandes qui récupèrent l'agent puis relient la machine.
-// ca est vide si le serveur présente un certificat que les machines reconnaissent déjà.
-func enrollCommands(server, token, ca string) map[string]map[string]string {
-	return agentCommands(server, ca, "enroll --server "+server+" --token "+token)
+// commandSet contient, pour chaque système, les commandes à lancer. Outside est nil si le port extérieur est fermé.
+type commandSet struct {
+	Inside  map[string]map[string]string `json:"inside"`
+	Outside map[string]map[string]string `json:"outside"`
 }
 
-// agentCommands récupère l'agent, le lance avec args, puis l'installe.
-func agentCommands(server, ca, args string) map[string]map[string]string {
+// commands prépare les mêmes commandes pour les deux adresses du serveur. Leur code est le même : il sert où l'on veut.
+func (s *Server) commands(args func(server string) string, tokenHash string) commandSet {
+	ca, in := s.tls.caFingerprint(), s.publicURL()
+	out := commandSet{Inside: agentCommands(in, "", ca, args(in))}
+	if o := s.store.View().Outside; o != nil {
+		out.Outside = agentCommands(o.url(), downloadCode(tokenHash), ca, args(o.url()))
+	}
+	return out
+}
+
+// agentCommands récupère l'agent, le lance avec args, puis l'installe. code autorise le téléchargement depuis l'extérieur.
+// ca est vide si le serveur présente un certificat que les machines reconnaissent déjà.
+func agentCommands(server, code, ca, args string) map[string]map[string]string {
 	if ca != "" {
 		args += " --ca-sha256 " + ca
 	}
@@ -98,14 +109,14 @@ func agentCommands(server, ca, args string) map[string]map[string]string {
 			c["github"] = "cd $env:TEMP\ncurl.exe -fsSL -o certmanager.zip " + zip +
 				"\nExpand-Archive -Force certmanager.zip .\ncd windows-amd64\n" + run
 			if b != nil {
-				c["server"] = fromServer(b, server, ca, args, "install")
+				c["server"] = fromServer(b, server, code, ca, args, "install")
 			}
 		} else {
 			run := "sudo ./certagent " + args + " && sudo ./certagent install"
 			c["file"] = "chmod +x certagent && " + run
 			c["github"] = fetch(zip, "certmanager.zip", false) + " && unzip -oq certmanager.zip && cd " + id + " && chmod +x certagent && " + run
 			if b != nil {
-				c["server"] = fromServer(b, server, ca, args, "install")
+				c["server"] = fromServer(b, server, code, ca, args, "install")
 			}
 		}
 		out[id] = c
@@ -125,8 +136,11 @@ func fetch(url, file string, insecure bool) string {
 // fromServer prend l'agent sur ce serveur, puis lance ses commandes l'une après l'autre.
 // Si la machine ne connaît pas l'autorité du serveur (ca), c'est l'empreinte du fichier,
 // vérifiée avant de le lancer, qui garantit le téléchargement.
-func fromServer(b *agentBinary, server, ca string, cmds ...string) string {
+func fromServer(b *agentBinary, server, code, ca string, cmds ...string) string {
 	url := server + "/agent/v1/download/" + b.id
+	if code != "" {
+		url += "/" + code
+	}
 	if b.id == "windows-amd64" {
 		curl := "curl.exe -fsSL"
 		if ca != "" {

@@ -539,5 +539,5 @@ func (s *Server) relinkCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 		return nil, err
 	}
 	s.eventBy(r, "info", "Commande pour relier à nouveau les serveurs créée par %s", s.who(r))
-	return agentCommands(s.publicURL(), s.tls.caFingerprint(), "relink --token "+tok), nil
+	return s.commands(func(string) string { return "relink --token " + tok }, hashToken(tok)), nil
 }

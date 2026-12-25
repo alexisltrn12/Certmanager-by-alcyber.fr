@@ -107,3 +107,47 @@ func TestThisMachine(t *testing.T) {
 		t.Errorf("%+v %+v", a, b)
 	}
 }
+
+// La nouvelle adresse n'est gardée que si elle mène au même serveur, et qu'il accepte cet agent.
+func TestMove(t *testing.T) {
+	code := 200
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/agent/v1/check" || r.Header.Get("Authorization") != "Bearer a.s" {
+			t.Error(r.URL.Path, r.Header)
+		}
+		w.WriteHeader(code)
+		io.WriteString(w, "{}")
+	})
+	srv := httptest.NewTLSServer(h)
+	defer srv.Close()
+	dir := t.TempDir()
+	saveJSON(filepath.Join(dir, "agent.json"), Config{Server: "https://ancien:8443", AgentID: "a", Secret: "s", CAPEM: pki.CertPEM(srv.Certificate()), IntervalSec: 90})
+	server := func() string {
+		c, err := Load(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Server
+	}
+	for _, bad := range []string{"http://x:8444", "agents.exemple.fr", srv.URL + "/x", "https://127.0.0.1:1"} {
+		if Move(dir, bad) == nil || server() != "https://ancien:8443" {
+			t.Error(bad, server())
+		}
+	}
+	code = 401
+	if Move(dir, srv.URL) == nil || server() != "https://ancien:8443" {
+		t.Error("adresse gardée malgré un refus")
+	}
+	code = 200
+	if err := Move(dir, srv.URL+"/"); err != nil || server() != srv.URL {
+		t.Error(err, server())
+	}
+	// Un autre serveur, à qui l'accès ne doit pas être montré.
+	ca, _, _ := pki.NewCA("autre")
+	c, _ := Load(dir)
+	c.CAPEM, c.Server = pki.CertPEM(ca), "https://ancien:8443"
+	saveJSON(filepath.Join(dir, "agent.json"), c)
+	if Move(dir, srv.URL) == nil || server() != "https://ancien:8443" {
+		t.Error("serveur inconnu accepté")
+	}
+}

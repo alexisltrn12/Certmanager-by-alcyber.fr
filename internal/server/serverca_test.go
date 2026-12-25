@@ -264,7 +264,7 @@ func TestServerCAStolen(t *testing.T) {
 	if code != 200 {
 		t.Fatal(out)
 	}
-	cmd := out["linux-amd64"].(map[string]any)["file"].(string)
+	cmd := out["inside"].(map[string]any)["linux-amd64"].(map[string]any)["file"].(string)
 	if !strings.Contains(cmd, "relink --token ") || !strings.Contains(cmd, "--ca-sha256 "+fresh) {
 		t.Fatal(cmd)
 	}

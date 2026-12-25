@@ -122,6 +122,17 @@ type apiError struct {
 
 func (e *apiError) Error() string { return e.msg }
 
+// identify joint l'accès de l'agent à une demande destinée à son serveur.
+func (c *Config) identify(req *http.Request) {
+	if c.AgentID == "" {
+		return
+	}
+	req.Header.Set("Authorization", "Bearer "+c.AgentID+"."+c.Secret)
+	if st := c.machine(); st.Ticket != "" {
+		req.Header.Set(proto.TicketHeader, st.Ticket)
+	}
+}
+
 func call(ctx context.Context, cli *http.Client, c *Config, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -136,12 +147,7 @@ func call(ctx context.Context, cli *http.Client, c *Config, method, path string,
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	if c.AgentID != "" {
-		req.Header.Set("Authorization", "Bearer "+c.AgentID+"."+c.Secret)
-		if st := c.machine(); st.Ticket != "" {
-			req.Header.Set(proto.TicketHeader, st.Ticket)
-		}
-	}
+	c.identify(req)
 	resp, err := cli.Do(req)
 	if err != nil {
 		return err
@@ -278,6 +284,30 @@ func Enroll(dir, server, token, name, fingerprint string, force bool) error {
 		return err
 	}
 	fmt.Printf("Serveur %q enrôlé. Réglages : %s\n", name, path)
+	return nil
+}
+
+// Move change l'adresse par laquelle cet agent joint son serveur, une fois sûr que la nouvelle mène au même serveur : il doit
+// présenter une autorité déjà reconnue et accepter l'accès actuel. À lancer service arrêté, pour que le ticket ne change pas entre-temps.
+func Move(dir, server string) error {
+	c, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	server = strings.TrimRight(server, "/")
+	if u, err := url.Parse(server); err != nil || u.Scheme != "https" || u.Host == "" || u.Path != "" {
+		return errors.New("--server doit être une adresse comme https://agents.exemple.fr:8444")
+	}
+	c.Server = server
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := c.Check(ctx); err != nil {
+		return fmt.Errorf("cette machine garde son adresse actuelle, la nouvelle ne fonctionne pas : %w", err)
+	}
+	if err := saveJSON(filepath.Join(dir, "agent.json"), c); err != nil {
+		return err
+	}
+	fmt.Printf("Cette machine joint maintenant Certmanager par %s\n", server)
 	return nil
 }
 

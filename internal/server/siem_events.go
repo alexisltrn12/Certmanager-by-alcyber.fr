@@ -116,6 +116,9 @@ var eventKinds = map[string]eventKind{
 	"Textes des e-mails modifiés par %s":                                                  {"settings.mail_texts_changed", nil},
 	"Adresse de l'interface réglée sur %s par %s":                                         {"settings.web_changed", []string{"", "user"}},
 	"Adresse de l'interface retirée par %s":                                               {"settings.web_removed", []string{"user"}},
+	"Port des machines extérieures réglé sur %s par %s":                                   {"settings.outside_changed", []string{"", "user"}},
+	"Port des machines extérieures fermé par %s":                                          {"settings.outside_closed", []string{"user"}},
+	"Port des machines extérieures non ouvert : %v":                                       {"settings.outside_failed", []string{"reason"}},
 	"Alerte non envoyée : %v":                                                             {"alert.not_sent", []string{"reason"}},
 
 	// Mise à jour du serveur lui-même

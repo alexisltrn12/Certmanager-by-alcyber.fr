@@ -10,6 +10,8 @@ services:
       TZ: ${TZ:-Europe/Paris}
     ports:
       - "8443:8443"
+      # Pour relier des machines situées hors de votre réseau, voir « Réglages », « Machines extérieures » :
+      # - "8444:8444"
       # Pour ouvrir l'interface sans numéro de port, si 443 et 80 sont libres sur cette machine :
       # - "443:8443"
       # - "80:8443"

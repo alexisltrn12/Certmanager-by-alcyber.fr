@@ -194,6 +194,7 @@ func (c *Config) download(ctx context.Context, cli *http.Client, path, dest, sum
 	if err != nil {
 		return err
 	}
+	c.identify(req) // exigé par le port des machines extérieures
 	slow := *cli
 	slow.Timeout = 15 * time.Minute
 	resp, err := slow.Do(req)

@@ -44,13 +44,21 @@ jobs:
           api() { curl -fsSk -b /tmp/c -c /tmp/c -H 'X-Certmanager: 1' -X "$1" "https://localhost:8443$2" -d "$3"; }
           # compose.yaml fait partie de la sauvegarde : certupdater en dépose une copie.
           sudo mkdir -m 777 /srv/sauvegardes
-          sudo sed -i 's#- donnees:/data#- donnees:/data\n      - /srv/sauvegardes:/sauvegardes#' /opt/certmanager/compose.yaml
+          sudo sed -i 's#- donnees:/data#- donnees:/data\n      - /srv/sauvegardes:/sauvegardes#; s|# - "8444|- "8444|' /opt/certmanager/compose.yaml
           (cd /opt/certmanager && sudo docker compose up -d --wait)
           data=$(docker volume inspect certmanager_donnees --format '{{.Mountpoint}}')
           sudo rm -f "$data/compose.json" # la copie d'avant ce changement
           timeout 150 sh -c "until sudo grep -q certmanager $data/compose.json; do sleep 3; done"
           api POST /api/login '{"login":"admin","password":"certmanager"}'
           api POST /api/password '{"next":"mot-de-passe-de-la-ci"}'
+          # Port réservé aux agents : il ne montre rien de l'interface, et revient après la restauration.
+          outside() {
+            for p in / /api/login /agent/v1/download/linux-amd64; do test "$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost:8444$p")" = 404; done
+            test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:8444/agent/v1/check)" = 401
+          }
+          if curl -sk https://localhost:8444/; then echo "port 8444 ouvert sans réglage"; exit 1; fi
+          api POST /api/outside '{"name":"agents.exemple.fr","port":8444,"force":true}'
+          outside
           key=$(api POST /api/backup/prepare '{}' | jq -r .key); echo "$key" > /tmp/cle
           api POST /api/backup "{\"kind\":\"folder\",\"dir\":\"/sauvegardes\",\"hour\":2,\"keep\":30,\"recoveryKey\":\"$key\",\"confirm\":\"mot-de-passe-de-la-ci\"}"
           timeout 60 sh -c 'until ls /srv/sauvegardes/*.age; do sleep 1; done'
@@ -62,6 +70,7 @@ jobs:
           restore --yes
           grep -q /srv/sauvegardes <(sudo cat /opt/certmanager/compose.yaml)
           systemctl is-active certupdater
+          outside
           api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
   # Une version publiée sans signature priverait tous les agents de cette mise à jour.
   signature:

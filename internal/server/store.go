@@ -94,6 +94,7 @@ type Agent struct {
 	LastSeen     time.Time `json:"lastSeen"`
 	CreatedAt    time.Time `json:"createdAt"`
 	OfflineAlert bool      `json:"offlineAlert"`
+	Outside      bool      `json:"outside,omitempty"` // dernier passage par le port des machines extérieures
 
 	Addresses []AgentAddress `json:"addresses,omitempty"` // la dernière utilisée à la fin
 
@@ -163,6 +164,7 @@ type DB struct {
 	BackupSSHEnc string                  `json:"backupSshEnc,omitempty"` // clé SSH du serveur, pour déposer les sauvegardes
 	BackupQuiet  bool                    `json:"backupQuiet,omitempty"`  // rappel masqué : sauvegarde faite autrement
 	Web          *WebSettings            `json:"web,omitempty"`
+	Outside      *OutsideSettings        `json:"outside,omitempty"`
 	ServerCA     *ServerCAState          `json:"serverCa,omitempty"`
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }

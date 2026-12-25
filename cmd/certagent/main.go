@@ -18,6 +18,7 @@ const usage = `Usage : certagent <commande>
 
   enroll      relie cette machine au serveur central (code donné par l'interface)
   relink      relie à nouveau cette machine, après le remplacement de l'autorité du serveur
+  move        change l'adresse par laquelle cette machine joint son serveur, après l'avoir essayée
   install     installe et démarre le service système
   run         exécute l'agent ; --once pour un seul passage
   uninstall   retire le service
@@ -69,6 +70,11 @@ func run(cmd, dir, srv, token, name, fp string, force, once bool) error {
 			return errors.New("--token est obligatoire")
 		}
 		return agent.Relink(dir, token, fp)
+	case "move":
+		if srv == "" {
+			return errors.New("--server est obligatoire")
+		}
+		return svc.Offline(func() error { return agent.Move(dir, srv) })
 	case "install":
 		if _, err := agent.Load(dir); err != nil {
 			return err

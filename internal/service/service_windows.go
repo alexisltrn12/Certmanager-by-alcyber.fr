@@ -60,6 +60,15 @@ func stopService(name string) {
 	time.Sleep(3 * time.Second) // laisse Windows libérer le fichier .exe
 }
 
+// Offline arrête le service le temps de fn, puis le relance.
+func (s Service) Offline(fn func() error) (err error) {
+	if command("sc.exe", "query", s.WinName) == nil {
+		stopService(s.WinName)
+		defer func() { err = errors.Join(err, command("sc.exe", "start", s.WinName)) }()
+	}
+	return fn()
+}
+
 func (s Service) Uninstall() error {
 	stopService(s.WinName)
 	if err := command("sc.exe", "delete", s.WinName); err != nil {

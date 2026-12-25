@@ -108,6 +108,8 @@ func (s *Server) api() []action {
 		{"POST /api/certs/{id}/revoke", roleAdmin, s.certRevoke},
 		{"POST /api/web", roleAdmin, s.webSave},
 		{"DELETE /api/web", roleAdmin, s.webDelete},
+		{"POST /api/outside", roleAdmin, s.outsideSave},
+		{"DELETE /api/outside", roleAdmin, s.outsideDelete},
 		{"POST /api/trash/{id}/restore", roleAdmin, s.trashRestore},
 		{"DELETE /api/trash/{id}", roleAdmin, s.trashDelete},
 		{"DELETE /api/trash", roleAdmin, s.trashEmpty},
@@ -176,12 +178,8 @@ func (s *Server) routes() http.Handler {
 
 		mux.HandleFunc("GET /agent/v1/download/{platform}", s.agentDownload)
 		mux.HandleFunc("POST /agent/v1/enroll", reply(s.agentEnroll))
-		mux.HandleFunc("POST "+syncPath, reply(s.agent(s.agentSync)))
 		mux.HandleFunc("POST /agent/v1/relink", reply(s.agentRelink))
-		mux.HandleFunc("GET /agent/v1/check", reply(s.agent(func(*Agent, *http.Request) (any, error) { return nil, nil })))
-		mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
-		mux.HandleFunc("POST /agent/v1/deployments/{id}/report", reply(s.agent(s.agentReport)))
-		mux.HandleFunc("POST /agent/v1/discovery", reply(s.agent(s.agentDiscovery)))
+		s.agentRoutes(mux)
 	}
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -193,6 +191,15 @@ func (s *Server) routes() http.Handler {
 		h.Set("Strict-Transport-Security", "max-age=31536000")
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// agentRoutes sont les adresses réservées aux agents déjà reliés, sur les deux ports.
+func (s *Server) agentRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("POST "+syncPath, reply(s.agent(s.agentSync)))
+	mux.HandleFunc("GET /agent/v1/check", reply(s.agent(func(*Agent, *http.Request) (any, error) { return nil, nil })))
+	mux.HandleFunc("GET /agent/v1/deployments/{id}/bundle", reply(s.agent(s.agentBundle)))
+	mux.HandleFunc("POST /agent/v1/deployments/{id}/report", reply(s.agent(s.agentReport)))
+	mux.HandleFunc("POST /agent/v1/discovery", reply(s.agent(s.agentDiscovery)))
 }
 
 // ---- Authentification ----
@@ -264,10 +271,12 @@ func realIP(r *http.Request, proxies []netip.Prefix) string {
 }
 
 // limitKey regroupe les adresses IPv6 par réseau /64 : une seule machine en possède des milliards.
-func limitKey(r *http.Request) string {
-	a, err := netip.ParseAddr(clientIP(r))
+func limitKey(r *http.Request) string { return groupIP(clientIP(r)) }
+
+func groupIP(ip string) string {
+	a, err := netip.ParseAddr(ip)
 	if err != nil {
-		return clientIP(r)
+		return ip
 	}
 	if a = a.Unmap().WithZone(""); a.Is4() {
 		return a.String()
@@ -626,6 +635,7 @@ type agentView struct {
 	NewAddresses []AgentAddress `json:"newAddresses"`
 	Clones       []cloneView    `json:"clones"`
 	Suspended    bool           `json:"suspended"` // à relier à nouveau
+	Outside      bool           `json:"outside"`   // passe par le port des machines extérieures
 }
 
 type issuerView struct {
@@ -660,7 +670,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	for _, a := range db.Agents {
 		agents = append(agents, agentView{a.ID, a.Name, a.OS, a.Arch, a.Version, a.Hooks, a.LastSeen, time.Since(a.LastSeen) < onlineFor, upgrade(a), a.Update, s.manageable(db, a.ID),
-			a.address(), a.pendingAddresses(), a.cloneViews(), a.Suspended})
+			a.address(), a.pendingAddresses(), a.cloneViews(), a.Suspended, a.Outside})
 	}
 	for _, d := range db.Deployments {
 		deps = append(deps, d)
@@ -686,7 +696,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
 		out["keys"], out["siem"] = keysView(db), s.siemView(db)
 		out["backup"], out["backupReminder"] = s.backupView(db, time.Now()), db.Backup == nil && !db.BackupQuiet
-		out["web"] = webViewOf(db)
+		out["web"], out["outside"] = webViewOf(db), s.outsideViewOf(db)
 		out["serverCa"] = s.serverCAView(db)
 		out["serverUpdate"] = s.serverUpdateView(time.Now())
 		if s.cfg.CheckUpdates {
@@ -963,7 +973,7 @@ func (s *Server) tokenCreate(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	s.eventBy(r, "info", "Code d'enrôlement créé")
-	return enrollCommands(s.publicURL(), tok, s.tls.caFingerprint()), nil
+	return s.commands(func(server string) string { return "enroll --server " + server + " --token " + tok }, hashToken(tok)), nil
 }
 
 func (s *Server) agentDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -1160,22 +1170,31 @@ func (s *Server) alertTest(http.ResponseWriter, *http.Request) (any, error) {
 
 type agentHandler func(a *Agent, r *http.Request) (any, error)
 
+// authAgent reconnaît un agent relié, et la machine qui a le droit de s'en servir.
+func (s *Server) authAgent(r *http.Request) (*Agent, error) {
+	id, secret, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
+	a := s.store.View().Agents[id]
+	// Le secret est aléatoire (256 bits) : comparer les empreintes suffit.
+	if a == nil || secret == "" || a.SecretHash != hashToken(secret) {
+		return nil, httpError{401, "agent inconnu ou révoqué"}
+	}
+	if a.Suspended {
+		return nil, errSuspended
+	}
+	// Le passage principal contrôle la machine lui-même : c'est là que le ticket change.
+	if r.URL.Path != syncPath && !a.holds(r.Header.Get(proto.TicketHeader)) {
+		return nil, errClone
+	}
+	return a, nil
+}
+
 func (s *Server) agent(h agentHandler) handler {
 	return func(_ http.ResponseWriter, r *http.Request) (any, error) {
-		id, secret, _ := strings.Cut(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), ".")
-		a := s.store.View().Agents[id]
-		// Le secret est aléatoire (256 bits) : comparer les empreintes suffit.
-		if a == nil || secret == "" || a.SecretHash != hashToken(secret) {
-			return nil, httpError{401, "agent inconnu ou révoqué"}
+		a, err := s.authAgent(r)
+		if err != nil {
+			return nil, err
 		}
-		if a.Suspended {
-			return nil, errSuspended
-		}
-		// Le passage principal contrôle la machine lui-même : c'est là que le ticket change.
 		if r.URL.Path != syncPath {
-			if !a.holds(r.Header.Get(proto.TicketHeader)) {
-				return nil, errClone
-			}
 			if err := s.noteAddress(a, r); err != nil {
 				return nil, err
 			}
@@ -1204,7 +1223,7 @@ func (s *Server) agentEnroll(_ http.ResponseWriter, r *http.Request) (any, error
 	}
 	secret := newSecret()
 	a := &Agent{ID: newID(), Name: in.Name, OS: in.OS, Arch: clip(in.Arch, 50), Version: clip(in.Version, 50), SecretHash: hashToken(secret),
-		CreatedAt: time.Now().UTC(), LastSeen: time.Now().UTC()}
+		CreatedAt: time.Now().UTC(), LastSeen: time.Now().UTC(), Outside: fromOutside(r)}
 	a.seenFrom(limitKey(r))
 	err := s.store.Update(func(d *DB) error {
 		i := valid(d) // relu sous verrou : un code ne sert qu'une fois
@@ -1254,6 +1273,7 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		}
 		back = x.OfflineAlert
 		x.LastSeen, x.Version, x.Hooks, x.OfflineAlert = time.Now().UTC(), in.Version, in.Hooks, false
+		x.Outside = fromOutside(r)
 		x.Target = clipTarget(in.Target)
 		x.CAs, x.RelinkHash = clipCAs(in.CAs), ""
 		for id, dep := range d.Deployments {

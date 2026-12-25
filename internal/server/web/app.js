@@ -544,7 +544,7 @@ function agentCard(a) {
   const deps = S.deployments.filter((d) => d.agentId === a.id), win = a.os === "windows";
   return h("article", { class: "sheet card" },
     h("div", { class: "who" }, osLogo(win), h("div", null, h("h2", null, a.name),
-      h("p", null, T`${win ? "Windows" : "Linux"}, agent ${a.version}, ${plural(deps.length, T`certificat installé`, T`certificats installés`)}`), a.address && h("p", null, T`Adresse ${a.address}`))),
+      h("p", null, T`${win ? "Windows" : "Linux"}, agent ${a.version}, ${plural(deps.length, T`certificat installé`, T`certificats installés`)}`), a.address && h("p", null, a.outside ? T`Adresse ${a.address}, par le port réservé aux agents` : T`Adresse ${a.address}`))),
     h("span", { class: "pill " + (a.online && !a.suspended ? "good" : "bad") }, a.suspended ? T`À relier à nouveau` : a.online ? T`Connecté` : T`Vu le ${fmtTime(a.lastSeen)}`),
     deps.length > 0 && h("ul", { class: "held" }, deps.map((d) => h("li", null, icon(statusIcon[d.status], statusText[d.status][0]),
       h("span", { title: statusText[d.status][1] }, `${S.certs.find((c) => c.id === d.certId)?.name}, ${kinds[d.kind][0]}`)))),
@@ -603,13 +603,13 @@ async function dlgCommand(path, title, intro) {
   let r;
   try { r = await api("POST", path); } catch (x) { toast(x.message); return; }
   const A = S.agentFiles;
-  let os = platforms[0][0];
+  let os = platforms[0][0], where = "inside";
   const ways = [["server", T`Depuis ce serveur`], ["github", T`Depuis GitHub`], ["file", T`J'ai déjà le fichier`]].filter(([w]) => w !== "server" || Object.keys(A.files).length);
   let way = ways[0][0];
   const out = h("div", { class: "stack" });
   const show = () => {
     const win = os.startsWith("windows"), f = A.files[os];
-    const cmd = shellText(r[os][way]);
+    const cmd = shellText(r[where][os][way]);
     out.replaceChildren(
       h("p", { class: "muted" }, {
         server: T`La machine télécharge l'agent ici, vérifie son empreinte, puis se relie.`,
@@ -624,6 +624,9 @@ async function dlgCommand(path, title, intro) {
   show();
   openDialog(title, h("div", { class: "stack" },
     h("p", null, intro),
+    r.outside
+      ? [h("h3", null, T`Où est la machine ?`), choices(T`Où est la machine ?`, "where", [["inside", T`Sur votre réseau`], ["outside", T`Hors de votre réseau`]], (v) => { where = v; show(); })]
+      : h("p", { class: "muted" }, T`Machine hors de votre réseau ? Ouvrez d'abord le port des agents dans « Réglages », « Machines extérieures ».`),
     h("h3", null, T`Système de la machine`), choices(T`Système de la machine`, "os", platforms, (v) => { os = v; show(); }),
     h("h3", null, T`Où prendre l'agent`), choices(T`Où prendre l'agent`, "way", ways, (v) => { way = v; show(); }),
     out));
@@ -1384,6 +1387,7 @@ function pageSettings() {
     h("div", { class: "head" }, h("h1", null, T`Réglages`)),
     h("div", { class: "settings" }, look,
       card("network", T`Adresse de l'interface`, "wide", !!S.web, webSection()),
+      card("server", T`Machines extérieures`, "wide", !!S.outside?.open, outsideSection()),
       card("cert", T`Sources de certificats`, "wide", null,
         S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null,
           h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${types[i.type]}, mode essai` : types[i.type])),
@@ -1476,6 +1480,46 @@ function webSection() {
     h("div", { class: "actions" },
       h("button", { class: w ? "btn" : "btn main", onclick: dlgWeb }, w ? T`Modifier` : T`Choisir une adresse`),
       w && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer l'adresse de l'interface`, T`Les navigateurs qui ont déjà ouvert ${w.url} pourront refuser cette adresse, sans possibilité de continuer. Vérifiez d'abord que vous pouvez ouvrir Certmanager par son adresse IP.`, T`Retirer`, async () => { await api("DELETE", "/api/web"); toast(T`Adresse de l'interface retirée`); await refresh(); }) }, T`Retirer`)),
+  ];
+}
+
+// ---- Port réservé aux agents, pour les machines extérieures ----
+function dlgOutside() {
+  const o = S.outside, warn = warning();
+  const d = openDialog(T`Machines extérieures`, form([
+    field(T`Nom`, "name", { required: true, value: o?.name || "", placeholder: T`agents.exemple.fr`, spellcheck: "false" }, T`Le nom public de ce serveur, ou son adresse IP publique si elle est fixe.`),
+    field(T`Port`, "port", { type: "number", min: 1, max: 65535, required: true, value: String(o?.port || 8444) }, T`Celui que vous ouvrez sur votre box ou votre pare-feu.`),
+    warn,
+  ], T`Enregistrer`, async (f, el) => {
+    const r = await api("POST", "/api/outside", { name: f.get("name"), port: Number(f.get("port")), force: !!warn.force });
+    if (!r.url) {
+      warn.show(el, T`Enregistrer quand même`, r.unknown ? unknownNote(r.unknown) : [],
+        r.machines ? h("p", { class: "notice" }, T`Ces machines utilisent l'adresse actuelle et seront coupées : ${r.machines.join(", ")}. Lancez ensuite sur chacune la commande « move » affichée dans cette page.`) : []);
+      return;
+    }
+    await refresh(); d.close(); toast(T`Port des agents réglé`);
+  }));
+}
+function outsideSection() {
+  const o = S.outside;
+  return [
+    h("p", null, T`Pour relier des machines situées hors de votre réseau : un port réservé aux agents, qui n'affiche aucune page. Votre page de connexion reste sur votre réseau.`),
+    o && !o.open && h("p", { class: "notice error" }, T`Le port 8444 ne s'est pas ouvert. La raison est dans « Journal ».`),
+    o && h("p", null, T`Adresse donnée à ces machines : ${o.url}`),
+    o && h("details", { open: !o.machines.length }, h("summary", null, T`Ce qu'il faut régler chez vous`), h("div", { class: "stack" },
+      h("p", null, T`1. Dans compose.yaml, ajoutez cette ligne sous « ports ».`), copyBlock('      - "8444:8444"'),
+      h("p", null, T`Puis, dans le même dossier :`), copyBlock("docker compose up -d --wait"),
+      h("p", null, T`2. Dans votre DNS public, faites mener ${o.name} à votre adresse IP publique. Avec Cloudflare, laissez le nuage gris (« DNS only »).`),
+      h("p", null, T`3. Sur votre box ou votre pare-feu, redirigez le port ${o.port} vers ce serveur, port 8444. Ne redirigez jamais le port 8443 : il affiche la page de connexion.`),
+      h("p", null, T`4. Vérifiez depuis un téléphone, sans Wi-Fi ni VPN : après l'alerte du navigateur, l'adresse doit seulement répondre « 404 page not found ».`),
+      h("p", null, T`5. Dans « Serveurs », cliquez sur « Ajouter un serveur », puis choisissez « Hors de votre réseau ».`))),
+    o && h("details", null, h("summary", null, T`Faire passer une machine déjà reliée par cette adresse`), h("div", { class: "stack" },
+      h("p", null, T`Mettez d'abord son agent à jour en 1.26, puis lancez cette commande sur la machine. Si l'adresse ne répond pas, rien n'est changé. Depuis votre réseau, ${o.url} doit aussi mener à ce serveur.`),
+      h("p", null, "Linux"), copyBlock(`sudo certagent move --server ${o.url}`),
+      h("p", null, T`Windows, dans PowerShell en administrateur`), copyBlock(`& "$env:ProgramFiles\\Certmanager\\certagent.exe" move --server ${o.url}`))),
+    h("div", { class: "actions" },
+      h("button", { class: o ? "btn" : "btn main", onclick: dlgOutside }, o ? T`Modifier` : T`Ouvrir un port pour les agents`),
+      o && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Fermer le port des agents`, T`Les machines extérieures ne pourront plus joindre ce serveur. Leurs certificats restent en place, mais ne seront plus renouvelés.` + (o.machines.length ? " " + T`Machines concernées : ${o.machines.join(", ")}.` : ""), T`Fermer le port`, async () => { await api("DELETE", "/api/outside"); toast(T`Port des agents fermé`); await refresh(); }) }, T`Fermer le port`)),
   ];
 }
 

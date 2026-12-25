@@ -53,6 +53,7 @@ type Server struct {
 	auth       *auth
 	tls        *tlsManager
 	web        webTLS
+	outside    outsidePort
 	caOp       sync.Mutex // un seul remplacement de l'autorité à la fois
 	caFiles    sync.Mutex // une sauvegarde ne lit pas ses fichiers pendant leur écriture
 	caNextTry  time.Time
@@ -63,6 +64,8 @@ type Server struct {
 	backup     *backupRunner
 	wg         sync.WaitGroup
 	ctx        context.Context
+
+	outsideListen string // remplacé dans les tests
 }
 
 func New(cfg *Config) (*Server, error) {
@@ -72,7 +75,7 @@ func New(cfg *Config) (*Server, error) {
 	}
 	s := &Server{cfg: cfg, store: st, disco: openDiscovery(st.conn), issuers: map[string]Issuer{}, notifyCh: make(chan alert, 100),
 		auth: newAuth(), update: newUpdateCheck(), mcpSchemas: mcp.NewSchemaCache(),
-		siem: &siemState{wake: make(chan struct{}, 1)}, backup: &backupRunner{jobs: make(chan backupJob, 1)}, ctx: context.Background()}
+		siem: &siemState{wake: make(chan struct{}, 1)}, backup: &backupRunner{jobs: make(chan backupJob, 1)}, ctx: context.Background(), outsideListen: outsideAddr}
 	if s.audit, err = os.OpenFile(filepath.Join(cfg.DataDir, "audit.log"), os.O_APPEND|os.O_CREATE|os.O_RDWR, 0o600); err != nil {
 		return nil, err
 	}
@@ -174,6 +177,11 @@ func (s *Server) Run(ctx context.Context) error {
 		servers = append(servers, h)
 		go func() { errc <- h.ListenAndServe() }()
 	}
+	if s.store.View().Outside != nil && !s.cfg.Trial { // en échec, le reste du serveur doit fonctionner
+		if _, err := s.openOutside(); err != nil {
+			s.event("error", "Port des machines extérieures non ouvert : %v", err)
+		}
+	}
 	log.Printf("Interface disponible sur %s", s.interfaceURL())
 	if s.store.View().MustChange {
 		log.Printf("Première connexion : identifiant « %s », mot de passe « %s ». Changez-le tout de suite : il est connu de tous.", adminLogin, startPw)
@@ -184,6 +192,7 @@ func (s *Server) Run(ctx context.Context) error {
 	case err = <-errc:
 	}
 	cancel()
+	s.closeOutside()
 	sctx, c2 := context.WithTimeout(context.Background(), 10*time.Second)
 	defer c2()
 	for _, h := range servers {
@@ -494,6 +503,9 @@ type tlsManager struct {
 	extra  []*x509.Certificate // pendant un remplacement : signature croisée et ancienne autorité
 	cert   *tls.Certificate
 	loaded time.Time
+
+	outside     *tls.Certificate
+	outsideName string
 }
 
 func (s *Server) newTLSManager(cfg *Config) (*tlsManager, error) {
@@ -532,7 +544,7 @@ func (t *tlsManager) use(ca *localCA, st ServerCAState) {
 	if ca != nil {
 		t.ca = ca
 	}
-	t.cert, t.extra = nil, nil
+	t.cert, t.outside, t.extra = nil, nil, nil
 	for _, p := range []string{st.Cross, st.Previous} {
 		if c := onePEM(p); c != nil {
 			t.extra = append(t.extra, c)
@@ -575,27 +587,56 @@ func (t *tlsManager) get(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 		}
 		return t.cert, nil
 	}
-	if t.cert == nil || time.Until(t.cert.Leaf.NotAfter) < 30*24*time.Hour {
-		key, err := pki.NewKey("ecdsa")
+	if stale(t.cert) {
+		c, err := t.sign(append(slices.Clone(t.cfg.Hostnames), "localhost", "127.0.0.1"))
 		if err != nil {
 			return nil, err
 		}
-		names := append(slices.Clone(t.cfg.Hostnames), "localhost", "127.0.0.1")
-		leaf, err := pki.Sign(t.ca.cert, t.ca.key, key.Public(), names, t.ca.days)
-		if err != nil {
-			return nil, err
-		}
-		// La signature croisée d'abord : c'est la première que les programmes essaient. L'ancienne autorité, en dernier,
-		// sert aux commandes d'ajout préparées avant la bascule, qui contiennent son empreinte.
-		chain := [][]byte{leaf.Raw}
-		if len(t.extra) > 0 {
-			chain = append(chain, t.extra[0].Raw)
-		}
-		chain = append(chain, t.ca.cert.Raw)
-		for _, c := range t.extra[min(1, len(t.extra)):] {
-			chain = append(chain, c.Raw)
-		}
-		t.cert = &tls.Certificate{Certificate: chain, PrivateKey: key, Leaf: leaf}
+		t.cert = c
 	}
 	return t.cert, nil
+}
+
+// outsideCert ne contient que le nom public : les noms et adresses internes ne sont pas montrés à l'extérieur.
+func (t *tlsManager) outsideCert(name string) (*tls.Certificate, error) {
+	if !t.internal() {
+		return t.get(nil)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if stale(t.outside) || t.outsideName != name {
+		c, err := t.sign([]string{name})
+		if err != nil {
+			return nil, err
+		}
+		t.outside, t.outsideName = c, name
+	}
+	return t.outside, nil
+}
+
+func stale(c *tls.Certificate) bool {
+	return c == nil || time.Until(c.Leaf.NotAfter) < 30*24*time.Hour
+}
+
+// sign s'appelle avec t.mu verrouillé.
+func (t *tlsManager) sign(names []string) (*tls.Certificate, error) {
+	key, err := pki.NewKey("ecdsa")
+	if err != nil {
+		return nil, err
+	}
+	leaf, err := pki.Sign(t.ca.cert, t.ca.key, key.Public(), names, t.ca.days)
+	if err != nil {
+		return nil, err
+	}
+	// La signature croisée d'abord : c'est la première que les programmes essaient. L'ancienne autorité, en dernier,
+	// sert aux commandes d'ajout préparées avant la bascule, qui contiennent son empreinte.
+	chain := [][]byte{leaf.Raw}
+	if len(t.extra) > 0 {
+		chain = append(chain, t.extra[0].Raw)
+	}
+	chain = append(chain, t.ca.cert.Raw)
+	for _, c := range t.extra[min(1, len(t.extra)):] {
+		chain = append(chain, c.Raw)
+	}
+	return &tls.Certificate{Certificate: chain, PrivateKey: key, Leaf: leaf}, nil
 }

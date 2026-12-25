@@ -26,7 +26,7 @@ COPY LICENSE /usr/share/licenses/certmanager/LICENSE
 COPY --from=build /out/licences /usr/share/licenses/certmanager/bibliotheques
 USER 10001:10001
 VOLUME /data
-EXPOSE 8443
+EXPOSE 8443 8444
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s \
   CMD wget -q --no-check-certificate -O /dev/null https://127.0.0.1:8443/ || exit 1
 ENTRYPOINT ["certserver"]

@@ -118,6 +118,45 @@ son accès est encore valable, ou si son serveur ne répond pas, l'agent ne chan
 
 Le fichier de l'agent se télécharge sans connexion, à l'adresse `/agent/v1/download/…` : il ne contient aucun secret.
 
+### Relier une machine hors de votre réseau
+
+Le port 8443 sert à la fois aux agents et à votre page de connexion : ne l'ouvrez jamais à Internet. Depuis la 1.26, un second
+port, le 8444, ne répond qu'aux agents. Il est fermé tant que vous ne l'avez pas réglé, et la machine extérieure n'a pas
+besoin d'une adresse IP fixe.
+
+1. Dans « Réglages », « Machines extérieures », indiquez le nom public du serveur, comme `agents.exemple.fr`, et le port ouvert
+   sur votre pare-feu (8444 en général).
+2. Dans `compose.yaml`, retirez le `#` devant `"8444:8444"`, ou ajoutez cette ligne sous `ports`, puis lancez `docker compose up -d --wait`.
+3. Dans votre DNS public, faites mener ce nom à votre adresse IP publique. Avec Cloudflare, laissez le nuage **gris** (« DNS only »).
+4. Sur votre box ou votre pare-feu, redirigez ce port vers le serveur, port 8444. **Jamais vers le 8443.**
+5. Vérifiez depuis un téléphone, sans Wi-Fi ni VPN : `https://agents.exemple.fr:8444` doit seulement répondre `404 page not found`.
+6. Dans « Serveurs », « Ajouter un serveur », choisissez « Hors de votre réseau » et collez la commande sur la machine.
+
+Ce qu'un inconnu trouve sur ce port :
+
+- aucune page, ni connexion, ni accès pour une IA : seulement les adresses des agents ;
+- le programme de l'agent n'est donné qu'avec une commande d'ajout encore valable, ou à un agent déjà relié ;
+- 20 demandes d'ajout refusées par quart d'heure et par adresse, 50 connexions en même temps par adresse et 500 en tout. Un agent
+  déjà relié n'est pas bloqué par les demandes refusées d'un autre ;
+- le certificat présenté ne contient que le nom public, pas vos noms ni vos adresses internes. Il vient de l'autorité interne, dont
+  le nom contient « Certmanager » : on peut donc reconnaître le programme.
+
+N'y placez pas de proxy HTTP : l'agent refuse tout autre certificat que celui du serveur. Une machine qui change d'adresse IP est
+signalée à chaque nouvelle adresse, voir « [Adresse des agents](#adresse-des-agents) ».
+
+**Les machines internes peuvent aussi passer par ce port**, si le nom public mène au serveur depuis votre réseau, sur le même numéro
+de port. Celles qui utilisent le 8443 continuent sans rien changer. Pour faire passer une machine déjà reliée d'une adresse à
+l'autre, mettez son agent à jour en 1.26, puis lancez dessus :
+
+```sh
+sudo certagent move --server https://agents.exemple.fr:8444
+```
+
+Sous Windows, dans PowerShell en administrateur : `& "$env:ProgramFiles\Certmanager\certagent.exe" move --server https://…`.
+La nouvelle adresse est essayée d'abord : si elle ne répond pas, ou si ce n'est pas le même serveur, rien n'est changé.
+
+Revenir à une version antérieure à la 1.26 ferme ce port : les machines extérieures ne joignent plus le serveur.
+
 ## 3. Installer un certificat
 
 « Déploiements », puis « Installer un certificat ». Ensuite, chaque nouvelle version est installée sans intervention.
@@ -703,7 +742,8 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
   effacez-les quand vous n'en avez plus besoin.
 - Revenir à une version antérieure à la 1.20 : ces versions ne savent pas lire les clés chiffrées et ne démarrent pas.
   Revenez à l'instantané ou à la sauvegarde d'avant la mise à jour.
-- Le serveur détient toutes vos clés : limitez l'accès au port 8443 à votre réseau interne.
+- Le serveur détient toutes vos clés : limitez l'accès au port 8443 à votre réseau interne. Pour les machines extérieures,
+  ouvrez le [port réservé aux agents](#relier-une-machine-hors-de-votre-réseau).
 - Les connexions sont limitées à 5 essais ratés par quart d'heure et par adresse (par réseau /64 en IPv6), et à 5 par
   compte d'annuaire. Un code d'enrôlement sert une fois.
 - Derrière un proxy, suivez la partie suivante : sinon, tous les visiteurs partagent la même limite.
@@ -775,6 +815,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Chiffrement des clés des autorités internes, alerte sur l'adresse des agents | environnement de test seulement (passage de la 1.19 à la 1.20 sous Linux, avec un agent 1.19 relié) |
 | Remplacement de l'autorité interne | environnement de test seulement (Linux, agents 1.20 et 1.21, vol compris) ; pas encore testé sous Windows |
 | Blocage d'une machine clonée | environnement de test seulement (Linux, deux machines avec le même agent, instantané restauré) ; pas encore testé avec un vrai clone Proxmox ni sous Windows |
+| Port réservé aux agents (8444) | environnement de test seulement (Docker, agents 1.25 et 1.26 sous Linux, un pare-feu simulé) ; pas encore testé à travers une vraie box ni sous Windows |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).

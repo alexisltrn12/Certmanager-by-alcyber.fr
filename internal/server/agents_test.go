@@ -32,7 +32,7 @@ func TestAgentDownload(t *testing.T) {
 		}
 	}
 
-	own := enrollCommands("https://c:8443", "TOK", "ff")
+	own := agentCommands("https://c:8443", "", "ff", "enroll --token TOK")
 	if x := own["linux-amd64"]["server"]; !strings.Contains(x, "-fsSLk") || !strings.Contains(x, "'abc123  certagent' | sha256sum -c && ") || !strings.Contains(x, "--ca-sha256 ff") {
 		t.Error(x)
 	}
@@ -45,7 +45,7 @@ func TestAgentDownload(t *testing.T) {
 		}
 	}
 	// Certificat déjà reconnu par les machines : la vérification TLS reste active.
-	if x := enrollCommands("https://c", "TOK", "")["linux-amd64"]["server"]; strings.Contains(x, "-fsSLk") || strings.Contains(x, "no-check") || strings.Contains(x, "--ca-sha256") {
+	if x := agentCommands("https://c", "", "", "enroll --token TOK")["linux-amd64"]["server"]; strings.Contains(x, "-fsSLk") || strings.Contains(x, "no-check") || strings.Contains(x, "--ca-sha256") {
 		t.Error(x)
 	}
 }

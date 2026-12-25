@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"certmanager/internal/pki"
 	"certmanager/internal/proto"
 )
 
@@ -75,11 +74,6 @@ func (s *Server) foundOn(db *DB, now time.Time) map[string]*dueCert {
 			known[v.Fingerprint] = true
 		}
 	}
-	if s.tls.internal() {
-		if c, err := s.tls.get(nil); err == nil {
-			known[pki.SHA256(c.Leaf)] = true
-		}
-	}
 	out := map[string]*dueCert{}
 	add := func(from string, r *discoveryReport) {
 		if r == nil || now.Sub(r.At) > foundFresh {
@@ -87,7 +81,7 @@ func (s *Server) foundOn(db *DB, now time.Time) map[string]*dueCert {
 		}
 		for _, f := range r.Certs {
 			served := slices.ContainsFunc(f.Places, func(p proto.Place) bool { return p.Kind == "port" })
-			if known[f.Fingerprint] || windowsRDP(f) || !served && replaced(f, r.Certs) {
+			if known[f.Fingerprint] || f.Own || windowsRDP(f) || !served && replaced(f, r.Certs) {
 				continue
 			}
 			x := out[f.Fingerprint]

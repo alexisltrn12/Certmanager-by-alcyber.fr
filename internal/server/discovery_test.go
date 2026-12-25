@@ -156,7 +156,8 @@ func TestScanNetwork(t *testing.T) {
 		io.Copy(c, up)
 	}()
 	addr := web.Listener.Addr().String()
-	rep := scanNetwork(context.Background(), &networkTargets{[]string{addr, "127.0.0.1:3389", "127.0.0.1:1"}, []int{443}})
+	s, _ := newTest(t)
+	rep := s.scanNetwork(context.Background(), &networkTargets{[]string{addr, "127.0.0.1:3389", "127.0.0.1:1"}, []int{443}})
 	if len(rep.Certs) != 1 || len(rep.Certs[0].Places) != 2 || len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], "refusée") {
 		t.Errorf("%+v", rep)
 	}

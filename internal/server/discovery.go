@@ -41,6 +41,7 @@ type foundCert struct {
 	NotBefore   time.Time     `json:"notBefore"`
 	NotAfter    time.Time     `json:"notAfter"`
 	Places      []proto.Place `json:"places"`
+	Own         bool          `json:"own"` // certificat de Certmanager lui-même, renouvelé par le serveur
 }
 
 type discoveryReport struct {
@@ -201,6 +202,15 @@ func describe(der []byte, places []proto.Place) (foundCert, error) {
 	return f, nil
 }
 
+// describe reconnaît aussi les certificats du serveur à leur signature : il en a un par port, refait à chaque démarrage.
+func (s *Server) describe(der []byte, places []proto.Place) (foundCert, error) {
+	f, err := describe(der, places)
+	if err == nil {
+		f.Own = s.tls.signed(der)
+	}
+	return f, err
+}
+
 func (s *Server) agentDiscovery(a *Agent, r *http.Request) (any, error) {
 	var in proto.Discovery
 	if err := readJSON(r, &in); err != nil {
@@ -208,7 +218,7 @@ func (s *Server) agentDiscovery(a *Agent, r *http.Request) (any, error) {
 	}
 	rep := &discoveryReport{At: time.Now().UTC(), Request: in.Request}
 	for _, x := range in.Certs[:min(len(in.Certs), proto.MaxFound)] {
-		if f, err := describe(x.DER, x.Places); err == nil {
+		if f, err := s.describe(x.DER, x.Places); err == nil {
 			rep.Certs = append(rep.Certs, f)
 		}
 	}
@@ -238,7 +248,6 @@ type foundView struct {
 	foundCert
 	CertID   string `json:"certId"`
 	Outdated bool   `json:"outdated"` // ancienne version d'un certificat géré ici
-	Own      bool   `json:"own"`      // certificat de Certmanager lui-même, renouvelé par le serveur
 }
 
 type sourceView struct {
@@ -265,12 +274,6 @@ func (s *Server) discoveryView(db *DB) map[string]any {
 			known[v.Fingerprint] = ref{c.ID, i < len(c.Versions)-1}
 		}
 	}
-	own := ""
-	if s.tls.internal() {
-		if c, err := s.tls.get(nil); err == nil {
-			own = pki.SHA256(c.Leaf)
-		}
-	}
 	view := func(r *discoveryReport) sourceView {
 		out := sourceView{Supported: true, Certs: []foundView{}}
 		if r == nil {
@@ -279,7 +282,7 @@ func (s *Server) discoveryView(db *DB) map[string]any {
 		out.At, out.Notes = &r.At, r.Notes
 		for _, f := range r.Certs {
 			k := known[f.Fingerprint]
-			out.Certs = append(out.Certs, foundView{f, k.id, k.old, f.Fingerprint == own})
+			out.Certs = append(out.Certs, foundView{f, k.id, k.old})
 		}
 		return out
 	}
@@ -443,7 +446,7 @@ func (s *Server) startNetworkScan() {
 		defer s.wg.Done()
 		ctx, cancel := context.WithTimeout(s.ctx, scanTimeout)
 		defer cancel()
-		rep := scanNetwork(ctx, scan)
+		rep := s.scanNetwork(ctx, scan)
 		if s.ctx.Err() == nil { // à l'arrêt du serveur, on garde le résultat précédent
 			if err := s.disco.update(func(d *discoveryData) { d.Network = rep }); err != nil {
 				log.Printf("analyse du réseau non enregistrée : %v", err)
@@ -455,7 +458,7 @@ func (s *Server) startNetworkScan() {
 	}()
 }
 
-func scanNetwork(ctx context.Context, scan *networkTargets) *discoveryReport {
+func (s *Server) scanNetwork(ctx context.Context, scan *networkTargets) *discoveryReport {
 	rep := &discoveryReport{}
 	addrs, err := expand(scan)
 	if err != nil {
@@ -496,7 +499,7 @@ func scanNetwork(ctx context.Context, scan *networkTargets) *discoveryReport {
 			continue
 		}
 		p := proto.Place{Kind: "port", Where: where}
-		f, err := describe(ders[i], []proto.Place{p})
+		f, err := s.describe(ders[i], []proto.Place{p})
 		if err != nil {
 			continue
 		}

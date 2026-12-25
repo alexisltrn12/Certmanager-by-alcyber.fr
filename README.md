@@ -184,6 +184,8 @@ pas le Bureau à distance ni les actions locales du magasin Windows.
 
 L'onglet « SSL Discovery » liste les certificats déjà présents sur vos serveurs, gérés par Certmanager ou non, avec leur
 émetteur, leur expiration et leur emplacement. Rien n'est modifié et aucune clé privée n'est transmise.
+« Géré automatiquement par Certmanager » désigne les certificats que le serveur crée et renouvelle seul, pour son interface
+et pour le port réservé aux agents : vous n'avez rien à faire.
 
 - **Machines avec un agent (1.2.0 ou plus récent)** : l'agent lit les dossiers habituels, les magasins Windows et les
   ports TLS ouverts, au démarrage, deux fois par jour et sur demande.

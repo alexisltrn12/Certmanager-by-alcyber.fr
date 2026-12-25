@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"certmanager/internal/pki"
 	"certmanager/internal/proto"
 )
 
@@ -334,4 +336,50 @@ func TestCappedListener(t *testing.T) {
 	if l.total != 2 {
 		t.Error(l.total)
 	}
+}
+
+// Le serveur a un certificat par port et les refait à chaque démarrage : aucun ne doit passer pour un certificat oublié.
+func TestOwnCertsAreManaged(t *testing.T) {
+	s, c, _ := outsideTest(t)
+	s.cfg.Alerts.WebhookURL, s.cfg.Alerts.Days = "http://127.0.0.1:1", []int{30}
+	s.store.Update(func(d *DB) error {
+		d.Agents["a"] = &Agent{ID: "a", Name: "SRV", Version: "1.27.0", SecretHash: hashToken("s"), LastSeen: time.Now()}
+		return nil
+	})
+	inside, err1 := s.tls.get(nil)
+	outside, err2 := s.tls.outsideCert("agents.exemple.fr")
+	// Même nom d'autorité, mais pas la même clé : le nom ne prouve rien.
+	fake, fakeKey, err3 := pki.NewCA(serverCAName)
+	key, err4 := pki.NewKey("ecdsa")
+	if err := errors.Join(err1, err2, err3, err4); err != nil {
+		t.Fatal(err)
+	}
+	other, err := pki.Sign(fake, fakeKey, key.Public(), []string{"imitation.exemple.fr"}, 90)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := proto.Discovery{Request: 1}
+	for _, der := range [][]byte{inside.Certificate[0], outside.Certificate[0], other.Raw} {
+		in.Certs = append(in.Certs, proto.FoundCert{DER: der, Places: []proto.Place{{Kind: "port", Where: "port 8444"}}})
+	}
+	body, _ := json.Marshal(in)
+	r, w := httptest.NewRequest("POST", "/agent/v1/discovery", bytes.NewReader(body)), httptest.NewRecorder()
+	r.Header.Set("Authorization", "Bearer a.s")
+	if c.h.ServeHTTP(w, r); w.Code != 200 {
+		t.Fatal(w.Code, w.Body)
+	}
+	check := func(when string) {
+		t.Helper()
+		certs := s.discoveryView(s.store.View())["agents"].([]sourceView)[0].Certs
+		if len(certs) != 3 || !certs[0].Own || !certs[1].Own || certs[2].Own {
+			t.Errorf("%s : %+v", when, certs)
+		}
+		if found := s.foundOn(s.store.View(), time.Now()); len(found) != 1 || found[pki.SHA256(other)] == nil {
+			t.Errorf("%s, alertes : %v", when, found)
+		}
+	}
+	check("après l'analyse")
+	s.disco = openDiscovery(s.store.conn)
+	s.tls.use(nil, ServerCAState{}) // les deux certificats seront refaits, comme au démarrage
+	check("après un redémarrage")
 }

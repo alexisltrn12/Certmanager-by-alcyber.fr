@@ -647,7 +647,7 @@ function foundState(c) {
 }
 const foundName = (c) => (c.name === T`Sans nom` ? T`Sans nom` : c.name); // nom donné par le serveur
 const foundOrigin = (c) => (c.selfSigned ? T`Autosigné` : c.issuerCn);
-const foundManaged = (c) => (c.own ? T`propre à Certmanager` : !c.certId ? T`non géré` : c.outdated ? T`ancienne version d'un certificat géré` : T`géré par Certmanager`);
+const foundManaged = (c) => (c.own ? T`géré automatiquement par Certmanager` : !c.certId ? T`non géré` : c.outdated ? T`ancienne version d'un certificat géré` : T`géré par Certmanager`);
 const stores = { My: T`Magasin Windows « Personnel »`, WebHosting: T`Magasin Windows « Hébergement Web »`, "Remote Desktop": T`Magasin Windows « Bureau à distance »` };
 const placeText = (p) => (p.kind === "store" ? stores[p.where] || p.where : p.where) + (p.detail ? ` (${p.detail})` : "");
 
@@ -671,7 +671,7 @@ function foundRows(list) {
     // Un port ouvert en dit plus qu'un fichier : c'est ce que voient les visiteurs.
     const ps = [...c.places].sort((a, b) => (b.kind === "port") - (a.kind === "port"));
     return h("button", { class: "row", onclick: () => dlgFound(c) },
-      h("div", { class: "who" }, tile(stateIcon[cls], cls), h("div", null, h("b", null, foundName(c)), h("small", null, h("span", null, `${foundOrigin(c)}, ${foundManaged(c)}`)))),
+      h("div", { class: "who" }, tile(stateIcon[cls], cls), h("div", null, h("b", null, foundName(c)), h("small", null, h("span", null, c.own ? capital(foundManaged(c)) : `${foundOrigin(c)}, ${foundManaged(c)}`)))),
       h("div", null, h("span", null, placeText(ps[0])), ps.length > 1 && h("small", null, h("span", null, T`et ${plural(ps.length - 1, T`autre emplacement`, T`autres emplacements`)}`))),
       h("span", { class: "when " + cls }, txt, h("small", null, fmtDate(c.notAfter))));
   });

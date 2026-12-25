@@ -559,6 +559,19 @@ func (t *tlsManager) authority() *localCA {
 	return t.ca
 }
 
+// signed dit si l'autorité interne, ou celle qu'elle remplace, a signé ce certificat.
+func (t *tlsManager) signed(der []byte) bool {
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.ca != nil && slices.ContainsFunc(append([]*x509.Certificate{t.ca.cert}, t.extra...), func(ca *x509.Certificate) bool {
+		return c.CheckSignatureFrom(ca) == nil
+	})
+}
+
 func (t *tlsManager) internal() bool { return t.authority() != nil }
 
 // caFingerprint est vide quand un certificat fourni par l'utilisateur est utilisé.

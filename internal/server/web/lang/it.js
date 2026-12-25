@@ -371,7 +371,7 @@ loadCatalog({
   "Expirés ou à moins de 30 jours": "Scaduti o a meno di 30 giorni",
   "Sans nom": "Senza nome",
   "Autosigné": "Autofirmato",
-  "propre à Certmanager": "proprio di Certmanager",
+  "géré automatiquement par Certmanager": "gestito automaticamente da Certmanager",
   "non géré": "non gestito",
   "ancienne version d'un certificat géré": "vecchia versione di un certificato gestito",
   "géré par Certmanager": "gestito da Certmanager",

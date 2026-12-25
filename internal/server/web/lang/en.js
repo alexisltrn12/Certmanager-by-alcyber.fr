@@ -1,5 +1,6 @@
 loadCatalog({
  "ui": {
+  "conteneur {0}": "container {0}",
   "Accès suspendu : l'autorité interne a été remplacée après un vol. Les certificats installés fonctionnent encore, mais ne seront plus renouvelés tant que cette machine n'est pas reliée à nouveau.": "Access suspended: the internal authority was replaced after a theft. The installed certificates still work, but will not be renewed until this machine is linked again.",
   "Autorité interne": "Internal authority",
   "Autorité interne remplacée": "Internal authority replaced",
@@ -812,6 +813,21 @@ loadCatalog({
   "Pour remplacer un serveur perdu, sur la nouvelle machine :": "To replace a lost server, on the new machine:"
  },
  "server": {
+  "Conteneurs Docker non lus : {0}": "Docker containers not read: {0}",
+  "Docker a répondu : {0}": "Docker answered: {0}",
+  "D'autres services web tournent dans des conteneurs que Certmanager ne sait pas gérer (Caddy, Traefik, HAProxy, Podman…) : il n'y touche pas.": "Other web services run in containers that Certmanager cannot manage (Caddy, Traefik, HAProxy, Podman…): it does not touch them.",
+  "Sites du conteneur {0} non lus : {1}": "Sites of container {0} not read: {1}",
+  "ce conteneur est créé par Docker Swarm ou Kubernetes, qui peut le remplacer à tout moment": "this container is created by Docker Swarm or Kubernetes, which can replace it at any time",
+  "l'agent n'a pas le droit d'écrire dans ces dossiers de la machine. Pour l'autoriser, lancez-y : sudo certagent allow {0}": "the agent is not allowed to write to these folders of the machine. To allow it, run there: sudo certagent allow {0}",
+  "l'image {0} écrit elle-même sa configuration : gérez le certificat dans cet outil": "the image {0} writes its own configuration: manage the certificate in that tool",
+  "le certificat est monté fichier par fichier dans le conteneur : montez plutôt son dossier {0}": "the certificate is mounted file by file in the container: mount its folder {0} instead",
+  "le conteneur {0} n'est pas démarré, ou n'existe plus": "container {0} is not running, or no longer exists",
+  "plusieurs {0} tournent dans ce conteneur": "several instances of {0} run in this container",
+  "{0} a été remplacé sur la machine, et le conteneur utilise encore l'ancien : redémarrez le conteneur, puis relancez l'analyse": "{0} was replaced on the machine, and the container still uses the old one: restart the container, then run the scan again",
+  "{0} est recréé à chaque démarrage du conteneur à partir d'un modèle : changez le modèle": "{0} is recreated from a template each time the container starts: change the template",
+  "{0} est à l'intérieur du conteneur et serait perdu avec lui : montez ce fichier depuis la machine": "{0} is inside the container and would be lost with it: mount this file from the machine",
+  "{0} n'est plus visible depuis le conteneur {1}": "{0} is no longer visible from container {1}",
+  "{0} sert aussi au conteneur {1}": "{0} is also used by container {1}",
   "Ancienne autorité interne retirée": "Old internal authority removed",
   "Autorité interne remplacée, tous les serveurs connaissent la nouvelle": "Internal authority replaced, all the servers know the new one",
   "Autorité interne remplacée. Ces serveurs ne connaissent pas encore la nouvelle : {0}": "Internal authority replaced. These servers do not know the new one yet: {0}",

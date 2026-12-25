@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -20,9 +21,14 @@ const (
 )
 
 type confFile struct {
-	path  string // tel que le service l'ouvre
-	real  string // liens symboliques suivis : c'est ce fichier qui est modifié
-	data  []byte
+	path string // tel que le service l'ouvre
+	real string // liens symboliques suivis : c'est ce fichier qui est modifié
+	data []byte
+
+	// Dans un conteneur : chemin une fois les liens suivis, et si ce fichier vient bien de la machine.
+	inner         string
+	onHost, stale bool
+
 	notes string // commentaires, pour reconnaître les outils qui réécrivent la configuration
 }
 
@@ -48,8 +54,10 @@ func (d *directive) one() string {
 }
 
 type webConf struct {
-	kind  string // nginx ou apache
-	root  string // dossier des chemins relatifs
+	kind  string     // nginx ou apache
+	box   *container // nil pour un service installé sur la machine
+	hook  Hook       // dans un conteneur, comment tester et recharger
+	root  string     // dossier des chemins relatifs
 	files []*confFile
 	dirs  map[string]bool // dossiers lus par un motif comme sites-enabled/*
 	tree  []*directive
@@ -66,24 +74,51 @@ func (w *webConf) open(path string) (*confFile, error) {
 	if len(w.files) >= maxConfFiles || w.depth > 20 {
 		return nil, errUnusual
 	}
-	real, err := filepath.EvalSymlinks(path)
-	if err != nil {
-		return nil, fmt.Errorf("fichier de configuration illisible : %w", err)
+	read := readConf
+	if w.box != nil {
+		read = w.box.read
 	}
-	st, err := os.Stat(real)
-	if err == nil && (!st.Mode().IsRegular() || st.Size() > maxConfSize) {
-		return nil, errUnusual
-	}
-	var b []byte
-	if err == nil {
-		b, err = os.ReadFile(real)
+	f, err := read(path)
+	if errors.Is(err, errUnusual) {
+		return nil, err
 	}
 	if err != nil {
 		return nil, fmt.Errorf("fichier de configuration illisible : %w", err)
 	}
-	f := &confFile{path: path, real: real, data: b}
 	w.files = append(w.files, f)
 	return f, nil
+}
+
+func readConf(path string) (*confFile, error) {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(real)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	b, err := readRegular(f)
+	return &confFile{path: path, real: real, data: b}, err
+}
+
+func readRegular(f *os.File) ([]byte, error) {
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !st.Mode().IsRegular() || st.Size() > maxConfSize {
+		return nil, errUnusual
+	}
+	return io.ReadAll(io.LimitReader(f, maxConfSize))
+}
+
+func (w *webConf) stat(p string) (os.FileInfo, error) {
+	if w.box != nil {
+		return w.box.stat(p)
+	}
+	return os.Stat(p)
 }
 
 func (w *webConf) abs(p string) string {
@@ -98,7 +133,11 @@ func (w *webConf) glob(pattern string) ([]string, error) {
 	if !strings.ContainsAny(pattern, "*?[") {
 		return []string{pattern}, nil
 	}
-	list, err := filepath.Glob(pattern)
+	find := filepath.Glob
+	if w.box != nil {
+		find = w.box.glob
+	}
+	list, err := find(pattern)
 	if err != nil {
 		return nil, errUnusual
 	}
@@ -110,8 +149,8 @@ func (w *webConf) glob(pattern string) ([]string, error) {
 
 // ---- Nginx ----
 
-func readNginx(main string) (*webConf, error) {
-	w := &webConf{kind: "nginx", root: filepath.Dir(main), dirs: map[string]bool{}}
+func readNginx(box *container, main string) (*webConf, error) {
+	w := &webConf{kind: "nginx", box: box, root: filepath.Dir(main), dirs: map[string]bool{}}
 	var err error
 	w.tree, err = w.nginxFile(main)
 	return w, err
@@ -228,8 +267,8 @@ func nginxWord(b []byte, i *int) (arg, error) {
 
 // ---- Apache ----
 
-func readApache(root, main string, modules, defines map[string]bool) (*webConf, error) {
-	w := &webConf{kind: "apache", root: root, dirs: map[string]bool{}, modules: modules, defines: defines}
+func readApache(box *container, root, main string, modules, defines map[string]bool) (*webConf, error) {
+	w := &webConf{kind: "apache", box: box, root: root, dirs: map[string]bool{}, modules: modules, defines: defines}
 	var err error
 	w.tree, err = w.apacheFile(main)
 	return w, err
@@ -348,10 +387,10 @@ func (w *webConf) apacheBlock(f *confFile, i *int, section string) ([]*directive
 				return nil, err
 			}
 			for _, p := range list {
-				if _, err := os.Stat(p); err != nil && d.name == "includeoptional" {
+				if _, err := w.stat(p); err != nil && d.name == "includeoptional" {
 					continue
 				}
-				if st, err := os.Stat(p); err == nil && st.IsDir() {
+				if st, err := w.stat(p); err == nil && st.IsDir() {
 					return nil, errUnusual
 				}
 				sub, err := w.apacheFile(p)

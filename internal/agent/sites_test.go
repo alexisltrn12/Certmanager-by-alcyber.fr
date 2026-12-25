@@ -25,7 +25,7 @@ func TestJournal(t *testing.T) {
 		}
 		undo = append(undo, s)
 	}
-	if err := c.writeJournal("inconnu", undo, [][]byte{[]byte("cert"), []byte("nouveau"), []byte("nouveau")}); err != nil {
+	if err := c.writeJournal("inconnu", &siteChange{}, undo, [][]byte{[]byte("cert"), []byte("nouveau"), []byte("nouveau")}); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ := os.Stat(c.journalPath()); st.Mode().Perm() != 0o600 {

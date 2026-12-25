@@ -191,3 +191,60 @@ func TestSites(t *testing.T) {
 		t.Error("certificat perdu avec le retour en arrière")
 	}
 }
+
+// Un hôte et un conteneur peuvent partager le même certificat : chacun reste un site, avec sa propre installation.
+func TestContainerSites(t *testing.T) {
+	s, c := newTest(t)
+	ca, caKey, _ := pki.NewCA("Test")
+	key, _ := pki.NewKey("ecdsa")
+	kp, _ := pki.KeyPEM(key)
+	leaf, _ := pki.Sign(ca, caKey, key.Public(), []string{"a.fr"}, 90)
+	_, out := c.call("POST", "/api/certs/import", map[string]any{"name": "a", "pem": pki.CertPEM(leaf), "key": kp})
+	cert := out["id"].(string)
+	s.store.Update(func(d *DB) error {
+		d.Agents["n"] = &Agent{ID: "n", Name: "web", Version: "1.27.0", SecretHash: hashToken("s"), LastSeen: time.Now()}
+		return nil
+	})
+	site := func(id, box, crt string) proto.Site {
+		return proto.Site{ID: id, Kind: "nginx", Container: box, Names: []string{"a.fr"}, DER: leaf.Raw, Cert: "/le/a.crt", Key: "/le/a.key", NewCert: crt + ".crt", NewKey: crt + ".key"}
+	}
+	send := func(path string, in, out any) {
+		b, _ := json.Marshal(in)
+		r := httptest.NewRequest("POST", path, bytes.NewReader(b))
+		r.Header.Set("Authorization", "Bearer n.s")
+		w := httptest.NewRecorder()
+		if c.h.ServeHTTP(w, r); w.Code != 200 {
+			t.Fatal(w.Body)
+		}
+		if out != nil {
+			json.Unmarshal(w.Body.Bytes(), out)
+		}
+	}
+	send("/agent/v1/discovery", proto.Discovery{Request: 1, Sites: []proto.Site{site("h", "", "/ssl/a"), site("c1", "web1", "/le/b"), site("c2", "web2", "/le/c"), site("c3", "web3", "/le/c")}}, nil)
+	for i, id := range []string{"c1", "h", "c2"} {
+		if n := s.manageable(s.store.View(), "n"); n != 4-i {
+			t.Errorf("%d sites proposés avant %s", n, id)
+		}
+		if code, out := c.call("POST", "/api/sites/manage", map[string]any{"agentId": "n", "siteId": id, "certId": cert}); code != 200 {
+			t.Fatal(id, out)
+		}
+	}
+	for _, id := range []string{"c1", "c3"} { // déjà géré, puis mêmes fichiers que c2
+		if code, _ := c.call("POST", "/api/sites/manage", map[string]any{"agentId": "n", "siteId": id, "certId": cert}); code == 200 {
+			t.Errorf("%s accepté", id)
+		}
+	}
+	for version, want := range map[string]int{"1.26.0": 1, "1.27.0": 3} {
+		var r proto.SyncResponse
+		send("/agent/v1/sync", proto.SyncRequest{Version: version}, &r)
+		boxes := 0
+		for _, d := range r.Deployments {
+			if d.Params["container"] != "" {
+				boxes++
+			}
+		}
+		if len(r.Deployments) != want || boxes != want-1 {
+			t.Errorf("%s : %d installations, dont %d en conteneur", version, len(r.Deployments), boxes)
+		}
+	}
+}

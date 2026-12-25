@@ -1,5 +1,6 @@
 loadCatalog({
  "ui": {
+  "conteneur {0}": "Container {0}",
   "Accès suspendu : l'autorité interne a été remplacée après un vol. Les certificats installés fonctionnent encore, mais ne seront plus renouvelés tant que cette machine n'est pas reliée à nouveau.": "Zugang gesperrt: Die interne Zertifizierungsstelle wurde nach einem Diebstahl ersetzt. Die installierten Zertifikate funktionieren weiter, werden aber erst wieder erneuert, wenn dieser Rechner neu verbunden ist.",
   "Autorité interne": "Interne Zertifizierungsstelle",
   "Autorité interne remplacée": "Interne Zertifizierungsstelle ersetzt",
@@ -812,6 +813,21 @@ loadCatalog({
   "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Um einen verlorenen Server zu ersetzen, auf dem neuen Rechner:"
  },
  "server": {
+  "Conteneurs Docker non lus : {0}": "Docker-Container nicht gelesen: {0}",
+  "Docker a répondu : {0}": "Docker hat geantwortet: {0}",
+  "D'autres services web tournent dans des conteneurs que Certmanager ne sait pas gérer (Caddy, Traefik, HAProxy, Podman…) : il n'y touche pas.": "Weitere Webdienste laufen in Containern, die Certmanager nicht verwalten kann (Caddy, Traefik, HAProxy, Podman…): Er rührt sie nicht an.",
+  "Sites du conteneur {0} non lus : {1}": "Websites des Containers {0} nicht gelesen: {1}",
+  "ce conteneur est créé par Docker Swarm ou Kubernetes, qui peut le remplacer à tout moment": "dieser Container wird von Docker Swarm oder Kubernetes erstellt und kann jederzeit ersetzt werden",
+  "l'agent n'a pas le droit d'écrire dans ces dossiers de la machine. Pour l'autoriser, lancez-y : sudo certagent allow {0}": "der Agent darf in diese Ordner der Maschine nicht schreiben. Um es zu erlauben, führen Sie dort aus: sudo certagent allow {0}",
+  "l'image {0} écrit elle-même sa configuration : gérez le certificat dans cet outil": "das Image {0} schreibt seine Konfiguration selbst: Verwalten Sie das Zertifikat in diesem Werkzeug",
+  "le certificat est monté fichier par fichier dans le conteneur : montez plutôt son dossier {0}": "das Zertifikat ist Datei für Datei in den Container eingebunden: Binden Sie stattdessen seinen Ordner {0} ein",
+  "le conteneur {0} n'est pas démarré, ou n'existe plus": "der Container {0} läuft nicht oder existiert nicht mehr",
+  "plusieurs {0} tournent dans ce conteneur": "mehrere Instanzen von {0} laufen in diesem Container",
+  "{0} a été remplacé sur la machine, et le conteneur utilise encore l'ancien : redémarrez le conteneur, puis relancez l'analyse": "{0} wurde auf der Maschine ersetzt, und der Container nutzt noch die alte Datei: Starten Sie den Container neu und dann die Analyse erneut",
+  "{0} est recréé à chaque démarrage du conteneur à partir d'un modèle : changez le modèle": "{0} wird bei jedem Start des Containers aus einer Vorlage neu erstellt: Ändern Sie die Vorlage",
+  "{0} est à l'intérieur du conteneur et serait perdu avec lui : montez ce fichier depuis la machine": "{0} liegt im Container und ginge mit ihm verloren: Binden Sie diese Datei von der Maschine ein",
+  "{0} n'est plus visible depuis le conteneur {1}": "{0} ist im Container {1} nicht mehr sichtbar",
+  "{0} sert aussi au conteneur {1}": "{0} wird auch vom Container {1} verwendet",
   "Ancienne autorité interne retirée": "Alte interne Zertifizierungsstelle entfernt",
   "Autorité interne remplacée, tous les serveurs connaissent la nouvelle": "Interne Zertifizierungsstelle ersetzt, alle Server kennen die neue",
   "Autorité interne remplacée. Ces serveurs ne connaissent pas encore la nouvelle : {0}": "Interne Zertifizierungsstelle ersetzt. Diese Server kennen die neue noch nicht: {0}",

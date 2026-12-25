@@ -26,10 +26,29 @@ type process struct {
 	comm, cmd string
 	exe       string
 	started   time.Time
-	outside   bool // dans un conteneur
+	outside   bool   // dans un conteneur
+	container string // son identifiant, chez Docker
+}
+
+var containerID = regexp.MustCompile(`[0-9a-f]{64}`)
+
+// containerOf lit l'identifiant du conteneur dans le nom du groupe de contrôle ; avec --pid=host, rien d'autre ne le distingue.
+func containerOf(dir string) string {
+	b, _ := os.ReadFile(dir + "/cgroup")
+	return cgroupContainer(string(b))
+}
+
+func cgroupContainer(text string) (id string) {
+	for line := range strings.Lines(text) {
+		if all := containerID.FindAllString(line, -1); len(all) > 0 {
+			id = all[len(all)-1]
+		}
+	}
+	return
 }
 
 func processes() (out []process) {
+	self := containerOf("/proc/self")
 	mine, _ := os.Readlink("/proc/self/ns/pid")
 	boot := bootTime()
 	dirs, _ := filepath.Glob("/proc/[0-9]*")
@@ -57,7 +76,8 @@ func processes() (out []process) {
 		p.cmd = strings.TrimSpace(strings.ReplaceAll(string(cmd), "\x00", " "))
 		p.exe, _ = os.Readlink(dir + "/exe")
 		ns, err := os.Readlink(dir + "/ns/pid")
-		p.outside = err == nil && ns != mine
+		p.container = containerOf(dir)
+		p.outside = err == nil && ns != mine || p.container != self
 		out = append(out, p)
 	}
 	return
@@ -75,11 +95,21 @@ func bootTime() time.Time {
 
 var webNames = map[string][]string{"nginx": {"nginx"}, "apache": {"apache2", "httpd"}}
 
-// master trouve le processus principal du service installé sur cette machine.
+// within ne garde que les processus de la machine elle-même, ou ceux d'un conteneur.
+func within(ps []process, id string) (out []process) {
+	for _, p := range ps {
+		if id == "" && !p.outside || id != "" && p.outside && p.container == id {
+			out = append(out, p)
+		}
+	}
+	return
+}
+
+// master trouve le processus principal du service parmi ceux de la machine ou d'un conteneur.
 func master(ps []process, kind string) (process, error) {
 	var found []process
 	for _, p := range ps {
-		if p.outside || !slices.Contains(webNames[kind], p.comm) {
+		if !slices.Contains(webNames[kind], p.comm) {
 			continue
 		}
 		if kind == "nginx" && !strings.HasPrefix(p.cmd, "nginx: master process") {
@@ -96,6 +126,9 @@ func master(ps []process, kind string) (process, error) {
 		return process{}, fmt.Errorf("%s n'est pas démarré", label)
 	case 1:
 		return found[0], nil
+	}
+	if found[0].outside {
+		return process{}, fmt.Errorf("plusieurs %s tournent dans ce conteneur", label)
 	}
 	return process{}, fmt.Errorf("plusieurs %s tournent sur cette machine", label)
 }
@@ -125,27 +158,46 @@ var optionC = regexp.MustCompile(`\s-[cf]\s*(\S+)`)
 
 // readWeb lit la configuration en service. Avec strict, elle doit aussi être celle qui est chargée : sinon,
 // recharger activerait des changements que quelqu'un d'autre n'a pas terminés.
-func (c *Config) readWeb(ctx context.Context, kind string, strict bool) (*webConf, error) {
+func (c *Config) readWeb(ctx context.Context, kind string, strict bool, box *container) (*webConf, error) {
 	if kind != "nginx" && kind != "apache" {
 		return nil, fmt.Errorf("type %q inconnu", kind)
 	}
-	bin := webBin(kind)
-	if bin == "" {
-		return nil, fmt.Errorf("%s introuvable sur ce serveur", kindLabel(kind))
+	all, id := processes(), ""
+	if box != nil {
+		id = box.id
 	}
-	ps := processes()
+	ps := within(all, id)
 	m, err := master(ps, kind)
 	if err != nil {
 		return nil, err
+	}
+	var cmd []string // le programme du service, avec ses options
+	var hook Hook
+	if box != nil {
+		if hook, err = containerHook(box, kind); err != nil {
+			return nil, err
+		}
+		cmd = hook.Test[:len(hook.Test)-1]
+	} else if bin := webBin(kind); bin != "" {
+		cmd = []string{bin}
+	} else {
+		return nil, fmt.Errorf("%s introuvable sur ce serveur", kindLabel(kind))
+	}
+	full := func(more ...string) (string, error) {
+		argv := slices.Concat(cmd, more)
+		if box == nil {
+			return runFull(ctx, argv)
+		}
+		return runOut(ctx, argv)
 	}
 	var w *webConf
 	var seen []string // fichiers lus par le service lui-même
 	var loaded time.Time
 	if kind == "nginx" {
-		if real, _ := filepath.EvalSymlinks(bin); strings.TrimSuffix(m.exe, " (deleted)") != real {
+		if real, _ := filepath.EvalSymlinks(cmd[0]); box == nil && strings.TrimSuffix(m.exe, " (deleted)") != real {
 			return nil, errors.New("le Nginx en service n'est pas celui du système")
 		}
-		out, err := runFull(ctx, []string{bin, "-T"})
+		out, err := full("-T")
 		if err != nil {
 			return nil, fmt.Errorf("Nginx refuse sa configuration actuelle : %w", err)
 		}
@@ -161,7 +213,7 @@ func (c *Config) readWeb(ctx context.Context, kind string, strict bool) (*webCon
 		if o := optionC.FindStringSubmatch(args); o != nil && filepath.Clean(o[1]) != filepath.Clean(seen[0]) || strings.Contains(args, " -p ") {
 			return nil, errUnusual
 		}
-		if w, err = readNginx(seen[0]); err != nil {
+		if w, err = readNginx(box, seen[0]); err != nil {
 			return nil, err
 		}
 		for _, p := range ps { // les processus de travail sont remplacés à chaque rechargement
@@ -170,7 +222,7 @@ func (c *Config) readWeb(ctx context.Context, kind string, strict bool) (*webCon
 			}
 		}
 	} else {
-		out, err := runFull(ctx, []string{bin, "-t", "-D", "DUMP_INCLUDES", "-D", "DUMP_RUN_CFG", "-D", "DUMP_MODULES"})
+		out, err := full("-t", "-D", "DUMP_INCLUDES", "-D", "DUMP_RUN_CFG", "-D", "DUMP_MODULES")
 		if err != nil {
 			return nil, fmt.Errorf("Apache refuse sa configuration actuelle : %w", err)
 		}
@@ -202,13 +254,14 @@ func (c *Config) readWeb(ctx context.Context, kind string, strict bool) (*webCon
 		if o := optionC.FindStringSubmatch(m.cmd + " "); o != nil && filepath.Clean(o[1]) != filepath.Clean(main) {
 			return nil, errUnusual
 		}
-		if w, err = readApache(root, main, modules, defines); err != nil {
+		if w, err = readApache(box, root, main, modules, defines); err != nil {
 			return nil, err
 		}
-		if st, err := os.Stat(pid); err == nil { // réécrit à chaque rechargement
+		if st, err := w.stat(pid); err == nil { // réécrit à chaque rechargement
 			loaded = st.ModTime()
 		}
 	}
+	w.hook = hook
 	// Notre lecture doit retrouver exactement les fichiers que le service annonce.
 	if !slices.Equal(fileSet(seen), fileSet(w.paths())) {
 		return nil, errUnusual
@@ -222,7 +275,7 @@ func (c *Config) readWeb(ctx context.Context, kind string, strict bool) (*webCon
 	if p := w.changedSince(loaded.Add(2 * time.Second)); p != "" { // précision des horloges
 		return nil, fmt.Errorf("%s a été modifié depuis le dernier rechargement de %s. Rechargez-le d'abord vous-même, pour que Certmanager n'active que le nouveau certificat", p, kindLabel(kind))
 	}
-	if slices.ContainsFunc(ps, func(p process) bool { return !p.outside && p.comm == "certbot" }) {
+	if slices.ContainsFunc(all, func(p process) bool { return (!p.outside || box != nil) && p.comm == "certbot" }) {
 		return nil, errors.New("Certbot est en train de travailler sur cette machine : réessayez dans quelques minutes")
 	}
 	return w, nil
@@ -245,15 +298,20 @@ func fileSet(list []string) []string {
 }
 
 func (w *webConf) changedSince(t time.Time) string {
-	paths := []string{}
+	paths, lstat := []string{}, os.Lstat
+	if w.box != nil {
+		lstat = w.box.lstat
+	}
 	for _, f := range w.files {
-		paths = append(paths, f.path, f.real)
+		if paths = append(paths, f.path, f.real); w.box != nil {
+			paths[len(paths)-1] = f.inner
+		}
 	}
 	for d := range w.dirs {
 		paths = append(paths, d)
 	}
 	for _, p := range paths {
-		st, err := os.Lstat(p)
+		st, err := lstat(p)
 		if err != nil {
 			continue
 		}
@@ -268,15 +326,16 @@ func (w *webConf) changedSince(t time.Time) string {
 // ---- Analyse ----
 
 func (c *Config) webSites(ctx context.Context) (out []proto.Site, notes []string) {
-	ps := processes()
+	all := processes()
+	ps := within(all, "")
 	for _, kind := range []string{"nginx", "apache"} {
 		if webBin(kind) == "" {
 			continue
 		}
-		if _, err := master(ps, kind); err != nil && !slices.ContainsFunc(ps, func(p process) bool { return !p.outside && slices.Contains(webNames[kind], p.comm) }) {
+		if _, err := master(ps, kind); err != nil && !slices.ContainsFunc(ps, func(p process) bool { return slices.Contains(webNames[kind], p.comm) }) {
 			continue // installé mais arrêté : rien à signaler
 		}
-		w, err := c.readWeb(ctx, kind, false)
+		w, err := c.readWeb(ctx, kind, false, nil)
 		if err != nil {
 			notes = append(notes, fmt.Sprintf("Sites de %s non lus : %v", kindLabel(kind), err))
 			continue
@@ -288,16 +347,34 @@ func (c *Config) webSites(ctx context.Context) (out []proto.Site, notes []string
 			out = append(out, s.Site)
 		}
 	}
-	if slices.ContainsFunc(ps, func(p process) bool {
-		return p.comm == "docker-proxy" || p.outside && slices.Contains([]string{"nginx", "apache2", "httpd", "caddy", "traefik", "haproxy"}, p.comm)
+	boxes, other, err := containers(ctx, all)
+	if err != nil {
+		notes = append(notes, fmt.Sprintf("Conteneurs Docker non lus : %v", err))
+	}
+	for _, b := range boxes {
+		defer b.close()
+		w, err := c.readWeb(ctx, b.kind, false, b)
+		if err != nil {
+			notes = append(notes, fmt.Sprintf("Sites du conteneur %s non lus : %v", b.name, err))
+			continue
+		}
+		for _, s := range c.sites(ctx, w) {
+			if len(out) == proto.MaxSites {
+				break
+			}
+			out = append(out, s.Site)
+		}
+	}
+	if other || slices.ContainsFunc(all, func(p process) bool {
+		return p.outside && slices.Contains([]string{"caddy", "traefik", "haproxy"}, p.comm)
 	}) {
-		notes = append(notes, "Des services tournent aussi dans des conteneurs (Docker…) : Certmanager n'y touche pas.")
+		notes = append(notes, "D'autres services web tournent dans des conteneurs que Certmanager ne sait pas gérer (Caddy, Traefik, HAProxy, Podman…) : il n'y touche pas.")
 	}
 	return
 }
 
 // certbotUse liste les certificats de Certbot et les fichiers qui les désignent encore.
-func certbotUse(ctx context.Context) (out []proto.Certbot) {
+func certbotUse(ctx context.Context, sites []proto.Site) (out []proto.Certbot) {
 	confs, _ := filepath.Glob("/etc/letsencrypt/renewal/*.conf")
 	if len(confs) == 0 {
 		return nil
@@ -330,6 +407,11 @@ func certbotUse(ctx context.Context) (out []proto.Certbot) {
 		for path, t := range text {
 			if strings.Contains(t, "/etc/letsencrypt/live/"+x.Name+"/") || strings.Contains(t, "/etc/letsencrypt/archive/"+x.Name+"/") {
 				x.UsedBy = append(x.UsedBy, path)
+			}
+		}
+		for _, s := range sites { // la configuration d'un conteneur est souvent hors de /etc
+			if s.Container != "" && strings.HasPrefix(s.Cert, "/etc/letsencrypt/live/"+x.Name+"/") {
+				x.UsedBy = append(x.UsedBy, "Docker : "+s.Container)
 			}
 		}
 		// Une action après renouvellement copie souvent le certificat ailleurs.

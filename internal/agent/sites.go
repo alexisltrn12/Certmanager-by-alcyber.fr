@@ -42,8 +42,25 @@ type site struct {
 	probes []probe
 }
 
-func (s *site) paths() map[string]string {
-	return map[string]string{s.cert: s.NewCert, s.key: s.NewKey, s.chain: s.NewChain}
+// newPaths donne les nouveaux chemins à écrire dans la configuration, tels que le service les voit.
+func (w *webConf) newPaths(s *site) map[string]string {
+	return map[string]string{s.cert: w.seen(s.NewCert), s.key: w.seen(s.NewKey), s.chain: w.seen(s.NewChain)}
+}
+
+// seen traduit un chemin de la machine en chemin vu par le service.
+func (w *webConf) seen(p string) string {
+	if w.box == nil {
+		return p
+	}
+	return w.box.inside(p)
+}
+
+// onHost traduit un chemin de la configuration en chemin de la machine.
+func (w *webConf) onHost(p string) string {
+	if w.box == nil || p == "" {
+		return p
+	}
+	return w.box.onHost(p)
 }
 
 // loadPair relit un certificat et sa clé sur le disque.
@@ -111,12 +128,26 @@ func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
 // describe complète un groupe : certificat actuel, noms, fichiers proposés et lignes à changer.
 func (c *Config) describe(ctx context.Context, w *webConf, g *group) *site {
 	s := &site{group: g, Site: proto.Site{Kind: w.kind, Names: []string{}, Listen: g.listen, Cert: g.cert, Key: g.key, Chain: g.chain}}
+	if w.box != nil {
+		s.Container, s.Listen = w.box.name, w.box.reach(g.listen)
+		for _, p := range []*string{&s.Cert, &s.Key, &s.Chain} {
+			if h := w.box.onHost(*p); *p != "" && h == "" {
+				g.fail("%s est à l'intérieur du conteneur et serait perdu avec lui : montez ce fichier depuis la machine", *p)
+				*p = w.box.label(*p)
+			} else if *p != "" {
+				*p = h
+			}
+		}
+		if err := w.box.refusal(); err != nil {
+			g.problem = err
+		}
+	}
 	defer func() {
 		if g.problem != nil {
 			s.Problem, s.ID = g.problem.Error(), ""
 		}
 	}()
-	m, err := loadPair(g.cert, g.key, g.chain)
+	m, err := loadPair(s.Cert, s.Key, s.Chain)
 	if err != nil {
 		s.Names = g.names
 		g.fail("certificat ou clé illisible : %w", err)
@@ -143,7 +174,7 @@ func (c *Config) describe(ctx context.Context, w *webConf, g *group) *site {
 	} else {
 		s.Names = names
 	}
-	s.probes = probeAll(ctx, g.listen, s.Names)
+	s.probes = probeAll(ctx, s.Listen, s.Names)
 	want, alive := pki.SHA256(m.Leaf), 0
 	for _, p := range s.probes {
 		switch p.got {
@@ -157,18 +188,23 @@ func (c *Config) describe(ctx context.Context, w *webConf, g *group) *site {
 	if alive == 0 {
 		g.fail("%w", errSilent)
 	}
-	for _, e := range g.edits {
-		if _, err := c.checkPath(e.d.file.real); err != nil {
-			g.fail("%w", err)
+	dir := filepath.Join(w.root, "ssl")
+	if w.box == nil {
+		for _, e := range g.edits {
+			if _, err := c.checkPath(e.d.file.real); err != nil {
+				g.fail("%w", err)
+			}
 		}
+	} else if dir, err = c.checkContainer(w.box, g); err != nil {
+		g.fail("%w", err)
 	}
 	name := "site"
 	if len(s.Names) > 0 {
 		name = s.Names[0]
 	}
-	base, ok := freeFiles(filepath.Join(w.root, "ssl"), name)
+	base, ok := freeFiles(dir, name)
 	if !ok {
-		g.fail("trop de fichiers portent déjà ce nom dans %s", filepath.Join(w.root, "ssl"))
+		g.fail("trop de fichiers portent déjà ce nom dans %s", dir)
 	}
 	if g.problem != nil {
 		return s
@@ -177,16 +213,62 @@ func (c *Config) describe(ctx context.Context, w *webConf, g *group) *site {
 	if g.chain != "" {
 		s.NewChain = base + ".chain.crt"
 	}
-	files, after := change(g.edits, s.paths())
+	to := w.newPaths(s)
+	for _, e := range g.edits {
+		if !safePath.MatchString(to[e.path]) || !safePath.MatchString(s.NewCert) {
+			g.fail("le chemin du certificat contient des caractères inhabituels")
+			return s
+		}
+	}
+	files, after := change(g.edits, to)
 	h := sha256.New()
 	for _, f := range files {
 		s.Edits = append(s.Edits, diff(f, after[f])...)
 		fmt.Fprintf(h, "%s\x00%x\x00", f.real, sha256.Sum256(f.data))
 	}
-	b, _ := json.Marshal([]any{s.Site.Kind, s.Site.Names, s.Site.Listen, s.Site.Cert, s.Site.Key, s.Site.Chain, s.NewCert, s.NewKey, s.NewChain, s.Edits, want})
+	if s.Container != "" {
+		fmt.Fprintf(h, "%s\x00", s.Container)
+	}
+	b, _ := json.Marshal([]any{s.Site.Kind, s.Site.Names, g.listen, s.Site.Cert, s.Site.Key, s.Site.Chain, s.NewCert, s.NewKey, s.NewChain, s.Edits, want})
 	h.Write(b)
 	s.ID = hex.EncodeToString(h.Sum(nil))[:32]
 	return s
+}
+
+// checkContainer choisit le dossier du nouveau certificat, et vérifie que tout peut être écrit sur la machine.
+func (c *Config) checkContainer(b *container, g *group) (string, error) {
+	if err := b.checkEdits(g.edits); err != nil {
+		return "", err
+	}
+	dir, err := b.certDir(g.cert)
+	if err != nil {
+		return "", err
+	}
+	var closed []string
+	need := func(d string) {
+		if _, err := c.checkPath(filepath.Join(d, "x")); err != nil {
+			closed = add(closed, shellQuote(d))
+		}
+	}
+	for _, e := range g.edits {
+		need(filepath.Dir(e.d.file.real))
+	}
+	if exists(dir) {
+		need(dir)
+	} else {
+		need(filepath.Dir(dir))
+	}
+	if len(closed) > 0 {
+		return "", fmt.Errorf("l'agent n'a pas le droit d'écrire dans ces dossiers de la machine. Pour l'autoriser, lancez-y : sudo certagent allow %s", strings.Join(closed, " "))
+	}
+	return dir, nil
+}
+
+func shellQuote(p string) string {
+	if safePath.MatchString(p) {
+		return p
+	}
+	return "'" + strings.ReplaceAll(p, "'", `'\''`) + "'"
 }
 
 // diff donne les lignes changées. Seuls des chemins sans retour à la ligne changent : les numéros restent les mêmes.
@@ -320,7 +402,12 @@ type siteChange struct {
 	reads  map[string][]byte // contenu lu, à retrouver intact juste avant d'écrire
 	probes []probe
 	old    string // empreinte servie avant
-	mkdir  string // dossier créé pour les certificats
+
+	mkdir   string // dossier créé pour les certificats
+	mkdirIn *mount
+
+	box  *container // service en conteneur
+	hook Hook
 }
 
 var errSilent = errors.New("ce site ne répond pas en TLS depuis cette machine : le résultat ne pourrait pas être vérifié")
@@ -354,20 +441,35 @@ func trusted(m *pki.Material) bool {
 }
 
 // prepareSite relit la configuration et prépare le changement. Rien n'est encore modifié.
-func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Material) (*siteChange, error) {
+func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Material) (_ *siteChange, err error) {
 	p := d.Params
 	first, undo := firstTime(p), p["undo"] != ""
-	w, err := c.readWeb(ctx, d.Kind, first || undo)
+	var box *container
+	if p["container"] != "" {
+		if box, err = findContainer(ctx, d.Kind, p["container"]); err != nil {
+			return nil, err
+		}
+		defer func() {
+			if err != nil {
+				box.close()
+			}
+		}()
+	}
+	w, err := c.readWeb(ctx, d.Kind, first || undo, box)
 	if err != nil {
 		if first || undo {
 			return nil, err
 		}
 		// Un renouvellement ne doit pas dépendre d'une configuration devenue difficile à lire.
+		if box != nil {
+			hook, err := containerHook(box, d.Kind)
+			return &siteChange{box: box, hook: hook}, err
+		}
 		return &siteChange{}, nil
 	}
 	find := func(cert string) *site {
 		for _, g := range w.groups() {
-			if g.cert == cert && len(g.listen) > 0 {
+			if cert != "" && w.onHost(g.cert) == cert && len(g.listen) > 0 {
 				return c.describe(ctx, w, g)
 			}
 		}
@@ -379,9 +481,9 @@ func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Mat
 			return nil, errors.New("la configuration n'utilise plus ce certificat : si c'est voulu, retirez ce déploiement")
 		}
 		if s.DER == nil { // fichier abîmé : le renouvellement va le réparer
-			s.probes = probeAll(ctx, s.listen, s.names)
+			s.probes = probeAll(ctx, s.Listen, s.names)
 		}
-		out := &siteChange{}
+		out := &siteChange{box: box, hook: w.hook}
 		out.watch(s, m, true)
 		if len(out.probes) == 0 {
 			return nil, errSilent
@@ -395,8 +497,13 @@ func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Mat
 		if s = find(p["cert_path"]); s == nil {
 			return nil, errors.New("la configuration n'utilise plus ce certificat : si c'est voulu, retirez ce déploiement")
 		}
-		to = map[string]string{p["cert_path"]: p["old_cert"], p["key_path"]: p["old_key"], p["chain_path"]: p["old_chain"]}
+		to = map[string]string{}
 		for _, e := range s.edits {
+			for _, k := range []string{"cert", "key", "chain"} {
+				if p[k+"_path"] != "" && w.onHost(e.path) == p[k+"_path"] {
+					to[e.path] = w.seen(p["old_"+k])
+				}
+			}
 			if !safePath.MatchString(to[e.path]) {
 				return nil, errors.New("la configuration a été modifiée depuis l'installation : le retour doit se faire à la main")
 			}
@@ -405,7 +512,7 @@ func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Mat
 		if s = find(p["old_cert"]); s == nil {
 			return nil, errors.New("ce site n'est plus dans la configuration : relancez l'analyse")
 		}
-		to = s.paths()
+		to = w.newPaths(s)
 	}
 	if s.problem != nil {
 		return nil, s.problem
@@ -418,14 +525,14 @@ func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Mat
 		if err := pki.Covers(m.Leaf, s.Names); err != nil {
 			return nil, err
 		}
-		if old, err := loadPair(s.cert, s.key, s.chain); err == nil && trusted(old) && !trusted(m) {
+		if old, err := loadPair(s.Cert, s.Key, s.Chain); err == nil && trusted(old) && !trusted(m) {
 			return nil, errors.New("le certificat actuel est reconnu par cette machine, et le nouveau ne le serait pas : vérifiez sa source")
 		}
 	}
 	if now := time.Now(); now.Before(m.Leaf.NotBefore) || now.After(m.Leaf.NotAfter) {
 		return nil, errors.New("ce certificat n'est pas valable aujourd'hui")
 	}
-	out := &siteChange{edits: map[string][]byte{}, reads: map[string][]byte{}}
+	out := &siteChange{edits: map[string][]byte{}, reads: map[string][]byte{}, box: box, hook: w.hook}
 	files, after := change(s.edits, to)
 	for _, f := range files {
 		out.edits[f.real], out.reads[f.real] = after[f], f.data
@@ -437,10 +544,14 @@ func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Mat
 		if _, err := c.checkPath(dir); err != nil {
 			return nil, err
 		}
-		if err := os.Mkdir(dir, 0o755); err != nil {
+		if box != nil {
+			if out.mkdirIn, err = box.mountFor(dir); err != nil {
+				return nil, err
+			}
+		}
+		if err := out.mkdirIn.mkdir(dir); err != nil {
 			return nil, err
 		}
-		os.Chmod(dir, 0o755) // le service tourne avec un umask strict
 		out.mkdir = dir
 	}
 	return out, nil
@@ -473,10 +584,26 @@ func (c *Config) undoSite(ctx context.Context, d proto.Deployment) (string, erro
 	if err != nil {
 		return "", err
 	}
-	for _, k := range []string{"key_path", "cert_path", "chain_path"} {
-		if f, err := c.checkPath(p[k]); p[k] != "" && err == nil {
-			os.Remove(f)
+	var box *container
+	if p["container"] != "" {
+		if box, err = findContainer(ctx, d.Kind, p["container"]); err != nil {
+			return msg, nil // les fichiers restent : ils ne gênent pas
 		}
+		defer box.close()
+	}
+	for _, k := range []string{"key_path", "cert_path", "chain_path"} {
+		f, err := c.checkPath(p[k])
+		if p[k] == "" || err != nil {
+			continue
+		}
+		var in *mount
+		if box != nil {
+			if in, err = box.mountFor(p[k]); err != nil {
+				continue
+			}
+			f = p[k]
+		}
+		in.remove(f)
 	}
 	return msg, nil
 }
@@ -489,6 +616,9 @@ func (c *Config) undoSite(ctx context.Context, d proto.Deployment) (string, erro
 type journal struct {
 	Kind  string        `json:"kind"`
 	Files []journalFile `json:"files"`
+
+	Container string `json:"container,omitempty"`
+	Hook      *Hook  `json:"hook,omitempty"` // dans un conteneur
 }
 
 type journalFile struct {
@@ -497,17 +627,34 @@ type journalFile struct {
 	Mode   os.FileMode `json:"mode"`
 	Data   []byte      `json:"data"`
 	New    []byte      `json:"new"` // empreinte du contenu écrit
+
+	In   *mount `json:"in,omitempty"`
+	Full []byte `json:"full,omitempty"` // contenu voulu d'un fichier monté seul : lui peut rester à moitié écrit
 }
 
 func (c *Config) journalPath() string { return filepath.Join(c.dir, "changement.json") }
 
-func (c *Config) writeJournal(kind string, undo []saved, data [][]byte) error {
+func (c *Config) writeJournal(kind string, site *siteChange, undo []saved, data [][]byte) error {
 	j := journal{Kind: kind}
+	if site.box != nil {
+		j.Container, j.Hook = site.box.name, &site.hook
+	}
 	for i, s := range undo {
 		sum := sha256.Sum256(data[i])
-		j.Files = append(j.Files, journalFile{Path: s.path, Exists: s.exists, Mode: s.mode, Data: s.data, New: sum[:]})
+		f := journalFile{Path: s.path, Exists: s.exists, Mode: s.mode, Data: s.data, New: sum[:], In: s.in}
+		if s.in != nil && s.in.File {
+			f.Full = data[i]
+		}
+		j.Files = append(j.Files, f)
 	}
 	return saveJSON(c.journalPath(), j)
+}
+
+var errStopped = errors.New("conteneur arrêté")
+
+// partial : un fichier monté seul est écrit sur place, et un arrêt brutal peut le laisser incomplet.
+func (s saved) partial(want []byte) bool {
+	return s.in != nil && s.in.File && len(s.data) < len(want) && bytes.HasPrefix(want, s.data)
 }
 
 func (c *Config) recoverSite(ctx context.Context) error {
@@ -524,25 +671,35 @@ func (c *Config) recoverSite(ctx context.Context) error {
 	}
 	var errs []error
 	for _, f := range j.Files {
-		cur, err := snapshot(f.Path)
+		cur, err := f.In.snapshot(f.Path)
 		sum := sha256.Sum256(cur.data)
 		switch {
 		case err != nil:
 			errs = append(errs, err)
-		case !cur.exists && !f.Exists, cur.exists && !bytes.Equal(sum[:], f.New): // pas encore écrit, ou modifié depuis par quelqu'un
+		case !cur.exists && !f.Exists, cur.exists && !bytes.Equal(sum[:], f.New) && !cur.partial(f.Full): // pas encore écrit, ou modifié depuis par quelqu'un
 		case !f.Exists:
-			errs = append(errs, os.Remove(f.Path))
+			errs = append(errs, f.In.remove(f.Path))
 		default:
-			errs = append(errs, replaceFile(f.Path, f.Data, f.Mode, cur.own))
+			errs = append(errs, f.In.replace(f.Path, f.Data, f.Mode, cur.own))
 		}
 	}
-	hook, err := builtinHook(j.Kind)
+	var hook Hook
+	if j.Container != "" && j.Hook != nil {
+		hook = *j.Hook
+		if !containerRunning(ctx, j.Container) { // il lira les fichiers remis en démarrant
+			hook, err = Hook{}, errStopped
+		}
+	} else {
+		hook, err = builtinHook(j.Kind)
+	}
 	if err == nil {
 		if _, err = run(ctx, hook.Test); err == nil {
 			_, err = run(ctx, hook.Reload)
 		}
 	}
-	errs = append(errs, err)
+	if !errors.Is(err, errStopped) {
+		errs = append(errs, err)
+	}
 	time.Sleep(3 * time.Second) // les anciens processus s'arrêtent avant que la configuration soit relue
 	if errs = append(errs, os.Remove(c.journalPath())); errors.Join(errs...) != nil {
 		return errors.Join(errs...)

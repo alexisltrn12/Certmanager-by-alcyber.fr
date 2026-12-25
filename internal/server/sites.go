@@ -25,6 +25,9 @@ type foundSite struct {
 // canManage dit si l'agent sait changer la configuration d'un site (1.18.0).
 func canManage(version string) bool { return atLeast(version, 1, 18) }
 
+// canDocker dit si l'agent sait le faire dans un conteneur (1.27.0).
+func canDocker(version string) bool { return atLeast(version, 1, 27) }
+
 func clipAll(list []string, n, size int) []string {
 	out := []string{}
 	for _, x := range list[:min(len(list), n)] {
@@ -40,7 +43,7 @@ func (rep *discoveryReport) addSites(in *proto.Discovery) {
 		if x.Kind != "nginx" && x.Kind != "apache" {
 			continue
 		}
-		f := foundSite{Site: proto.Site{ID: clip(x.ID, 64), Kind: x.Kind, Problem: clip(x.Problem, 1000), Names: clipAll(x.Names, 100, 253), Extra: clipAll(x.Extra, 100, 253),
+		f := foundSite{Site: proto.Site{ID: clip(x.ID, 64), Kind: x.Kind, Container: clip(x.Container, 200), Problem: clip(x.Problem, 1000), Names: clipAll(x.Names, 100, 253), Extra: clipAll(x.Extra, 100, 253),
 			Listen: clipAll(x.Listen, 20, 100), KeyType: clip(x.KeyType, 10), Cert: clip(x.Cert, 400), Key: clip(x.Key, 400), Chain: clip(x.Chain, 400),
 			NewCert: clip(x.NewCert, 400), NewKey: clip(x.NewKey, 400), NewChain: clip(x.NewChain, 400)}}
 		for _, e := range x.Edits[:min(len(x.Edits), 100)] {
@@ -71,7 +74,7 @@ type siteView struct {
 // siteDeploy cherche l'installation liée à ce site : elle écrit le fichier qu'il utilise, ou va le remplacer.
 func siteDeploy(db *DB, agent string, x foundSite) *Deployment {
 	for _, d := range db.Deployments {
-		if d.AgentID == agent && x.Cert != "" && (d.Params["cert_path"] != "" && path.Clean(d.Params["cert_path"]) == x.Cert || d.Params["old_cert"] == x.Cert) {
+		if d.AgentID == agent && x.Cert != "" && d.Params["container"] == x.Container && (d.Params["cert_path"] != "" && path.Clean(d.Params["cert_path"]) == x.Cert || d.Params["old_cert"] == x.Cert) {
 			return d
 		}
 	}
@@ -201,6 +204,9 @@ func (s *Server) siteManage(_ http.ResponseWriter, r *http.Request) (any, error)
 	if x.Chain != "" {
 		p["chain_path"], p["old_chain"] = x.NewChain, x.Chain
 	}
+	if x.Container != "" {
+		p["container"] = x.Container
+	}
 	dep := &Deployment{ID: newID(), CertID: in.CertID, AgentID: a.ID, Kind: x.Kind, Params: p, Generation: 1, Status: "pending", UpdatedAt: time.Now().UTC()}
 	name := ""
 	err := s.store.Update(func(d *DB) error {
@@ -214,7 +220,9 @@ func (s *Server) siteManage(_ http.ResponseWriter, r *http.Request) (any, error)
 			}
 		}
 		for id, o := range d.Deployments {
-			if o.AgentID != a.ID || o.Params["cert_path"] != x.Cert && o.Params["old_cert"] != x.Cert && o.Params["cert_path"] != x.NewCert {
+			// Deux conteneurs peuvent se servir du même certificat : ce sont deux sites.
+			same := o.Params["container"] == x.Container && (o.Params["cert_path"] == x.Cert || o.Params["old_cert"] == x.Cert)
+			if o.AgentID != a.ID || !same && o.Params["cert_path"] != x.NewCert {
 				continue
 			}
 			if o.Params["site_id"] == "" || o.AppliedID != "" || o.Status != "failed" {

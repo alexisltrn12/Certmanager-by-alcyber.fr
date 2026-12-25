@@ -19,6 +19,7 @@ const usage = `Usage : certagent <commande>
   enroll      relie cette machine au serveur central (code donné par l'interface)
   relink      relie à nouveau cette machine, après le remplacement de l'autorité du serveur
   move        change l'adresse par laquelle cette machine joint son serveur, après l'avoir essayée
+  allow       autorise l'agent à écrire dans d'autres dossiers : certagent allow /opt/web/certs
   install     installe et démarre le service système
   run         exécute l'agent ; --once pour un seul passage
   uninstall   retire le service
@@ -42,7 +43,7 @@ func main() {
 	once := fs.Bool("once", false, "un seul passage")
 	fs.Parse(os.Args[2:])
 
-	err := run(cmd, *dir, *srv, *token, *name, *fp, *force, *once)
+	err := run(cmd, *dir, *srv, *token, *name, *fp, *force, *once, fs.Args())
 	if errors.Is(err, agent.ErrRestart) {
 		log.Print(agent.ErrRestart)
 		return
@@ -52,7 +53,7 @@ func main() {
 	}
 }
 
-func run(cmd, dir, srv, token, name, fp string, force, once bool) error {
+func run(cmd, dir, srv, token, name, fp string, force, once bool, args []string) error {
 	dir, err := filepath.Abs(dir)
 	if err != nil {
 		return err
@@ -75,6 +76,11 @@ func run(cmd, dir, srv, token, name, fp string, force, once bool) error {
 			return errors.New("--server est obligatoire")
 		}
 		return svc.Offline(func() error { return agent.Move(dir, srv) })
+	case "allow":
+		if len(args) == 0 {
+			return errors.New("indiquez au moins un dossier")
+		}
+		return svc.Offline(func() error { return agent.Allow(dir, args) })
 	case "install":
 		if _, err := agent.Load(dir); err != nil {
 			return err

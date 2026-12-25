@@ -27,9 +27,12 @@ type rig struct {
 
 func docker(t *testing.T, args ...string) string {
 	t.Helper()
-	b, err := exec.Command("docker", args...).CombinedOutput()
+	var msg bytes.Buffer // à part : le téléchargement d'une image s'y affiche
+	cmd := exec.Command("docker", args...)
+	cmd.Stderr = &msg
+	b, err := cmd.Output()
 	if err != nil {
-		t.Fatalf("docker %s : %v %s", strings.Join(args, " "), err, b)
+		t.Fatalf("docker %s : %v %s", strings.Join(args, " "), err, msg.Bytes())
 	}
 	return strings.TrimSpace(string(b))
 }

@@ -235,7 +235,7 @@ func (s *Server) eventBy(r *http.Request, level, format string, a ...any) {
 		log.Printf("journal : %v", err)
 	}
 	if level == "error" {
-		s.queue(topicOf(format), alert{msg, mailAlert})
+		s.queue(eventAlert(format, a))
 	}
 }
 
@@ -243,13 +243,13 @@ func (s *Server) eventBy(r *http.Request, level, format string, a ...any) {
 func (s *Server) success(r *http.Request, format string, a ...any) {
 	s.eventBy(r, "info", format, a...)
 	if s.mailOn() {
-		s.queue(topicOf(format), alert{fmt.Sprintf(format, a...), mailSuccess})
+		s.queue(eventAlert(format, a))
 	}
 }
 
 // queue prépare un envoi, sauf si ce sujet n'est pas demandé.
-func (s *Server) queue(topic string, a alert) {
-	if s.cfg.Trial || !s.wants(topic) {
+func (s *Server) queue(a alert) {
+	if s.cfg.Trial || !s.wants(a.topic) {
 		return
 	}
 	select {
@@ -280,7 +280,7 @@ func (s *Server) alertsConfigured() bool {
 func (s *Server) notify(n alert) error {
 	a := s.cfg.Alerts
 	var errs []error
-	if a.WebhookURL != "" && n.kind != mailSuccess {
+	if a.WebhookURL != "" && !goodNews(n.topic) {
 		b, _ := json.Marshal(map[string]string{"text": "Certificats : " + n.msg})
 		cli := &http.Client{Timeout: 15 * time.Second}
 		resp, err := cli.Post(a.WebhookURL, "application/json", bytes.NewReader(b))
@@ -295,7 +295,7 @@ func (s *Server) notify(n alert) error {
 	}
 	m, pass, err := s.mailConf()
 	if err == nil && m != nil {
-		err = s.sendMail(m, pass, s.store.View().MailTexts, n.kind, n.msg)
+		err = s.sendMail(m, pass, s.store.View().MailTexts, n)
 	}
 	if err != nil {
 		errs = append(errs, fmt.Errorf("e-mail : %w", err))

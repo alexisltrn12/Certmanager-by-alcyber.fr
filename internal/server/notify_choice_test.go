@@ -14,7 +14,7 @@ func TestNotifyChoice(t *testing.T) {
 	s.cfg.Alerts.WebhookURL = "http://127.0.0.1:1"
 	sent := func(topic string) bool {
 		t.Helper()
-		s.queue(topic, alert{"x", mailAlert})
+		s.queue(alert{topic: topic, msg: "x"})
 		select {
 		case <-s.notifyCh:
 			return true
@@ -88,9 +88,25 @@ func TestTopics(t *testing.T) {
 	for _, k := range eventKinds {
 		codes[k.code] = true
 	}
-	for code, topic := range topicCodes {
-		if _, ok := defaultTopics[topic]; !ok || !codes[code] {
-			t.Errorf("%s → %s : code ou sujet inconnu", code, topic)
+	for code, x := range topicCodes {
+		if _, ok := defaultTopics[x.topic]; !ok || !codes[code] {
+			t.Errorf("%s → %s : code ou sujet inconnu", code, x.topic)
+		}
+		for _, m := range x.marks {
+			if m != "" && !slices.Contains(mailTemplates[x.topic].marks, m) {
+				t.Errorf("%s : repère %s non proposé", code, m)
+			}
+		}
+	}
+	for topic := range defaultTopics {
+		x, ok := mailTemplates[topic]
+		if !ok || x.subject == "" || x.sample == "" {
+			t.Errorf("%s : modèle d'e-mail manquant", topic)
+		}
+		for _, m := range x.marks {
+			if sampleValues[m] == "" {
+				t.Errorf("%s : pas d'exemple pour %s", topic, m)
+			}
 		}
 	}
 	if found < 3 {

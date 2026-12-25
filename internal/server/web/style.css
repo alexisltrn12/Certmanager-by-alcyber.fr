@@ -227,6 +227,7 @@ form, .stack { display: grid; gap: 1.1rem; grid-template-columns: minmax(0, 1fr)
 .stack:empty { display: none; }
 label, .field { display: grid; gap: .35rem; font-weight: 600; }
 label small { font-weight: 400; color: var(--muted); font-size: .9rem; }
+.topic { display: flex; align-items: center; justify-content: space-between; gap: .6rem; }
 label.check { grid-template-columns: auto 1fr; gap: .6rem; align-items: center; }
 input:not([type=checkbox], [type=radio]), select, textarea { width: 100%; font-weight: 400; background: var(--well); border: 1px solid var(--edge); border-radius: var(--r-s); padding: .55rem .8rem; min-height: 2.75rem; }
 input:not([type=checkbox], [type=radio]):focus-visible, select:focus-visible, textarea:focus-visible { outline-offset: 0; border-color: var(--action); }

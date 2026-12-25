@@ -58,7 +58,7 @@ func TestFoundAlerts(t *testing.T) {
 		s.checkFound(s.store.View(), at)
 		select {
 		case a := <-s.notifyCh:
-			if a.kind != mailFound || len(s.notifyCh) > 0 {
+			if a.topic != aboutFound || len(s.notifyCh) > 0 {
 				t.Fatalf("un seul message attendu : %+v", a)
 			}
 			return a.msg
@@ -143,9 +143,9 @@ func TestMailTexts(t *testing.T) {
 		t.Errorf("%q %q %q", from, subject, body)
 	}
 	in := func(subject, body string) map[string]any {
-		return map[string]any{"texts": map[string]any{"alert": map[string]any{"subject": subject, "body": body}, "success": defaultTexts["success"]}}
+		return map[string]any{"texts": map[string]any{aboutRenew: map[string]any{"subject": subject, "body": body}, aboutRenewed: mailTemplates[aboutRenewed].text()}}
 	}
-	for _, x := range []map[string]any{in("a\nb", ""), in("", "sans repère")} {
+	for _, x := range []map[string]any{in("a\nb", ""), in("", "sans repère"), in("", "{message} {serveur}"), in("{jours}", "")} {
 		if code, _ := c.call("POST", "/api/mail/texts", x); code != 400 || len(s.store.View().MailTexts.Texts) > 0 {
 			t.Errorf("texte accepté : %v", x)
 		}
@@ -164,7 +164,7 @@ func TestMailTexts(t *testing.T) {
 		t.Errorf("e-mail de test au nom de %q", from)
 	}
 	mine := in("[Été] {message}", "Bonjour,\r\n{message}\n.\nVoir {lien}")
-	mine["sample"] = "alert"
+	mine["sample"] = aboutRenew
 	if code, out := c.call("POST", "/api/mail/texts", mine); code != 200 || len(s.store.View().MailTexts.Texts) > 0 {
 		t.Fatal("l'exemple ne doit rien enregistrer", out)
 	}
@@ -179,17 +179,17 @@ func TestMailTexts(t *testing.T) {
 		t.Errorf("%d textes gardés : ceux d'origine ne doivent pas être copiés", n)
 	}
 	// Un repère venu d'un message n'est pas remplacé, et un retour à la ligne n'ajoute pas d'en-tête.
-	if err := s.notify(alert{"Échec\r\nBcc: x@y.fr {lien}", mailAlert}); err != nil {
+	if err := s.notify(alert{topic: aboutRenew, msg: "Échec\r\nBcc: x@y.fr {lien}"}); err != nil {
 		t.Fatal(err)
 	}
 	if from, subject, body := read(); from != "Certmanager ALCYBER.FR" || subject != "[Été] Échec Bcc: x@y.fr {lien}" ||
 		body != "Bonjour,\nÉchec\nBcc: x@y.fr {lien}\n.\nVoir https://certs.exemple.fr:8443\n" {
 		t.Errorf("%q %q %q", from, subject, body)
 	}
-	if err := s.notify(alert{"ok", mailSuccess}); err != nil {
+	if err := s.notify(alert{topic: aboutRenewed, msg: "ok"}); err != nil {
 		t.Fatal(err)
 	}
-	if from, subject, _ := read(); from != "Certmanager ALCYBER.FR" || subject != "Certificat à jour" {
+	if from, subject, _ := read(); from != "Certmanager ALCYBER.FR" || subject != "Certificat renouvelé" {
 		t.Errorf("%q %q", from, subject)
 	}
 	// Le nom réglé en 1.13.0 s'affiche dans la fenêtre SMTP ; changer de nom garde les textes, et l'effacer le retire.
@@ -203,5 +203,49 @@ func TestMailTexts(t *testing.T) {
 	}
 	if from, _, _ := read(); from != "" || len(s.store.View().MailTexts.Texts) != 1 {
 		t.Errorf("nom gardé (%q) ou textes perdus", from)
+	}
+}
+
+func TestMailTemplates(t *testing.T) {
+	now := time.Date(2030, 1, 2, 3, 4, 0, 0, time.UTC)
+	texts := &MailTexts{Texts: map[string]MailText{
+		"alert":      {"Mon alerte", "Vu : {message}"},
+		"success":    {"Bonne nouvelle", ""},
+		aboutExpiry:  {"{certificat} : plus que {jours} jours", "{certificat} expire le {expiration}."},
+		aboutInstall: {"", "{certificat} sur {serveur} : {raison}"},
+	}}
+	for _, x := range []struct {
+		format  string
+		a       []any
+		subject string
+		body    string
+	}{
+		// Textes communs d'avant la 1.32 : gardés par les sujets qui n'ont pas encore le leur.
+		{"Le serveur %s ne répond plus depuis plus d'une heure", []any{"SRV"}, "Mon alerte", "Vu : Le serveur SRV ne répond plus depuis plus d'une heure"},
+		{"%s installé sur %s", []any{"a.fr", "SRV"}, "Bonne nouvelle", "a.fr installé sur SRV\n\nL"},
+		{"Le certificat %s expire le %s (%d jours restants)", []any{"a.fr", "09/01/2030", 7}, "a.fr : plus que 7 jours", "a.fr expire le 09/01/2030."},
+		// Une valeur manque : le texte d'origine, et lui seul, remplace la partie concernée.
+		{"Le certificat %s a expiré le %s", []any{"a.fr", "01/01/2030"}, "Certificat bientôt expiré", "a.fr expire le 01/01/2030."},
+		{"Le site %s de %s n'a pas pu revenir à son ancien certificat : %s", []any{"web", "SRV", "x"}, "Mon alerte", "Le site web de SRV n'a pas pu revenir à son ancien certificat : x\n\nL"},
+		// Une valeur qui contient un repère reste telle quelle.
+		{"Échec de l'installation de %s sur %s : %s", []any{"a.fr", "SRV", "{lien}"}, "Mon alerte", "a.fr sur SRV : {lien}"},
+	} {
+		if subject, body := texts.render(eventAlert(x.format, x.a), "L", now); subject != x.subject || body != x.body {
+			t.Errorf("%s : %q %q", x.format, subject, body)
+		}
+	}
+	// Enregistrer un seul modèle ne touche pas aux autres, et le texte d'origine peut remplacer un ancien texte commun.
+	got, err := readMailTexts(texts, map[string]MailText{aboutRenew: mailTemplates[aboutRenew].text()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for topic := range mailTemplates {
+		want := texts.of(topic)
+		if topic == aboutRenew {
+			want = mailTemplates[aboutRenew].text()
+		}
+		if got.of(topic) != want {
+			t.Errorf("%s : %q au lieu de %q", topic, got.of(topic), want)
+		}
 	}
 }

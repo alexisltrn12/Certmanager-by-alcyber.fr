@@ -44,11 +44,6 @@ const (
 	mailLabel  = "smtp"
 )
 
-type alert struct {
-	msg  string
-	kind string // sorte d'e-mail ; les bonnes nouvelles ne partent que par e-mail, et si elles sont demandées
-}
-
 // mailConf renvoie le réglage en vigueur et son mot de passe, ou nil.
 func (s *Server) mailConf() (*MailSettings, string, error) {
 	if m := s.store.View().Mail; m != nil {
@@ -167,7 +162,7 @@ func parseTo(to string) ([]*mail.Address, error) {
 	return mail.ParseAddressList(to)
 }
 
-func (s *Server) sendMail(m *MailSettings, pass string, texts *MailTexts, kind, msg string) error {
+func (s *Server) sendMail(m *MailSettings, pass string, texts *MailTexts, n alert) error {
 	from, err := mail.ParseAddress(m.From)
 	if err != nil {
 		return bad("adresse de l'expéditeur invalide")
@@ -175,7 +170,7 @@ func (s *Server) sendMail(m *MailSettings, pass string, texts *MailTexts, kind, 
 	if texts != nil && texts.FromName != "" {
 		from.Name = texts.FromName
 	}
-	subject, text := texts.render(kind, msg, s.interfaceURL(), time.Now())
+	subject, text := texts.render(n, s.interfaceURL(), time.Now())
 	to, err := parseTo(m.To)
 	if err != nil {
 		return bad("adresse de destinataire invalide")
@@ -355,7 +350,7 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 		}
 		m.PassEnc = s.store.Seal(pass, mailLabel)
 	}
-	if err := s.sendMail(m, pass, &texts, mailTest, testMessage); err != nil {
+	if err := s.sendMail(m, pass, &texts, alert{topic: mailTest, msg: testMessage}); err != nil {
 		return nil, bad("Rien n'a été enregistré, l'e-mail de test a échoué : %v", err)
 	}
 	if err := s.store.Update(func(d *DB) error {

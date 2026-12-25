@@ -1190,7 +1190,7 @@ func (s *Server) alertTest(http.ResponseWriter, *http.Request) (any, error) {
 	if !s.alertsConfigured() {
 		return nil, bad("aucune alerte n'est configurée")
 	}
-	return nil, s.notify(alert{"Ceci est une alerte de test.", mailTest})
+	return nil, s.notify(alert{topic: mailTest, msg: "Ceci est une alerte de test."})
 }
 
 // ---- API des agents ----

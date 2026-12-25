@@ -160,8 +160,9 @@ func (s *Server) checkFound(db *DB, now time.Time) {
 	for _, f := range due {
 		names = append(names, f.Name)
 	}
-	s.event("warn", "Certificats non gérés expirés ou bientôt expirés : %s", clip(strings.Join(names, ", "), 500))
-	s.queue(aboutFound, alert{foundText(due), mailFound})
+	list := clip(strings.Join(names, ", "), 500)
+	s.event("warn", "Certificats non gérés expirés ou bientôt expirés : %s", list)
+	s.queue(alert{aboutFound, foundText(due), map[string]string{"certificat": list}})
 }
 
 func foundText(due []*dueCert) string {

@@ -343,9 +343,11 @@ jamais les bonnes nouvelles. Un sujet décoché reste noté dans le journal.
 Le nom de l'expéditeur, par exemple « Certmanager EXEMPLE.FR », se règle à côté de son adresse. Certaines messageries
 imposent le leur.
 
-« Personnaliser les e-mails » change l'objet et le texte de chaque sorte d'e-mail. `{message}` est remplacé par ce qui s'est passé, `{lien}` par l'adresse de Certmanager et
-`{date}` par l'heure d'envoi. « Recevoir un exemple » montre le résultat avant d'enregistrer. Les e-mails sont en texte
-simple.
+« Modèles des e-mails » change l'objet et le texte de chaque notification. Les repères sont remplacés à l'envoi :
+`{message}` par ce qui s'est passé, `{lien}` par l'adresse de Certmanager, `{date}` par l'heure d'envoi, et selon la notification
+`{certificat}`, `{serveur}`, `{raison}`, `{expiration}`, `{jours}`… La fenêtre propose ceux qui existent et montre un aperçu.
+Si un repère n'a pas de valeur pour une alerte, l'objet ou le texte d'origine est envoyé à la place. « Recevoir un exemple »
+envoie le résultat avant d'enregistrer. Les e-mails sont en texte simple, et le webhook ne suit pas ces modèles.
 
 Un réglage fait dans l'interface remplace celui de `alerts` dans `server.json`, sauf `webhook_url`, qui reste actif.
 
@@ -861,7 +863,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Serveur dans Docker | environnement de test seulement (x86-64) |
 | Reprise des données de la 1.7 dans la base | environnement de test seulement, sous Linux |
 | Alertes par e-mail | environnement de test seulement (STARTTLS, TLS) |
-| Alertes sur les certificats non gérés, e-mails personnalisés, choix des notifications | environnement de test seulement |
+| Alertes sur les certificats non gérés, modèles des e-mails, choix des notifications | environnement de test seulement |
 | Active Directory | environnement de test seulement (contrôleur de domaine Samba, LDAPS) |
 | SSL Discovery sous Linux et sur le réseau | environnement de test seulement (Nginx) |
 | SSL Discovery sous Windows | pas encore testé sur une vraie machine |

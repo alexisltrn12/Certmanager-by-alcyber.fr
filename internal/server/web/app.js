@@ -999,7 +999,8 @@ function dlgNotify() {
   const d = openDialog(T`Choisir les notifications`, form([
     h("p", { class: "muted" }, T`Cochez ce qui doit vous être envoyé. Tout reste noté dans le Journal.`),
     notifyTopics.map(([title, list]) => h("div", { class: "stack section" }, h("h3", null, title),
-      list.map(([k, t]) => h("label", { class: "check" }, h("input", { type: "checkbox", name: k, checked: S.notify[k] }), t)))),
+      list.map(([k, t]) => h("div", { class: "topic" }, h("label", { class: "check" }, h("input", { type: "checkbox", name: k, checked: S.notify[k] }), t),
+        S.mailTexts && h("button", { class: "btn plain", type: "button", "aria-label": T`Modèle : ${t}`, onclick: () => dlgMailTexts(k) }, T`Modèle`))))),
     h("div", { class: "section" }, field(T`Rappels avant l'expiration, en jours`, "days", { required: true, value: S.alertDays.join(", ") }, T`Un envoi à chaque rappel. Pour en recevoir moins, gardez par exemple 14, 3.`)),
   ], T`Enregistrer`, async (f) => {
     const days = f.get("days").split(/[\s,;]+/).filter(Boolean).map(Number);
@@ -1009,34 +1010,59 @@ function dlgNotify() {
   }));
 }
 
-function dlgMailTexts() {
-  const M = S.mailTexts, texts = structuredClone(M.texts);
-  const kinds = [["alert", T`Échec, expiration proche ou serveur muet`], ["found", T`Certificat non géré bientôt expiré`], ["success", T`Certificat renouvelé ou installé`], ["test", T`E-mail de test`]];
-  let kind = kinds[0][0];
-  const which = select(T`E-mail à modifier`, "kind", kinds, { onchange: (e) => { keep(); kind = e.target.value; show(); } });
-  const subject = field(T`Objet`, "subject", { required: true, maxlength: 200 });
-  const body = area(T`Texte`, "body", { required: true, maxlength: 5000, rows: 9, spellcheck: "true" }, T`{message} : ce qui s'est passé, à garder dans le texte. {lien} : adresse de Certmanager. {date} : date et heure d'envoi.`);
+const mailMarks = {
+  message: T`ce qui s'est passé`, lien: T`adresse de Certmanager`, date: T`date et heure d'envoi`, certificat: T`nom du certificat`, serveur: T`nom du serveur`,
+  raison: T`cause de l'échec`, essai: T`prochain essai`, expiration: T`date d'expiration`, jours: T`jours restants`, adresse: T`adresse IP`,
+  ancienne_adresse: T`adresse précédente`, machine: T`machine bloquée`, version: T`version concernée`,
+};
+function dlgMailTexts(kind) {
+  const all = S.mailTexts, edited = {};
+  const which = h("label", null, T`Notification`, h("select", { name: "kind", onchange: (e) => { kind = e.target.value; show(); } },
+    [...notifyTopics, [T`Réglages`, [["test", T`E-mail de test`]]]].map(([title, list]) => h("optgroup", { label: title }, list.map(([k, t]) => h("option", { value: k }, t))))));
+  const subject = field(T`Objet`, "subject", { required: true, maxlength: 200, oninput: () => keep() });
+  const body = area(T`Texte`, "body", { required: true, maxlength: 5000, rows: 7, spellcheck: "true", oninput: () => keep() });
   const [si, bi] = [subject.querySelector("input"), body.querySelector("textarea")];
-  const keep = () => { texts[kind] = { subject: si.value, body: bi.value }; };
-  const show = () => { si.value = texts[kind].subject; bi.value = texts[kind].body; };
-  show();
-  const sent = h("p", { role: "status" });
+  let last = bi;
+  for (const i of [si, bi]) i.addEventListener("focus", () => { last = i; });
+  const off = h("p", { class: "muted" }), marks = h("div", { class: "chips" }), seen = h("pre", null), sent = h("p", { role: "status" });
+  const fill = (text) => {
+    const x = all[kind], v = { ...x.values, message: T`Exemple :` + " " + x.sample, lien: location.origin, date: new Date().toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }).replace(" ", " à ") };
+    return text.replace(/\{(\w+)\}/g, (m, k) => v[k] ?? m);
+  };
+  const preview = () => { seen.replaceChildren(h("b", null, fill(si.value)), "\n\n" + fill(bi.value)); };
+  const keep = () => { edited[kind] = { subject: si.value, body: bi.value }; preview(); };
+  const put = ({ subject, body }) => { si.value = subject; bi.value = body; };
+  const show = () => {
+    put(edited[kind] || all[kind]);
+    off.hidden = S.notify[kind] !== false;
+    sent.textContent = "";
+    marks.replaceChildren(...["message", ...all[kind].marks, "lien", "date"].map((k) => h("button", { class: "chip", type: "button", onclick: () => {
+      last.setRangeText(`{${k}}`, last.selectionStart, last.selectionEnd, "end"); last.focus(); keep();
+    } }, `{${k}}`, h("small", null, mailMarks[k]))));
+    preview();
+  };
+  off.textContent = T`Cette notification est décochée : elle n'est pas envoyée pour le moment.`;
   const sample = h("button", { class: "btn", type: "button", onclick: async () => {
-    keep(); sample.disabled = true; sent.textContent = "";
-    try { await api("POST", "/api/mail/texts", { texts, sample: kind }); sent.textContent = T`Exemple envoyé à ${S.mail.to}. Rien n'est encore enregistré.`; }
+    sample.disabled = true; sent.textContent = "";
+    try { await api("POST", "/api/mail/texts", { texts: { [kind]: { subject: si.value, body: bi.value } }, sample: kind }); sent.textContent = T`Exemple envoyé à ${S.mail.to}. Rien n'est encore enregistré.`; }
     catch (x) { sent.textContent = x.message; }
     sample.disabled = false;
   } }, T`Recevoir un exemple`);
   const el = form([
-    which, subject, body,
-    h("div", { class: "actions" }, sample, h("button", { class: "btn", type: "button", onclick: () => { texts[kind] = { ...M.defaults[kind] }; show(); } }, T`Remettre le texte d'origine`)),
+    which, off, subject, body,
+    h("div", { class: "stack", role: "group", "aria-label": T`Repères` }, marks,
+      h("small", null, T`Cliquez sur un repère pour l'ajouter. S'il n'a pas de valeur pour une alerte, le texte d'origine est envoyé à la place.`)),
+    h("div", { class: "stack section" }, h("h3", null, T`Aperçu`), seen),
+    h("div", { class: "actions" }, sample, h("button", { class: "btn", type: "button", onclick: () => { put(all[kind].default); keep(); } }, T`Remettre le texte d'origine`)),
     sent,
   ], T`Enregistrer`, async () => {
-    keep();
-    await api("POST", "/api/mail/texts", { texts });
-    await refresh(); d.close(); toast(T`E-mails personnalisés`);
+    await api("POST", "/api/mail/texts", { texts: edited });
+    await refresh(); d.close(); toast(T`Modèles enregistrés`);
   });
-  const d = openDialog(T`Personnaliser les e-mails`, el);
+  kind ||= notifyTopics[0][1][0][0];
+  which.querySelector("select").value = kind;
+  show();
+  const d = openDialog(T`Modèles des e-mails`, el);
 }
 
 function dlgLDAP() {
@@ -1479,7 +1505,7 @@ function pageSettings() {
         h("div", { class: "actions" },
           h("button", { class: S.mail ? "btn" : "btn main", onclick: dlgMail }, S.mail ? T`Modifier` : T`Configurer l'e-mail (SMTP)`),
           S.alerts && h("button", { class: "btn", onclick: dlgNotify }, T`Choisir les notifications`),
-          S.mailTexts && h("button", { class: "btn", onclick: dlgMailTexts }, T`Personnaliser les e-mails`),
+          S.mailTexts && h("button", { class: "btn", onclick: () => dlgMailTexts() }, T`Modèles des e-mails`),
           S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast(T`Alerte de test envoyée`); } catch (x) { toast(x.message); } } }, T`Envoyer une alerte de test`),
           S.mail && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'e-mail`, T`Vous ne recevrez plus de notification par e-mail. Le réglage et son mot de passe seront effacés.`, T`Désactiver`, async () => { await api("DELETE", "/api/mail"); toast(T`E-mail désactivé`); await refresh(); }) }, T`Désactiver`))),
       card("log", T`Envoi du journal vers un SIEM`, "", !!S.siem, siemSection()),

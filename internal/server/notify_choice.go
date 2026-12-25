@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"maps"
 	"net/http"
 	"slices"
@@ -29,20 +30,55 @@ var defaultTopics = map[string]bool{
 	aboutBackup: true, aboutUpdate: true, aboutSystem: true, aboutRenewed: false, aboutInstalled: false, aboutUpdated: false,
 }
 
+// goodNews : ces sujets ne signalent aucun problème.
+func goodNews(topic string) bool {
+	on, ok := defaultTopics[topic]
+	return ok && !on
+}
+
+type topicEvent struct {
+	topic string
+	marks []string // repères des modèles d'e-mail, dans l'ordre des valeurs du message ; "" pour en passer une
+}
+
 // topicCodes range les événements du journal, par code, dans un sujet. Les autres erreurs vont dans aboutSystem.
-var topicCodes = map[string]string{
-	"cert.issue_failed": aboutRenew, "deploy.failed": aboutInstall, "site.undo_failed": aboutInstall,
-	"cert.expired": aboutExpiry, "cert.expiring": aboutExpiry, "agent.offline": aboutOffline,
-	"backup.failed": aboutBackup, "backup.unreadable_keys": aboutBackup,
-	"agent.update_failed": aboutUpdate, "server.update_failed": aboutUpdate,
-	"cert.new_version": aboutRenewed, "deploy.installed": aboutInstalled, "server.updated": aboutUpdated,
+var topicCodes = map[string]topicEvent{
+	"cert.issue_failed":      {aboutRenew, []string{"certificat", "raison", "essai"}},
+	"deploy.failed":          {aboutInstall, []string{"certificat", "serveur", "raison"}},
+	"site.undo_failed":       {aboutInstall, []string{"", "serveur", "raison"}},
+	"cert.expired":           {aboutExpiry, []string{"certificat", "expiration"}},
+	"cert.expiring":          {aboutExpiry, []string{"certificat", "expiration", "jours"}},
+	"agent.offline":          {aboutOffline, []string{"serveur"}},
+	"backup.failed":          {aboutBackup, []string{"", "raison"}},
+	"backup.unreadable_keys": {aboutBackup, nil},
+	"agent.update_failed":    {aboutUpdate, []string{"serveur", "raison"}},
+	"server.update_failed":   {aboutUpdate, []string{"version", "raison"}},
+	"cert.new_version":       {aboutRenewed, []string{"certificat", "expiration"}},
+	"deploy.installed":       {aboutInstalled, []string{"certificat", "serveur"}},
+	"server.updated":         {aboutUpdated, []string{"version"}},
 }
 
 func topicOf(format string) string {
-	if t := topicCodes[eventKinds[format].code]; t != "" {
-		return t
+	if t := topicCodes[eventKinds[format].code]; t.topic != "" {
+		return t.topic
 	}
 	return aboutSystem
+}
+
+// alert est une notification à envoyer. values remplit les repères des modèles d'e-mail.
+type alert struct {
+	topic, msg string
+	values     map[string]string
+}
+
+func eventAlert(format string, a []any) alert {
+	n := alert{topicOf(format), fmt.Sprintf(format, a...), map[string]string{}}
+	for i, m := range topicCodes[eventKinds[format].code].marks {
+		if m != "" && i < len(a) {
+			n.values[m] = fmt.Sprint(a[i])
+		}
+	}
+	return n
 }
 
 // NotifySettings est le choix fait dans l'interface. Un sujet absent, ajouté depuis, suit defaultTopics.

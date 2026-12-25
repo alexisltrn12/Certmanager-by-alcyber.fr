@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	_ "time/tzdata" // l'image Docker n'a pas de fuseaux horaires : sans eux, TZ est ignoré et le serveur vit en UTC
 
 	"certmanager/internal/proto"
 	"certmanager/internal/server"

@@ -30,7 +30,10 @@ jobs:
         run: |
           sed -i 's#image: ghcr.io/.*#image: certmanager:test#' compose.yaml
           echo CERTMANAGER_HOSTNAMES=localhost > .env
+          before=$(TZ=Europe/Paris date '+%Y/%m/%d %H:')
           docker compose up -d --wait --wait-timeout 90 || { docker compose logs; exit 1; }
+          # Le journal doit être à l'heure de TZ (Paris par défaut), comme l'heure de sauvegarde.
+          docker compose logs --no-log-prefix | grep -e "$before" -e "$(TZ=Europe/Paris date '+%Y/%m/%d %H:')"
           curl -fsSk -H 'X-Certmanager: 1' -d '{"login":"admin","password":"certmanager"}' https://localhost:8443/api/login
           docker compose down -v
       - name: Installer avec la commande unique, puis la relancer

@@ -12,9 +12,6 @@ FROM alpine:3.24
 ARG TARGETARCH
 LABEL org.opencontainers.image.source=https://github.com/alexisltrn12/Certmanager-by-alcyber.fr \
       org.opencontainers.image.licenses=MIT
-# Fuseaux horaires fournis avec Go, pour la variable TZ.
-COPY --from=build /usr/local/go/lib/time/zoneinfo.zip /usr/share/zoneinfo.zip
-ENV ZONEINFO=/usr/share/zoneinfo.zip
 COPY --from=build /src/bin/linux-$TARGETARCH/certserver /usr/local/bin/certserver
 # Ne sert pas dans le conteneur : il s'installe sur la machine, pour les mises à jour depuis l'interface.
 COPY --from=build /src/bin/linux-$TARGETARCH/certupdater /usr/local/bin/certupdater

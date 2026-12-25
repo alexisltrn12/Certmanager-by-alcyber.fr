@@ -115,6 +115,7 @@ func (s *Server) api() []action {
 		{"DELETE /api/trash", roleAdmin, s.trashEmpty},
 		{"POST /api/sources", roleAdmin, s.sourceAdd},
 		{"POST /api/sources/authority", roleAdmin, s.authorityAdd},
+		{"POST /api/sources/authority/days", roleAdmin, s.authorityChange},
 		{"POST /api/sources/keys", roleAdmin, s.sourceKeys},
 		{"POST /api/sources/rename", roleAdmin, s.sourceRename},
 		{"POST /api/sources/delete", roleAdmin, s.sourceDelete},

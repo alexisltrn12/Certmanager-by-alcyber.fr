@@ -133,8 +133,10 @@ func TestAuthorityRefused(t *testing.T) {
 		"un pays":         func(m map[string]any) { m["domains"] = []string{"exemple.lan", "fr"} },
 		".com":            func(m map[string]any) { m["domains"] = []string{"*.com"} },
 		"une adresse":     func(m map[string]any) { m["domains"] = []string{"10.0.0.1"} },
-		"durée inconnue":  func(m map[string]any) { m["years"] = 100 },
-		"certificat long": func(m map[string]any) { m["days"] = 5000 },
+		"trop d'années":   func(m map[string]any) { m["years"] = 101 },
+		"aucune année":    func(m map[string]any) { m["years"] = 0 },
+		"certificat long": func(m map[string]any) { m["days"] = 36501 },
+		"aucun jour":      func(m map[string]any) { m["days"] = 0 },
 	} {
 		in := ok()
 		change(in)
@@ -198,5 +200,41 @@ func TestAuthorityFromFile(t *testing.T) {
 	}
 	if code, _ := c.call("POST", "/api/sources/authority", map[string]any{"name": "fichier", "domains": []string{"exemple.lan"}, "years": 10, "days": 90}); code == 200 {
 		t.Error("nom déjà pris accepté")
+	}
+}
+
+// Une autorité de 100 ans reste acceptée, et la durée de ses certificats se change sans la remplacer.
+func TestAuthorityDurations(t *testing.T) {
+	s, c := newTest(t)
+	if code, out := c.call("POST", "/api/sources/authority", map[string]any{"name": "Siècle", "domains": []string{"exemple.lan"}, "years": 100, "days": 36500}); code != 200 {
+		t.Fatal(out)
+	}
+	ca := s.issuer("Siècle").(*localCA).cert
+	if y := ca.NotAfter.Year() - time.Now().Year(); y != 100 {
+		t.Error(y)
+	}
+	trust := x509.NewCertPool()
+	trust.AddCert(ca)
+	sign := func() *x509.Certificate {
+		key, _ := pki.NewKey("ecdsa")
+		x, err := s.issuer("Siècle").Issue(context.Background(), key, nil, []string{"srv.exemple.lan"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return x[0]
+	}
+	if _, err := sign().Verify(x509.VerifyOptions{Roots: trust, DNSName: "srv.exemple.lan", CurrentTime: time.Now().AddDate(99, 0, 0)}); err != nil {
+		t.Error(err)
+	}
+	set := func(name string, days int) int {
+		code, _ := c.call("POST", "/api/sources/authority/days", map[string]any{"name": name, "days": days})
+		return code
+	}
+	if set("Siècle", 0) == 200 || set("Siècle", 36501) == 200 || set("absente", 30) == 200 || set("Siècle", 30) != 200 {
+		t.Error("durée mal contrôlée")
+	}
+	x := sign()
+	if d := x.NotAfter.Sub(time.Now()).Hours() / 24; d < 29 || d > 31 || x.CheckSignatureFrom(ca) != nil || s.store.View().Authorities[0].Days != 30 {
+		t.Error(d)
 	}
 }

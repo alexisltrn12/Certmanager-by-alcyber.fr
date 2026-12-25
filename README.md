@@ -312,8 +312,8 @@ Derrière un proxy sortant, seules les adresses clairement internes sont reconnu
 Pour les noms que Let's Encrypt ne peut pas vérifier, comme `srv-dc1.exemple.lan` ou `imprimante.local`, Certmanager signe
 lui-même les certificats, puis les installe et les renouvelle comme les autres (depuis la 1.33).
 
-1. « Réglages », « Sources de certificats », puis « Créer une autorité interne ». Indiquez vos domaines internes et la durée :
-   10, 20 ou 50 ans. 10 ans convient presque toujours.
+1. « Réglages », « Sources de certificats », puis « Créer une autorité interne ». Indiquez vos domaines internes, la durée
+   de l'autorité (1 à 100 ans, 10 par défaut) et celle de ses certificats, en jours.
 2. Téléchargez son certificat et installez-le une fois sur vos postes. La fenêtre donne la marche à suivre, par GPO, sur un
    seul Windows ou sous Linux. « Installer sur les postes » la rouvre.
 3. Dans « Certificats », demandez un certificat en choisissant cette source.
@@ -321,8 +321,11 @@ lui-même les certificats, puis les installe et les renouvelle comme les autres 
 - **Domaines** : l'autorité ne peut signer que les domaines choisis, leurs sous-domaines et des adresses IP privées. Cette
   limite est écrite dans son certificat, et ce sont les navigateurs qui la font respecter : même avec sa clé, un voleur ne
   peut pas imiter votre banque. Il pourrait en revanche imiter vos sites internes. La liste ne se change plus ensuite.
+- **Durées** : 90 jours conviennent aux certificats installés par un agent, 365 à ceux que vous installez à la main. Au-delà de
+  825 jours, Safari et les appareils Apple les refusent. « Durée des certificats » change ce réglage pour les suivants, sans rien
+  réinstaller sur les postes. Plus l'autorité dure, plus longtemps un voleur de sa clé pourrait s'en servir.
 - **Clé** : elle est chiffrée dans la base, comprise dans les sauvegardes, et ne sort jamais par l'interface.
-- **Fin** : vous êtes prévenu un an avant. Créez une autre autorité, installez-la sur vos postes, puis demandez-lui de nouveaux
+- **Fin** : vous êtes prévenu un an avant, ou au dernier quart si elle dure moins de quatre ans. Créez une autre autorité, installez-la sur vos postes, puis demandez-lui de nouveaux
   certificats. Un certificat n'est jamais signé au-delà de la fin de son autorité.
 - **Révocation** : elle ne publie pas de liste, donc un certificat interne ne peut pas être révoqué.
 - Elle n'a aucun lien avec [celle des agents](#remplacement-de-lautorité-interne).

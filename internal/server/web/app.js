@@ -952,15 +952,31 @@ function dlgSource() {
 // ---- Autorité interne, pour les certificats des noms internes ----
 // Une autorité interne ne signe que certains domaines : inutile de la proposer pour les autres noms.
 const canSign = (i, names) => !i.ca?.domains?.length || names.every((n) => /^[\d.]+$|:/.test(n) || i.ca.domains.some((d) => ("." + n.replace(/^\*\./, "")).endsWith("." + d)));
+const certDaysField = (days) => field(T`Durée des certificats, en jours`, "days", { type: "number", min: 1, max: 36500, required: true, value: String(days) },
+  T`90 convient si un agent les installe, 365 si vous le faites à la main. Au-delà de 825 jours, Safari et les appareils Apple les refusent.`);
+function dlgCertDays({ name, ca }) {
+  const d = openDialog(T`Durée des certificats`, form([
+    h("p", { class: "muted" }, T`Ce choix vaut pour les prochains certificats de ${name}. Pour ceux déjà signés, renouvelez-les. Rien ne change sur vos postes.`),
+    certDaysField(ca.days),
+  ], T`Enregistrer`, async (f) => {
+    await api("POST", "/api/sources/authority/days", { name, days: Number(f.get("days")) });
+    await refresh(); d.close(); toast(T`Durée enregistrée`);
+  }));
+}
 function dlgNewAuthority() {
+  const warn = warning();
   const d = openDialog(T`Créer une autorité interne`, form([
     h("p", { class: "muted" }, T`Certmanager signera lui-même les certificats de vos noms internes. Vos postes les accepteront une fois le certificat de l'autorité installé dessus. Elle n'a aucun lien avec vos agents.`),
     area(T`Domaines internes`, "domains", { required: true, placeholder: "exemple.lan\nexemple.local" }, T`Un par ligne, sous-domaines compris. Elle ne pourra rien signer d'autre, sauf des adresses IP privées : si sa clé est volée, le reste d'Internet n'est pas concerné. Cette liste ne se change plus ensuite.`),
     field(T`Nom de l'autorité`, "name", { required: true, maxlength: 50, value: T`Autorité interne` }, T`Il sera visible sur vos postes.`),
-    h("div", { class: "two" }, caYearsField(10, T`Il faudra réinstaller la suivante sur tous vos postes : 10 ans convient presque toujours.`),
-      select(T`Durée des certificats`, "days", [[90, T`90 jours`], [365, T`Un an`]], {}, T`Un an si vous les installez à la main, par exemple sur une imprimante.`)),
-  ], T`Créer l'autorité`, async (f) => {
+    h("div", { class: "two" }, field(T`Durée de l'autorité, en années`, "years", { type: "number", min: 1, max: 100, required: true, value: "10" }, T`De 1 à 100. À la fin, il faudra installer la suivante sur tous vos postes.`),
+      certDaysField(90)), warn,
+  ], T`Créer l'autorité`, async (f, el) => {
     const name = f.get("name").trim();
+    if (!warn.force) { // une faute de frappe obligerait à tout refaire, jusque sur les postes
+      warn.show(el, T`Créer pour ces domaines`, h("p", { class: "notice" }, T`Relisez les domaines, ils ne changeront plus :`, " ", h("b", null, splitDomains(f).join(", "))));
+      return;
+    }
     await api("POST", "/api/sources/authority", { name, domains: splitDomains(f), years: Number(f.get("years")), days: Number(f.get("days")) });
     await refresh(); d.close(); toast(T`Autorité créée`);
     dlgAuthority(S.issuers.find((i) => i.name === name));
@@ -1535,6 +1551,7 @@ function pageSettings() {
             i.ca && h("p", null, T`Autorité valable jusqu'au ${fmtDate(i.ca.until)}`)),
           i.ca && h("div", { class: "actions" },
             h("button", { class: "btn", onclick: () => dlgAuthority(i) }, T`Installer sur les postes`),
+            i.editable && h("button", { class: "btn", onclick: () => dlgCertDays(i) }, T`Durée des certificats`),
             i.editable && h("button", { class: "btn", onclick: () => dlgRenameSource(i.name) }, T`Renommer`),
             i.editable && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer l'autorité`, T`La clé de ${i.name} sera effacée de ce serveur, sans retour possible. Retirez ensuite son certificat de vos postes.`, T`Supprimer`, async () => { await api("POST", "/api/sources/delete", { name: i.name }); toast(T`Autorité supprimée`); await refresh(); }) }, T`Supprimer`)),
           i.type === "managed" && h("div", { class: "actions" },

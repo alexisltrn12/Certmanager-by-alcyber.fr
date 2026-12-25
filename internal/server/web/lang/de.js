@@ -1,5 +1,13 @@
 loadCatalog({
  "ui": {
+  "Durée de l'autorité, en années": "Laufzeit der Zertifizierungsstelle, in Jahren",
+  "De 1 à 100. À la fin, il faudra installer la suivante sur tous vos postes.": "Von 1 bis 100. Am Ende muss die nächste auf allen Rechnern installiert werden.",
+  "Durée des certificats, en jours": "Laufzeit der Zertifikate, in Tagen",
+  "90 convient si un agent les installe, 365 si vous le faites à la main. Au-delà de 825 jours, Safari et les appareils Apple les refusent.": "90 passt, wenn ein Agent sie installiert, 365, wenn Sie es von Hand tun. Über 825 Tage lehnen Safari und Apple-Geräte sie ab.",
+  "Ce choix vaut pour les prochains certificats de {0}. Pour ceux déjà signés, renouvelez-les. Rien ne change sur vos postes.": "Diese Wahl gilt für die nächsten Zertifikate von {0}. Bereits signierte erneuern Sie bitte. Auf Ihren Rechnern ändert sich nichts.",
+  "Durée enregistrée": "Laufzeit gespeichert",
+  "Créer pour ces domaines": "Für diese Domains erstellen",
+  "Relisez les domaines, ils ne changeront plus :": "Prüfen Sie die Domains, sie lassen sich später nicht mehr ändern:",
   "Autorité créée": "Zertifizierungsstelle erstellt",
   "Autorité interne des agents": "Interne Zertifizierungsstelle der Agenten",
   "Autorité interne, limitée à : {0}": "Interne Zertifizierungsstelle, beschränkt auf: {0}",
@@ -14,7 +22,6 @@ loadCatalog({
   "Domaines internes": "Interne Domains",
   "Durée des certificats": "Laufzeit der Zertifikate",
   "Firefox et Chrome ont leur propre liste sous Linux : importez-y aussi le fichier, dans les réglages des certificats.": "Firefox und Chrome haben unter Linux eine eigene Liste: Importieren Sie die Datei auch dort, in den Zertifikatseinstellungen.",
-  "Il faudra réinstaller la suivante sur tous vos postes : 10 ans convient presque toujours.": "Die nächste muss wieder auf allen Rechnern installiert werden: 10 Jahre passen fast immer.",
   "Il sera visible sur vos postes.": "Er ist auf Ihren Rechnern sichtbar.",
   "Installer sur les postes": "Auf Rechnern installieren",
   "Installez ce certificat une seule fois sur chaque poste. Il n'est pas secret : la clé de l'autorité, elle, reste chiffrée sur ce serveur.": "Installieren Sie dieses Zertifikat einmal auf jedem Rechner. Es ist nicht geheim: Der Schlüssel der Zertifizierungsstelle bleibt verschlüsselt auf diesem Server.",
@@ -26,8 +33,6 @@ loadCatalog({
   "Sans limite": "Ohne Beschränkung",
   "Supprimer l'autorité": "Zertifizierungsstelle löschen",
   "Télécharger le certificat": "Zertifikat herunterladen",
-  "Un an": "Ein Jahr",
-  "Un an si vous les installez à la main, par exemple sur une imprimante.": "Ein Jahr, wenn Sie sie von Hand installieren, zum Beispiel auf einem Drucker.",
   "Un par ligne, sous-domaines compris. Elle ne pourra rien signer d'autre, sauf des adresses IP privées : si sa clé est volée, le reste d'Internet n'est pas concerné. Cette liste ne se change plus ensuite.": "Eine pro Zeile, Subdomains inbegriffen. Sie kann nichts anderes signieren, außer private IP-Adressen: Wird ihr Schlüssel gestohlen, ist das übrige Internet nicht betroffen. Diese Liste lässt sich danach nicht mehr ändern.",
   "Windows, tout le domaine (GPO)": "Windows, gesamte Domäne (GPO)",
   "Windows, un seul poste": "Windows, ein einzelner Rechner",
@@ -903,9 +908,11 @@ loadCatalog({
   "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Um einen verlorenen Server zu ersetzen, auf dem neuen Rechner:"
  },
  "server": {
+  "la durée de l'autorité doit être comprise entre 1 et 100 ans": "die Laufzeit der Zertifizierungsstelle muss zwischen 1 und 100 Jahren liegen",
+  "la durée des certificats doit être comprise entre 1 et 36500 jours": "die Laufzeit der Zertifikate muss zwischen 1 und 36500 Tagen liegen",
+  "Durée des certificats de l'autorité interne {0} réglée sur {1} jour(s) par {2}": "Laufzeit der Zertifikate der internen Zertifizierungsstelle {0} auf {1} Tag(e) gesetzt von {2}",
   "Autorité interne {0} créée par {1} pour {2}": "Interne Zertifizierungsstelle {0} erstellt von {1} für {2}",
   "L'autorité interne {0} expire le {1} : créez-en une autre et installez-la sur vos postes avant": "Die interne Zertifizierungsstelle {0} läuft am {1} ab: Erstellen Sie vorher eine andere und installieren Sie sie auf Ihren Rechnern",
-  "choisissez des certificats de 90 jours ou d'un an": "wählen Sie Zertifikate mit 90 Tagen oder einem Jahr Laufzeit",
   "donnez à l'autorité un nom de 50 caractères au plus": "geben Sie der Zertifizierungsstelle einen Namen mit höchstens 50 Zeichen",
   "indiquez 50 domaines au plus": "geben Sie höchstens 50 Domains an",
   "indiquez seulement des domaines : les adresses IP privées sont toujours permises": "geben Sie nur Domains an: Private IP-Adressen sind immer erlaubt",

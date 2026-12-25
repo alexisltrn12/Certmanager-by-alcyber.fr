@@ -91,6 +91,7 @@ var eventKinds = map[string]eventKind{
 	"Clé de l'autorité interne %q non chiffrée : %v": {"ca.key_not_encrypted", []string{"source", "reason"}},
 
 	"Autorité interne %q créée par %s pour %s":                                                     {"ca.local_created", []string{"source", "user"}},
+	"Durée des certificats de l'autorité interne %q réglée sur %d jour(s) par %s":                  {"ca.local_changed", []string{"source", "", "user"}},
 	"L'autorité interne %q expire le %s : créez-en une autre et installez-la sur vos postes avant": {"ca.local_expiring", []string{"source"}},
 
 	"Nouvelle autorité interne créée, l'actuelle expire le %s. Les agents la reçoivent avant le changement":                       {"ca.created", nil},

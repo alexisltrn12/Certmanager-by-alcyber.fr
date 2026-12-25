@@ -1,5 +1,13 @@
 loadCatalog({
  "ui": {
+  "Durée de l'autorité, en années": "Lifetime of the authority, in years",
+  "De 1 à 100. À la fin, il faudra installer la suivante sur tous vos postes.": "From 1 to 100. At the end, the next one will have to be installed on all your computers.",
+  "Durée des certificats, en jours": "Lifetime of the certificates, in days",
+  "90 convient si un agent les installe, 365 si vous le faites à la main. Au-delà de 825 jours, Safari et les appareils Apple les refusent.": "90 is right if an agent installs them, 365 if you do it by hand. Beyond 825 days, Safari and Apple devices reject them.",
+  "Ce choix vaut pour les prochains certificats de {0}. Pour ceux déjà signés, renouvelez-les. Rien ne change sur vos postes.": "This choice applies to the next certificates of {0}. For those already signed, renew them. Nothing changes on your computers.",
+  "Durée enregistrée": "Lifetime saved",
+  "Créer pour ces domaines": "Create for these domains",
+  "Relisez les domaines, ils ne changeront plus :": "Check the domains, they cannot be changed later:",
   "Autorité créée": "Authority created",
   "Autorité interne des agents": "Internal authority for the agents",
   "Autorité interne, limitée à : {0}": "Internal authority, limited to: {0}",
@@ -14,7 +22,6 @@ loadCatalog({
   "Domaines internes": "Internal domains",
   "Durée des certificats": "Lifetime of the certificates",
   "Firefox et Chrome ont leur propre liste sous Linux : importez-y aussi le fichier, dans les réglages des certificats.": "Firefox and Chrome have their own list on Linux: import the file there too, in the certificate settings.",
-  "Il faudra réinstaller la suivante sur tous vos postes : 10 ans convient presque toujours.": "The next one will have to be installed on all your computers again: 10 years is almost always right.",
   "Il sera visible sur vos postes.": "It will be visible on your computers.",
   "Installer sur les postes": "Install on computers",
   "Installez ce certificat une seule fois sur chaque poste. Il n'est pas secret : la clé de l'autorité, elle, reste chiffrée sur ce serveur.": "Install this certificate once on each computer. It is not secret: the authority's key stays encrypted on this server.",
@@ -26,8 +33,6 @@ loadCatalog({
   "Sans limite": "No limit",
   "Supprimer l'autorité": "Delete the authority",
   "Télécharger le certificat": "Download the certificate",
-  "Un an": "One year",
-  "Un an si vous les installez à la main, par exemple sur une imprimante.": "One year if you install them by hand, for example on a printer.",
   "Un par ligne, sous-domaines compris. Elle ne pourra rien signer d'autre, sauf des adresses IP privées : si sa clé est volée, le reste d'Internet n'est pas concerné. Cette liste ne se change plus ensuite.": "One per line, subdomains included. It will not be able to sign anything else, except private IP addresses: if its key is stolen, the rest of the Internet is not affected. This list cannot be changed afterwards.",
   "Windows, tout le domaine (GPO)": "Windows, whole domain (GPO)",
   "Windows, un seul poste": "Windows, a single computer",
@@ -903,9 +908,11 @@ loadCatalog({
   "Pour remplacer un serveur perdu, sur la nouvelle machine :": "To replace a lost server, on the new machine:"
  },
  "server": {
+  "la durée de l'autorité doit être comprise entre 1 et 100 ans": "the lifetime of the authority must be between 1 and 100 years",
+  "la durée des certificats doit être comprise entre 1 et 36500 jours": "the lifetime of the certificates must be between 1 and 36500 days",
+  "Durée des certificats de l'autorité interne {0} réglée sur {1} jour(s) par {2}": "Lifetime of the certificates of internal authority {0} set to {1} day(s) by {2}",
   "Autorité interne {0} créée par {1} pour {2}": "Internal authority {0} created by {1} for {2}",
   "L'autorité interne {0} expire le {1} : créez-en une autre et installez-la sur vos postes avant": "Internal authority {0} expires on {1}: create another one and install it on your computers before then",
-  "choisissez des certificats de 90 jours ou d'un an": "choose certificates of 90 days or one year",
   "donnez à l'autorité un nom de 50 caractères au plus": "give the authority a name of at most 50 characters",
   "indiquez 50 domaines au plus": "enter at most 50 domains",
   "indiquez seulement des domaines : les adresses IP privées sont toujours permises": "enter domains only: private IP addresses are always allowed",

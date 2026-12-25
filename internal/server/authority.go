@@ -25,12 +25,17 @@ type LocalAuthority struct {
 }
 
 const (
-	sealCA          = "local-ca:"
-	authorityNotice = 365 * 24 * time.Hour // il faut du temps pour installer la suivante sur tous les postes
+	sealCA            = "local-ca:"
+	maxAuthorityYears = 100
+	maxAuthorityDays  = maxAuthorityYears * 365 // de toute façon, un certificat ne dépasse pas la fin de l'autorité
 )
 
-// authorityDays : 90 jours quand un agent installe le certificat, un an quand il faut le poser à la main.
-var authorityDays = []int{90, 365}
+func checkAuthorityDays(n int) error {
+	if n < 1 || n > maxAuthorityDays {
+		return bad("la durée des certificats doit être comprise entre 1 et 36500 jours")
+	}
+	return nil
+}
 
 func (s *Server) buildAuthority(a LocalAuthority) (Issuer, error) {
 	plain, err := s.store.Unseal(a.KeyEnc, sealCA+a.Name)
@@ -109,11 +114,11 @@ func (s *Server) authorityAdd(_ http.ResponseWriter, r *http.Request) (any, erro
 	if err != nil {
 		return nil, err
 	}
-	if !slices.Contains(caChoices, in.Years) {
-		return nil, errCAYears
+	if in.Years < 1 || in.Years > maxAuthorityYears {
+		return nil, bad("la durée de l'autorité doit être comprise entre 1 et 100 ans")
 	}
-	if !slices.Contains(authorityDays, in.Days) {
-		return nil, bad("choisissez des certificats de 90 jours ou d'un an")
+	if err := checkAuthorityDays(in.Days); err != nil {
+		return nil, err
 	}
 	if s.issuer(in.Name) != nil {
 		return nil, bad("une source porte déjà le nom %q", in.Name)
@@ -146,11 +151,44 @@ func (s *Server) authorityAdd(_ http.ResponseWriter, r *http.Request) (any, erro
 	return nil, nil
 }
 
-// checkAuthorities prévient une fois, assez tôt pour changer d'autorité sans coupure.
+// authorityChange change la durée des prochains certificats. Ceux déjà signés gardent la leur jusqu'au renouvellement.
+func (s *Server) authorityChange(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct {
+		Name string
+		Days int
+	}
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	if err := checkAuthorityDays(in.Days); err != nil {
+		return nil, err
+	}
+	// Gardé pendant tout le changement, comme pour un renommage.
+	s.issuersMu.Lock()
+	defer s.issuersMu.Unlock()
+	var is Issuer
+	if err := s.store.Update(func(d *DB) (err error) {
+		i := slices.IndexFunc(d.Authorities, func(a LocalAuthority) bool { return a.Name == in.Name })
+		if i < 0 {
+			return errNotFound
+		}
+		d.Authorities[i].Days = in.Days
+		is, err = s.buildAuthority(d.Authorities[i])
+		return err
+	}); err != nil {
+		return nil, err
+	}
+	s.issuers[in.Name] = is
+	s.eventBy(r, "info", "Durée des certificats de l'autorité interne %q réglée sur %d jour(s) par %s", in.Name, in.Days, s.who(r))
+	return nil, nil
+}
+
+// checkAuthorities prévient une fois, assez tôt pour installer la suivante sur tous les postes : un an avant la fin, ou au
+// dernier quart d'une autorité courte.
 func (s *Server) checkAuthorities(db *DB, now time.Time) {
 	for _, a := range db.Authorities {
 		c := onePEM(a.PEM)
-		if a.Warned || c == nil || c.NotAfter.Sub(now) > authorityNotice {
+		if a.Warned || c == nil || now.Before(caDue(c)) {
 			continue
 		}
 		if err := s.store.Update(func(d *DB) error {

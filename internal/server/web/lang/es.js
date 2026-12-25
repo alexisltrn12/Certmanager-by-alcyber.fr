@@ -1,5 +1,13 @@
 loadCatalog({
  "ui": {
+  "Durée de l'autorité, en années": "Duración de la autoridad, en años",
+  "De 1 à 100. À la fin, il faudra installer la suivante sur tous vos postes.": "De 1 a 100. Al final, habrá que instalar la siguiente en todos sus equipos.",
+  "Durée des certificats, en jours": "Duración de los certificados, en días",
+  "90 convient si un agent les installe, 365 si vous le faites à la main. Au-delà de 825 jours, Safari et les appareils Apple les refusent.": "90 conviene si los instala un agente, 365 si lo hace a mano. Más allá de 825 días, Safari y los dispositivos Apple los rechazan.",
+  "Ce choix vaut pour les prochains certificats de {0}. Pour ceux déjà signés, renouvelez-les. Rien ne change sur vos postes.": "Esta elección se aplica a los próximos certificados de {0}. Los ya firmados, renuévelos. Nada cambia en sus equipos.",
+  "Durée enregistrée": "Duración guardada",
+  "Créer pour ces domaines": "Crear para estos dominios",
+  "Relisez les domaines, ils ne changeront plus :": "Revise los dominios, ya no se podrán cambiar:",
   "Autorité créée": "Autoridad creada",
   "Autorité interne des agents": "Autoridad interna de los agentes",
   "Autorité interne, limitée à : {0}": "Autoridad interna, limitada a: {0}",
@@ -14,7 +22,6 @@ loadCatalog({
   "Domaines internes": "Dominios internos",
   "Durée des certificats": "Duración de los certificados",
   "Firefox et Chrome ont leur propre liste sous Linux : importez-y aussi le fichier, dans les réglages des certificats.": "Firefox y Chrome tienen su propia lista en Linux: importe también allí el archivo, en los ajustes de certificados.",
-  "Il faudra réinstaller la suivante sur tous vos postes : 10 ans convient presque toujours.": "Habrá que instalar la siguiente en todos sus equipos: 10 años conviene casi siempre.",
   "Il sera visible sur vos postes.": "Será visible en sus equipos.",
   "Installer sur les postes": "Instalar en los equipos",
   "Installez ce certificat une seule fois sur chaque poste. Il n'est pas secret : la clé de l'autorité, elle, reste chiffrée sur ce serveur.": "Instale este certificado una sola vez en cada equipo. No es secreto: la clave de la autoridad permanece cifrada en este servidor.",
@@ -26,8 +33,6 @@ loadCatalog({
   "Sans limite": "Sin límite",
   "Supprimer l'autorité": "Eliminar la autoridad",
   "Télécharger le certificat": "Descargar el certificado",
-  "Un an": "Un año",
-  "Un an si vous les installez à la main, par exemple sur une imprimante.": "Un año si los instala a mano, por ejemplo en una impresora.",
   "Un par ligne, sous-domaines compris. Elle ne pourra rien signer d'autre, sauf des adresses IP privées : si sa clé est volée, le reste d'Internet n'est pas concerné. Cette liste ne se change plus ensuite.": "Uno por línea, subdominios incluidos. No podrá firmar nada más, salvo direcciones IP privadas: si le roban la clave, el resto de Internet no se ve afectado. Esta lista ya no se puede cambiar después.",
   "Windows, tout le domaine (GPO)": "Windows, todo el dominio (GPO)",
   "Windows, un seul poste": "Windows, un solo equipo",
@@ -903,9 +908,11 @@ loadCatalog({
   "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Para sustituir un servidor perdido, en la máquina nueva:"
  },
  "server": {
+  "la durée de l'autorité doit être comprise entre 1 et 100 ans": "la duración de la autoridad debe estar entre 1 y 100 años",
+  "la durée des certificats doit être comprise entre 1 et 36500 jours": "la duración de los certificados debe estar entre 1 y 36500 días",
+  "Durée des certificats de l'autorité interne {0} réglée sur {1} jour(s) par {2}": "Duración de los certificados de la autoridad interna {0} fijada en {1} día(s) por {2}",
   "Autorité interne {0} créée par {1} pour {2}": "Autoridad interna {0} creada por {1} para {2}",
   "L'autorité interne {0} expire le {1} : créez-en une autre et installez-la sur vos postes avant": "La autoridad interna {0} caduca el {1}: cree otra e instálela antes en sus equipos",
-  "choisissez des certificats de 90 jours ou d'un an": "elija certificados de 90 días o de un año",
   "donnez à l'autorité un nom de 50 caractères au plus": "dé a la autoridad un nombre de 50 caracteres como máximo",
   "indiquez 50 domaines au plus": "indique 50 dominios como máximo",
   "indiquez seulement des domaines : les adresses IP privées sont toujours permises": "indique solo dominios: las direcciones IP privadas siempre están permitidas",

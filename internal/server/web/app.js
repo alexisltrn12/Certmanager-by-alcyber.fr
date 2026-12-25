@@ -325,12 +325,17 @@ function dlgIssue() {
     openDialog(T`Demander un certificat`, h("div", { class: "stack" }, h("p", null, T`Aucune source n'est configurée. La plus simple : Let's Encrypt, avec votre compte Cloudflare, OVHcloud, Gandi ou IONOS.`), h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgSource(); } }, T`Ajouter une source`))));
     return;
   }
-  const warn = warning(), mark = leLogo();
-  const showMark = (name) => { mark.hidden = !isLE(name); };
+  const warn = warning(), mark = leLogo(), only = h("small");
+  const showMark = (name) => {
+    mark.hidden = !isLE(name);
+    const domains = S.issuers.find((i) => i.name === name).ca?.domains;
+    only.hidden = !domains?.length;
+    only.textContent = domains?.length ? T`Autorité interne, limitée à : ${domains.join(", ")}` : "";
+  };
   showMark(S.issuers[0].name);
   const d = openDialog(T`Demander un certificat`, form([
     h("label", null, T`Source`, h("span", { class: "le-row" }, mark,
-      h("select", { name: "issuer", onchange: (e) => showMark(e.target.value) }, S.issuers.map((i) => h("option", { value: i.name }, leName(i.name)))))),
+      h("select", { name: "issuer", onchange: (e) => showMark(e.target.value) }, S.issuers.map((i) => h("option", { value: i.name }, leName(i.name))))), only),
     domainsField(),
     h("div", { class: "two" }, field(T`Nom affiché`, "name", {}, T`Par défaut, le premier domaine.`), select(T`Type de clé`, "keyType", keyTypes)), warn,
   ], T`Demander le certificat`, async (f, el) => {
@@ -709,7 +714,7 @@ function sitesSection(a, src) {
     src.siteNotes?.map((n) => h("p", { class: "muted" }, fromServer(n))));
 }
 function dlgSite(a, x) {
-  const usable = S.issuers.filter((i) => !i.staging), test = S.issuers.filter((i) => i.staging).map((i) => i.name);
+  const usable = S.issuers.filter((i) => !i.staging && canSign(i, x.names)), test = S.issuers.filter((i) => i.staging).map((i) => i.name);
   const mine = S.certs.filter((c) => c.current && !c.current.revoked && daysLeft(c) > 0 && !test.includes(c.issuer) && x.names.every((n) => covered(c, n)))
     .sort((p, q) => !!q.renewAt - !!p.renewAt || p.domains.length - q.domains.length);
   const opts = [...mine.map((c) => ["c:" + c.id, T`Déjà dans Certmanager : ${c.name}`]), ...usable.map((i) => ["i:" + i.name, T`Nouveau certificat, demandé à ${i.name}`])];
@@ -942,6 +947,47 @@ function dlgSource() {
       directory: f.get("directory") || "", eabKid: f.get("eabKid") || "", eabHmac: f.get("eabHmac") || "" });
     await refresh(); d.close(); toast(zonesText(r.zones));
   }));
+}
+
+// ---- Autorité interne, pour les certificats des noms internes ----
+// Une autorité interne ne signe que certains domaines : inutile de la proposer pour les autres noms.
+const canSign = (i, names) => !i.ca?.domains?.length || names.every((n) => /^[\d.]+$|:/.test(n) || i.ca.domains.some((d) => ("." + n.replace(/^\*\./, "")).endsWith("." + d)));
+function dlgNewAuthority() {
+  const d = openDialog(T`Créer une autorité interne`, form([
+    h("p", { class: "muted" }, T`Certmanager signera lui-même les certificats de vos noms internes. Vos postes les accepteront une fois le certificat de l'autorité installé dessus. Elle n'a aucun lien avec vos agents.`),
+    area(T`Domaines internes`, "domains", { required: true, placeholder: "exemple.lan\nexemple.local" }, T`Un par ligne, sous-domaines compris. Elle ne pourra rien signer d'autre, sauf des adresses IP privées : si sa clé est volée, le reste d'Internet n'est pas concerné. Cette liste ne se change plus ensuite.`),
+    field(T`Nom de l'autorité`, "name", { required: true, maxlength: 50, value: T`Autorité interne` }, T`Il sera visible sur vos postes.`),
+    h("div", { class: "two" }, caYearsField(10, T`Il faudra réinstaller la suivante sur tous vos postes : 10 ans convient presque toujours.`),
+      select(T`Durée des certificats`, "days", [[90, T`90 jours`], [365, T`Un an`]], {}, T`Un an si vous les installez à la main, par exemple sur une imprimante.`)),
+  ], T`Créer l'autorité`, async (f) => {
+    const name = f.get("name").trim();
+    await api("POST", "/api/sources/authority", { name, domains: splitDomains(f), years: Number(f.get("years")), days: Number(f.get("days")) });
+    await refresh(); d.close(); toast(T`Autorité créée`);
+    dlgAuthority(S.issuers.find((i) => i.name === name));
+  }));
+}
+function dlgAuthority({ name, ca }) {
+  const file = name.normalize("NFD").replace(/[^a-zA-Z0-9]+/g, " ").trim().replace(/ +/g, "-").toLowerCase().replace(/^$/, "autorite") + ".crt";
+  openDialog(name, h("div", { class: "stack" }, h("div", { class: "stack" },
+    h("p", null, T`Installez ce certificat une seule fois sur chaque poste. Il n'est pas secret : la clé de l'autorité, elle, reste chiffrée sur ce serveur.`),
+    h("div", { class: "actions" }, h("button", { class: "btn main", onclick: () => download(file, ca.pem) }, T`Télécharger le certificat`)),
+    h("dl", null,
+      h("dt", null, T`Nom sur les postes`), h("dd", null, ca.cn),
+      h("dt", null, T`Domaines`), h("dd", null, ca.domains?.length ? ca.domains.join(", ") : T`Sans limite`),
+      h("dt", null, T`Valable`), h("dd", null, T`jusqu'au ${fmtDate(ca.until)}`),
+      h("dt", null, T`Certificats signés`), h("dd", null, plural(ca.days, T`jour`, T`jours`)),
+      h("dt", null, T`Empreinte SHA-256`), h("dd", null, ca.fingerprint),
+      h("dt", null, T`Empreinte Windows`), h("dd", null, ca.thumbprint))),
+    h("div", { class: "stack section" }, h("h3", null, T`L'installer sur vos postes`),
+      h("details", { open: true }, h("summary", null, T`Windows, tout le domaine (GPO)`), h("div", { class: "stack" },
+        h("p", null, T`Dans l'éditeur de stratégie de groupe : Configuration ordinateur, Stratégies, Paramètres Windows, Paramètres de sécurité, Stratégies de clé publique, Autorités de certification racines de confiance. Clic droit, « Importer », puis choisissez le fichier.`),
+        h("p", null, T`Les postes la reçoivent à leur prochaine actualisation. Pour ne pas attendre :`), copyBlock("gpupdate /force"))),
+      h("details", null, h("summary", null, T`Windows, un seul poste`), h("div", { class: "stack" },
+        h("p", null, T`Dans PowerShell en administrateur, dans le dossier du fichier :`), copyBlock(`certutil -addstore -f Root ${file}`))),
+      h("details", null, h("summary", null, "Linux"), h("div", { class: "stack" },
+        h("p", null, "Debian, Ubuntu"), copyBlock(`sudo cp ${file} /usr/local/share/ca-certificates/ && sudo update-ca-certificates`),
+        h("p", null, "Red Hat, Rocky, Fedora"), copyBlock(`sudo cp ${file} /etc/pki/ca-trust/source/anchors/ && sudo update-ca-trust`),
+        h("p", null, T`Firefox et Chrome ont leur propre liste sous Linux : importez-y aussi le fichier, dans les réglages des certificats.`))))));
 }
 function dlgRenameSource(name) {
   const d = openDialog(T`Renommer la source`, form(
@@ -1485,17 +1531,23 @@ function pageSettings() {
       card("cert", T`Sources de certificats`, "wide", null,
         S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null, i.letsEncrypt && leLogo(),
           h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${typeName(i)}, mode essai` : typeName(i)),
-            i.zones?.length > 0 && h("p", null, T`Domaines : ${i.zones.join(", ")}`)),
+            (i.zones || i.ca?.domains)?.length > 0 && h("p", null, T`Domaines : ${(i.zones || i.ca.domains).join(", ")}`),
+            i.ca && h("p", null, T`Autorité valable jusqu'au ${fmtDate(i.ca.until)}`)),
+          i.ca && h("div", { class: "actions" },
+            h("button", { class: "btn", onclick: () => dlgAuthority(i) }, T`Installer sur les postes`),
+            i.editable && h("button", { class: "btn", onclick: () => dlgRenameSource(i.name) }, T`Renommer`),
+            i.editable && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer l'autorité`, T`La clé de ${i.name} sera effacée de ce serveur, sans retour possible. Retirez ensuite son certificat de vos postes.`, T`Supprimer`, async () => { await api("POST", "/api/sources/delete", { name: i.name }); toast(T`Autorité supprimée`); await refresh(); }) }, T`Supprimer`)),
           i.type === "managed" && h("div", { class: "actions" },
             h("button", { class: "btn", onclick: () => dlgRenameSource(i.name) }, T`Renommer`),
             h("button", { class: "btn", onclick: () => dlgKeys(i) }, T`Changer la clé`),
             h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et ses clés d'accès au DNS seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/sources/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
         S.issuers.some((i) => i.letsEncrypt) && h("p", null, T`Let's Encrypt™ est une marque de l'Internet Security Research Group. Tous droits réservés. Certmanager n'y est pas affilié.`),
         h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
-        h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgSource }, icon("plus"), T`Ajouter une source`))),
+        h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgSource }, icon("plus"), T`Ajouter une source`),
+          h("button", { class: "btn", onclick: dlgNewAuthority }, T`Créer une autorité interne`))),
       card("safe", T`Sauvegarde automatique`, "wide", !!S.backup, backupSection()),
       card("deploy", T`Mise à jour de Certmanager`, "wide", S.serverUpdate.ready, updaterSection()),
-      S.serverCa && card("server", T`Autorité interne`, "wide", null, serverCASection()),
+      S.serverCa && card("server", T`Autorité interne des agents`, "wide", null, serverCASection()),
       card("trash", T`Corbeille des certificats`, "wide", null, trashSection()),
       card("mail", T`Notifications`, "", S.alerts,
         h("p", null, S.mail ? T`Les e-mails sont envoyés à ${S.mail.to}.` : T`Recevez un e-mail en cas d'échec ou d'expiration proche.`),
@@ -1543,7 +1595,7 @@ function dlgWeb() {
     // Une autorité interne n'évite l'alerte que sur les machines qui la connaissent : elle vient en dernier.
     const local = (name) => S.issuers.some((i) => i.name === name && i.type === "local_ca"), last = (a, b) => local(a) - local(b);
     const opts = [...S.certs.filter((c) => c.current && !c.current.revoked && daysLeft(c) > 0 && !test.includes(c.issuer) && covered(c, n)).sort((a, b) => last(a.issuer, b.issuer)).map((c) => ["c:" + c.id, T`Déjà dans Certmanager : ${c.name}`]),
-      ...S.issuers.filter((i) => !i.staging).sort((a, b) => last(a.name, b.name)).map((i) => ["i:" + i.name, T`Nouveau certificat, demandé à ${i.name}`])];
+      ...S.issuers.filter((i) => !i.staging && canSign(i, [n])).sort((a, b) => last(a.name, b.name)).map((i) => ["i:" + i.name, T`Nouveau certificat, demandé à ${i.name}`])];
     el.replaceChildren(...opts.map(([v, t]) => h("option", { value: v }, t)));
     if (opts.some(([v]) => v === chosen)) el.value = chosen;
     source.hidden = !opts.length; el.required = opts.length > 0;

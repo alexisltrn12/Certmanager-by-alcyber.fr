@@ -272,13 +272,20 @@ func NewCAFor(cn string, years int) (*x509.Certificate, crypto.Signer, error) {
 
 // SelfSign crée le certificat d'une autorité. Avec la clé et le nom d'une autre, il reconnaît tout ce qu'elle a signé.
 func SelfSign(key crypto.Signer, cn string, years int) (*x509.Certificate, error) {
+	return selfSign(caTemplate(cn, years), key)
+}
+
+func caTemplate(cn string, years int) *x509.Certificate {
 	now := time.Now()
-	t := &x509.Certificate{
+	return &x509.Certificate{
 		SerialNumber: serial(), Subject: pkix.Name{CommonName: cn},
 		NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(years, 0, 0),
 		IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
+}
+
+func selfSign(t *x509.Certificate, key crypto.Signer) (*x509.Certificate, error) {
 	der, err := x509.CreateCertificate(rand.Reader, t, t, key.Public(), key)
 	if err != nil {
 		return nil, err
@@ -323,10 +330,61 @@ func Sign(ca *x509.Certificate, caKey crypto.Signer, pub crypto.PublicKey, domai
 	}
 	if len(domains[0]) <= 64 {
 		t.Subject.CommonName = domains[0]
+		// OpenSSL prend un nom commun qui ressemble à une adresse pour un domaine, que l'autorité n'a pas le droit de signer.
+		if len(ca.PermittedDNSDomains) > 0 && net.ParseIP(domains[0]) != nil {
+			t.Subject.CommonName = "IP " + domains[0]
+		}
 	}
 	der, err := x509.CreateCertificate(rand.Reader, t, ca, pub, caKey)
 	if err != nil {
 		return nil, err
 	}
 	return x509.ParseCertificate(der)
+}
+
+// privateNets : adresses réservées aux réseaux internes.
+var privateNets = func() (out []*net.IPNet) {
+	for _, s := range []string{"10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"} {
+		_, n, _ := net.ParseCIDR(s)
+		out = append(out, n)
+	}
+	return
+}()
+
+// NewLimitedCA crée une autorité que les programmes n'acceptent que pour des sites web, sous ces domaines ou à une adresse IP
+// privée. Volée, elle ne permet donc pas d'imiter le reste d'Internet, ni de signer un programme.
+func NewLimitedCA(cn string, years int, domains []string) (*x509.Certificate, crypto.Signer, error) {
+	key, err := NewKey("ecdsa")
+	if err != nil {
+		return nil, nil, err
+	}
+	t := caTemplate(cn, years)
+	t.MaxPathLenZero = true // elle ne peut pas créer d'autre autorité
+	t.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
+	t.PermittedDNSDomainsCritical = true
+	t.PermittedDNSDomains, t.PermittedIPRanges = domains, privateNets
+	c, err := selfSign(t, key)
+	return c, key, err
+}
+
+// Outside renvoie les noms que cette autorité n'a pas le droit de signer.
+func Outside(ca *x509.Certificate, domains []string) (out []string) {
+	for _, d := range domains {
+		ok := false
+		if ip := net.ParseIP(d); ip != nil {
+			ok = len(ca.PermittedIPRanges) == 0
+			for _, n := range ca.PermittedIPRanges {
+				ok = ok || n.Contains(ip)
+			}
+		} else {
+			ok = len(ca.PermittedDNSDomains) == 0
+			for _, p := range ca.PermittedDNSDomains {
+				ok = ok || strings.HasSuffix("."+strings.TrimPrefix(d, "*."), "."+strings.ToLower(strings.TrimPrefix(p, ".")))
+			}
+		}
+		if !ok {
+			out = append(out, d)
+		}
+	}
+	return
 }

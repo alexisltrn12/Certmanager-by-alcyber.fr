@@ -247,8 +247,10 @@ func (s *Server) webSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	db := s.store.View()
 	issue := in.CertID == ""
-	if issue && s.issuer(in.Issuer) == nil {
-		return nil, bad("choisissez une source de certificats")
+	if issue {
+		if err := s.canIssue(in.Issuer, names); err != nil {
+			return nil, err
+		}
 	}
 	if issue && testSource(db, in.Issuer) {
 		return nil, errTestSource

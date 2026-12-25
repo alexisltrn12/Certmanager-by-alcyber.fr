@@ -307,6 +307,29 @@ L'adresse doit commencer par `https://` et mener à Internet. Une adresse de vot
 administrateur volé ne serve pas à sonder vos machines : une autorité interne comme step-ca se déclare dans `server.json`.
 Derrière un proxy sortant, seules les adresses clairement internes sont reconnues : c'est au proxy de bloquer les autres.
 
+## Autorité interne pour vos noms privés
+
+Pour les noms que Let's Encrypt ne peut pas vérifier, comme `srv-dc1.exemple.lan` ou `imprimante.local`, Certmanager signe
+lui-même les certificats, puis les installe et les renouvelle comme les autres.
+
+1. « Réglages », « Sources de certificats », puis « Créer une autorité interne ». Indiquez vos domaines internes et la durée :
+   10, 20 ou 50 ans. 10 ans convient presque toujours.
+2. Téléchargez son certificat et installez-le une fois sur vos postes. La fenêtre donne la marche à suivre, par GPO, sur un
+   seul Windows ou sous Linux. « Installer sur les postes » la rouvre.
+3. Dans « Certificats », demandez un certificat en choisissant cette source.
+
+- **Domaines** : l'autorité ne peut signer que les domaines choisis, leurs sous-domaines et des adresses IP privées. Cette
+  limite est écrite dans son certificat, et ce sont les navigateurs qui la font respecter : même avec sa clé, un voleur ne
+  peut pas imiter votre banque. Il pourrait en revanche imiter vos sites internes. La liste ne se change plus ensuite.
+- **Clé** : elle est chiffrée dans la base, comprise dans les sauvegardes, et ne sort jamais par l'interface.
+- **Fin** : vous êtes prévenu un an avant. Créez une autre autorité, installez-la sur vos postes, puis demandez-lui de nouveaux
+  certificats. Un certificat n'est jamais signé au-delà de la fin de son autorité.
+- **Révocation** : elle ne publie pas de liste, donc un certificat interne ne peut pas être révoqué.
+- Elle n'a aucun lien avec [celle des agents](#remplacement-de-lautorité-interne).
+
+Si votre nom interne est un sous-domaine d'un domaine public à vous, Let's Encrypt avec votre fournisseur DNS est plus simple :
+rien à installer sur les postes. Revenir à une version sans ce réglage efface l'autorité et sa clé.
+
 ## Sources de certificats
 
 Celles qui ne passent pas par « Ajouter une source » se déclarent dans `issuers` (`server.json`), puis le serveur doit être redémarré.
@@ -314,7 +337,7 @@ Celles qui ne passent pas par « Ajouter une source » se déclarent dans `issue
 | `type` | Usage | Réglages |
 |---|---|---|
 | `acme` | Let's Encrypt, ZeroSSL, step-ca… | `directory`, `email`, `challenge`, `eab_kid`, `eab_hmac`, `ca_file` |
-| `local_ca` | autorité interne, créée au besoin | `ca_cert`, `ca_key`, `days` |
+| `local_ca` | [autorité interne](#autorité-interne-pour-vos-noms-privés), créée au besoin, sans limite de domaines | `ca_cert`, `ca_key`, `days` |
 | `command` | tout le reste | `command` : reçoit la CSR sur l'entrée standard, écrit le certificat et sa chaîne en PEM |
 
 Sans source, vous pouvez importer un PFX ou un PEM, ou créer une CSR à faire signer.
@@ -751,7 +774,7 @@ s'en servir. Elle se remplace sans relier les machines à nouveau (serveur et ag
   l'ancienne protège encore. Il change quand tous la connaissent, ou au bout de 30 jours. La nouvelle dure autant que l'ancienne.
 - **Machines éteintes, agents anciens** : après le changement, le serveur présente aussi la nouvelle autorité signée par
   l'ancienne. Ces machines restent donc reliées jusqu'à la fin de l'ancienne. Mettez-les à jour d'ici là : leur liste est
-  dans « Réglages », partie « Autorité interne », et une alerte part 60 jours avant.
+  dans « Réglages », partie « Autorité interne des agents », et une alerte part 60 jours avant.
 - **Après la fin de l'ancienne** : « Relier à nouveau » donne une commande à lancer sur la machine. Son nom, ses sites et ses
   réglages sont gardés.
 - **À la main** : « Remplacer maintenant », puis « Remplacement normal ». Vous pouvez y choisir une autre durée.
@@ -771,7 +794,8 @@ sont plus renouvelés tant que la machine n'est pas reliée. Dans l'ordre :
 4. faites une nouvelle sauvegarde : les précédentes contiennent l'autorité volée.
 
 Si vous avez ajouté `server-ca.crt` dans un navigateur, un proxy ou un autre programme, ajoutez-y aussi la nouvelle version du
-fichier : avant la fin de l'ancienne, ou tout de suite en cas de vol. Ce remplacement ne concerne pas les sources `local_ca`,
+fichier : avant la fin de l'ancienne, ou tout de suite en cas de vol. Ce remplacement ne concerne pas les [autorités de vos noms
+privés](#autorité-interne-pour-vos-noms-privés),
 ni un serveur qui utilise votre propre certificat (`tls_cert`).
 
 Revenir à une version antérieure à la 1.21 après un remplacement : les agents qui ne connaissent pas encore la nouvelle

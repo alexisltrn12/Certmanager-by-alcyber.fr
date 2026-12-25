@@ -94,6 +94,14 @@ func New(cfg *Config) (*Server, error) {
 			return nil, fmt.Errorf("source %q : %w", m.Name, err)
 		}
 	}
+	for _, a := range st.View().Authorities {
+		if s.issuers[a.Name] != nil {
+			return nil, fmt.Errorf("la source %q existe à la fois dans server.json et dans l'interface : renommez celle de server.json", a.Name)
+		}
+		if s.issuers[a.Name], err = s.buildAuthority(a); err != nil {
+			return nil, fmt.Errorf("source %q : %w", a.Name, err)
+		}
+	}
 	if s.tls, err = s.newTLSManager(cfg); err != nil {
 		return nil, err
 	}
@@ -330,6 +338,7 @@ func (s *Server) tick(now time.Time) {
 	}
 	s.checkFound(db, now)
 	s.tickServerCA(now)
+	s.checkAuthorities(db, now)
 	if s.networkDue(now) {
 		s.startNetworkScan()
 	}

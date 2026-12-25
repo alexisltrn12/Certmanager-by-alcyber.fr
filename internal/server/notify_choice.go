@@ -48,6 +48,7 @@ var topicCodes = map[string]topicEvent{
 	"site.undo_failed":       {aboutInstall, []string{"", "serveur", "raison"}},
 	"cert.expired":           {aboutExpiry, []string{"certificat", "expiration"}},
 	"cert.expiring":          {aboutExpiry, []string{"certificat", "expiration", "jours"}},
+	"ca.local_expiring":      {aboutExpiry, nil},
 	"agent.offline":          {aboutOffline, []string{"serveur"}},
 	"backup.failed":          {aboutBackup, []string{"", "raison"}},
 	"backup.unreadable_keys": {aboutBackup, nil},

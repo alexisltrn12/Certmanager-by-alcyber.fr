@@ -433,13 +433,18 @@ func (c mcpCall) listSources(context.Context, noInput) (any, error) {
 		Name    string `json:"name"`
 		Type    string `json:"type"`
 		Staging bool   `json:"test_only"`
+		// Seuls domaines qu'une autorité interne peut signer, avec leurs sous-domaines.
+		Domains []string `json:"only_domains,omitempty"`
 	}
 	out := []source{}
 	for _, i := range c.s.cfg.Issuers {
-		out = append(out, source{i.Name, i.Type, false})
+		out = append(out, source{i.Name, i.Type, false, nil})
 	}
 	for _, m := range c.s.store.View().Issuers {
-		out = append(out, source{m.Name, m.provider(), m.Staging})
+		out = append(out, source{m.Name, m.provider(), m.Staging, nil})
+	}
+	for _, a := range c.s.store.View().Authorities {
+		out = append(out, source{a.Name, "local_ca", false, c.s.authorityViewOf(a.Name).Domains})
 	}
 	return map[string]any{"sources": out}, nil
 }

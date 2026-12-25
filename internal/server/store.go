@@ -151,6 +151,7 @@ type DB struct {
 	Events       []Event                 `json:"events"`
 	ACMEKeys     map[string]string       `json:"acmeKeys"`
 	Issuers      []ManagedIssuer         `json:"issuers"`
+	Authorities  []LocalAuthority        `json:"authorities,omitempty"`
 	Mail         *MailSettings           `json:"mail,omitempty"`
 	MailTexts    *MailTexts              `json:"mailTexts,omitempty"`
 	Notify       *NotifySettings         `json:"notify,omitempty"`

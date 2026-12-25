@@ -114,6 +114,7 @@ func (s *Server) api() []action {
 		{"DELETE /api/trash/{id}", roleAdmin, s.trashDelete},
 		{"DELETE /api/trash", roleAdmin, s.trashEmpty},
 		{"POST /api/sources", roleAdmin, s.sourceAdd},
+		{"POST /api/sources/authority", roleAdmin, s.authorityAdd},
 		{"POST /api/sources/keys", roleAdmin, s.sourceKeys},
 		{"POST /api/sources/rename", roleAdmin, s.sourceRename},
 		{"POST /api/sources/delete", roleAdmin, s.sourceDelete},
@@ -662,6 +663,9 @@ type issuerView struct {
 	// Vrai seulement quand l'autorité est Let's Encrypt : une autre autorité ACME ne doit pas porter son logo.
 	LetsEncrypt bool     `json:"letsEncrypt"`
 	Zones       []string `json:"zones,omitempty"` // domaines ouverts par la clé DNS, pour les administrateurs
+	// Autorité interne : son certificat, à installer sur les postes. Editable si elle a été créée dans l'interface.
+	CA       *authorityView `json:"ca,omitempty"`
+	Editable bool           `json:"editable,omitempty"`
 }
 
 func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -697,7 +701,11 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	issuers := []issuerView{}
 	for _, i := range s.cfg.Issuers {
-		issuers = append(issuers, issuerView{Name: i.Name, Type: i.Type, LetsEncrypt: i.Type == "acme" && isLetsEncrypt(i.Directory)})
+		issuers = append(issuers, issuerView{Name: i.Name, Type: i.Type, LetsEncrypt: i.Type == "acme" && isLetsEncrypt(i.Directory),
+			CA: s.authorityViewOf(i.Name)})
+	}
+	for _, a := range db.Authorities {
+		issuers = append(issuers, issuerView{Name: a.Name, Type: "local_ca", CA: s.authorityViewOf(a.Name), Editable: true})
 	}
 	for _, m := range db.Issuers {
 		v := issuerView{Name: m.Name, Type: "managed", Provider: m.provider(), Staging: m.Staging, LetsEncrypt: m.Directory == ""}
@@ -838,11 +846,11 @@ func (s *Server) certIssue(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	if s.issuer(in.Issuer) == nil {
-		return nil, bad("choisissez une source de certificats")
-	}
 	c, err := in.toCert("issuer")
 	if err != nil {
+		return nil, err
+	}
+	if err := s.canIssue(in.Issuer, c.Domains); err != nil {
 		return nil, err
 	}
 	if !in.Force {

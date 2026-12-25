@@ -159,10 +159,8 @@ func (s *Server) sourceAdd(_ http.ResponseWriter, r *http.Request) (any, error) 
 		}
 	}
 	if err := s.store.Update(func(d *DB) error {
-		for _, x := range d.Issuers {
-			if x.Name == m.Name {
-				return bad("une source porte déjà le nom %q", m.Name)
-			}
+		if d.hasSource(m.Name) {
+			return bad("une source porte déjà le nom %q", m.Name)
 		}
 		d.Issuers = append(d.Issuers, m)
 		return nil
@@ -293,7 +291,8 @@ func (s *Server) renameIssuer(from, to string) error {
 	var is Issuer
 	if err := s.store.Update(func(d *DB) error {
 		i := slices.IndexFunc(d.Issuers, func(m ManagedIssuer) bool { return m.Name == from })
-		if i < 0 {
+		j := slices.IndexFunc(d.Authorities, func(a LocalAuthority) bool { return a.Name == from })
+		if i < 0 && j < 0 {
 			return errNotFound
 		}
 		reseal := func(enc, kind string) (string, error) {
@@ -303,17 +302,30 @@ func (s *Server) renameIssuer(from, to string) error {
 			}
 			return s.store.Seal(p, kind+to), nil
 		}
-		m := &d.Issuers[i]
-		tok, err := reseal(m.TokenEnc, sealDNS)
+		var err error
+		if j >= 0 { // le certificat de l'autorité garde son nom : il est déjà installé sur des postes
+			a := &d.Authorities[j]
+			if a.KeyEnc, err = reseal(a.KeyEnc, sealCA); err != nil {
+				return err
+			}
+			a.Name = to
+			is, err = s.buildAuthority(*a)
+		} else {
+			m := &d.Issuers[i]
+			if m.TokenEnc, err = reseal(m.TokenEnc, sealDNS); err != nil {
+				return err
+			}
+			if m.EABEnc != "" {
+				if m.EABEnc, err = reseal(m.EABEnc, sealEAB); err != nil {
+					return err
+				}
+			}
+			m.Name = to
+			is, err = s.buildManaged(*m)
+		}
 		if err != nil {
 			return err
 		}
-		if m.EABEnc != "" {
-			if m.EABEnc, err = reseal(m.EABEnc, sealEAB); err != nil {
-				return err
-			}
-		}
-		m.Name, m.TokenEnc = to, tok
 		// Un compte resté sous ce nom vient d'une source supprimée : il ne doit pas servir à celle-ci.
 		delete(d.ACMEKeys, to)
 		if enc := d.ACMEKeys[from]; enc != "" {
@@ -336,8 +348,7 @@ func (s *Server) renameIssuer(from, to string) error {
 				t.Cert.Issuer = to
 			}
 		}
-		is, err = s.buildManaged(*m)
-		return err
+		return nil
 	}); err != nil {
 		return err
 	}
@@ -390,9 +401,10 @@ func (s *Server) sourceDelete(_ http.ResponseWriter, r *http.Request) (any, erro
 				return bad("le certificat %s utilise encore cette source", c.Name)
 			}
 		}
-		n := len(d.Issuers)
+		n := len(d.Issuers) + len(d.Authorities)
 		d.Issuers = slices.DeleteFunc(d.Issuers, func(m ManagedIssuer) bool { return m.Name == in.Name })
-		if len(d.Issuers) == n {
+		d.Authorities = slices.DeleteFunc(d.Authorities, func(a LocalAuthority) bool { return a.Name == in.Name })
+		if len(d.Issuers)+len(d.Authorities) == n {
 			return errNotFound
 		}
 		return nil

@@ -194,8 +194,8 @@ func (s *Server) siteManage(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	issue := in.CertID == ""
 	if issue {
-		if s.issuer(in.Issuer) == nil {
-			return nil, bad("choisissez une source de certificats")
+		if err := s.canIssue(in.Issuer, x.Names); err != nil {
+			return nil, err
 		}
 		if testSource(db, in.Issuer) {
 			return nil, errTestSource

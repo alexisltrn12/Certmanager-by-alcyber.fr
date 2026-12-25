@@ -464,6 +464,11 @@ func (db *DB) badKeys(s *Store) []string {
 	for _, c := range db.Certificates {
 		check(c)
 	}
+	for _, a := range db.Authorities {
+		if k, err := s.Unseal(a.KeyEnc, sealCA+a.Name); err != nil || checkPair(a.PEM, k) != nil {
+			out = append(out, a.Name)
+		}
+	}
 	for _, t := range db.Trash {
 		check(t.Cert)
 	}

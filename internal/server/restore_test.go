@@ -176,7 +176,7 @@ func TestTrial(t *testing.T) {
 			t.Errorf("%s répond %d pendant un essai", p, code)
 		}
 	}
-	s.queue(alert{"x", mailAlert})
+	s.queue(aboutSystem, alert{"x", mailAlert})
 	if len(s.notifyCh) != 0 {
 		t.Error("alerte partie pendant un essai")
 	}

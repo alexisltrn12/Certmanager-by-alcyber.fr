@@ -153,6 +153,7 @@ type DB struct {
 	Issuers      []ManagedIssuer         `json:"issuers"`
 	Mail         *MailSettings           `json:"mail,omitempty"`
 	MailTexts    *MailTexts              `json:"mailTexts,omitempty"`
+	Notify       *NotifySettings         `json:"notify,omitempty"`
 	LDAP         *LDAPSettings           `json:"ldap,omitempty"`
 	TOTP         *TOTPSettings           `json:"totp,omitempty"`
 	Accounts     map[string]*Account     `json:"accounts,omitempty"` // comptes de l'annuaire, par identifiant stable

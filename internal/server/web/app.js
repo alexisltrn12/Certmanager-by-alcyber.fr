@@ -968,7 +968,7 @@ function linkPort(sec, port, ports) {
 }
 
 function dlgMail() {
-  const m = S.mail || { port: 587, security: "starttls", successes: false };
+  const m = S.mail || { port: 587, security: "starttls" };
   const sec = select(T`Chiffrement`, "security", [["starttls", T`STARTTLS (port 587)`], ["tls", T`TLS direct (port 465)`], ["none", T`Aucun (relais interne, port 25)`]]);
   sec.querySelector("select").value = m.security === "auto" ? "starttls" : m.security;
   const port = field(T`Port`, "port", { type: "number", min: 1, max: 65535, required: true, value: String(m.port) });
@@ -981,17 +981,31 @@ function dlgMail() {
     h("div", { class: "two" }, field(T`Nom de l'expéditeur`, "fromName", { value: m.fromName || "", maxlength: 100, placeholder: T`Certmanager EXEMPLE.FR` }, T`Affiché à la place de l'adresse, pour tous les e-mails.`),
       field(T`Adresse de l'expéditeur`, "from", { required: true, value: m.from || "", placeholder: T`certificats@exemple.fr` })),
     field(T`Destinataires`, "to", { required: true, value: m.to || "" }, T`Séparez plusieurs adresses par des virgules.`),
-    field(T`Rappels avant l'expiration, en jours`, "days", { required: true, value: S.alertDays.join(", ") }, T`Pour les certificats qui ne se renouvellent pas tout seuls.`),
-    h("label", { class: "check" }, h("input", { type: "checkbox", name: "successes", checked: m.successes }), T`Prévenir aussi quand un certificat est renouvelé ou installé`),
-    h("label", { class: "check" }, h("input", { type: "checkbox", name: "found", checked: m.found ?? true }), T`Prévenir aussi quand un certificat non géré, trouvé par SSL Discovery, va expirer`),
-    h("label", { class: "check" }, h("input", { type: "checkbox", name: "address", checked: m.address ?? true }), T`Prévenir aussi quand un serveur se connecte depuis une nouvelle adresse`),
     caField(m.ca),
   ], T`Envoyer un test et enregistrer`, async (f) => {
+    await api("POST", "/api/mail", { host: f.get("host"), port: Number(f.get("port")), security: f.get("security"), user: f.get("user"), password: f.get("password"),
+      from: f.get("from"), fromName: f.get("fromName"), to: f.get("to"), ca: f.get("ca") });
+    await refresh(); d.close(); toast(T`Réglages enregistrés, un e-mail de test est parti`);
+  }));
+}
+
+const notifyTopics = [
+  [T`Certificats`, [["renew", T`Un renouvellement échoue`], ["install", T`Une installation échoue sur un serveur`], ["expiry", T`Un certificat géré va expirer`], ["found", T`Un certificat non géré, trouvé par SSL Discovery, va expirer`]]],
+  [T`Serveurs`, [["offline", T`Un serveur ne répond plus depuis une heure`], ["address", T`Un serveur se connecte depuis une nouvelle adresse`], ["clone", T`Une autre machine utilise l'accès d'un serveur`]]],
+  ["Certmanager", [["backup", T`La sauvegarde automatique échoue`], ["update", T`Une mise à jour échoue`], ["system", T`Un autre problème : autorité interne, SIEM, port des machines extérieures`]]],
+  [T`Quand tout va bien`, [["renewed", T`Un certificat est renouvelé`], ["installed", T`Un certificat est installé sur un serveur`], ["updated", T`Certmanager est mis à jour`]]],
+];
+function dlgNotify() {
+  const d = openDialog(T`Choisir les notifications`, form([
+    h("p", { class: "muted" }, T`Cochez ce qui doit vous être envoyé. Tout reste noté dans le Journal.`),
+    notifyTopics.map(([title, list]) => h("div", { class: "stack section" }, h("h3", null, title),
+      list.map(([k, t]) => h("label", { class: "check" }, h("input", { type: "checkbox", name: k, checked: S.notify[k] }), t)))),
+    h("div", { class: "section" }, field(T`Rappels avant l'expiration, en jours`, "days", { required: true, value: S.alertDays.join(", ") }, T`Un envoi à chaque rappel. Pour en recevoir moins, gardez par exemple 14, 3.`)),
+  ], T`Enregistrer`, async (f) => {
     const days = f.get("days").split(/[\s,;]+/).filter(Boolean).map(Number);
     if (days.some((x) => !Number.isInteger(x))) throw new Error(T`Écrivez les rappels en jours, par exemple 30, 14, 7.`);
-    await api("POST", "/api/mail", { host: f.get("host"), port: Number(f.get("port")), security: f.get("security"), user: f.get("user"), password: f.get("password"),
-      from: f.get("from"), fromName: f.get("fromName"), to: f.get("to"), ca: f.get("ca"), successes: f.has("successes"), found: f.has("found"), address: f.has("address"), days });
-    await refresh(); d.close(); toast(T`Réglages enregistrés, un e-mail de test est parti`);
+    await api("POST", "/api/notify", { topics: Object.fromEntries(Object.keys(S.notify).map((k) => [k, f.has(k)])), days });
+    await refresh(); d.close(); toast(T`Choix enregistré`);
   }));
 }
 
@@ -1458,11 +1472,13 @@ function pageSettings() {
       S.serverCa && card("server", T`Autorité interne`, "wide", null, serverCASection()),
       card("trash", T`Corbeille des certificats`, "wide", null, trashSection()),
       card("mail", T`Notifications`, "", S.alerts,
-        h("p", null, S.mail ? (S.mail.successes ? T`Les échecs, les expirations proches, les renouvellements et les installations réussis sont envoyés à ${S.mail.to}.` : T`Les échecs et les expirations proches sont envoyés à ${S.mail.to}.`) : T`Recevez un e-mail en cas d'échec ou d'expiration proche.`),
+        h("p", null, S.mail ? T`Les e-mails sont envoyés à ${S.mail.to}.` : T`Recevez un e-mail en cas d'échec ou d'expiration proche.`),
         S.mail?.fromFile && h("p", null, T`Ce réglage vient de server.json. S'il est modifié ici, c'est celui d'ici qui compte.`),
+        S.alerts && h("p", null, T`Notifications choisies : ${Object.values(S.notify).filter(Boolean).length} sur ${Object.keys(S.notify).length}.`),
         S.webhook && h("p", null, T`Les alertes partent aussi vers le webhook de server.json.`),
         h("div", { class: "actions" },
           h("button", { class: S.mail ? "btn" : "btn main", onclick: dlgMail }, S.mail ? T`Modifier` : T`Configurer l'e-mail (SMTP)`),
+          S.alerts && h("button", { class: "btn", onclick: dlgNotify }, T`Choisir les notifications`),
           S.mailTexts && h("button", { class: "btn", onclick: dlgMailTexts }, T`Personnaliser les e-mails`),
           S.alerts && h("button", { class: "btn", onclick: async () => { try { await api("POST", "/api/alerts/test"); toast(T`Alerte de test envoyée`); } catch (x) { toast(x.message); } } }, T`Envoyer une alerte de test`),
           S.mail && h("button", { class: "btn danger", onclick: () => confirmDialog(T`Désactiver l'e-mail`, T`Vous ne recevrez plus de notification par e-mail. Le réglage et son mot de passe seront effacés.`, T`Désactiver`, async () => { await api("DELETE", "/api/mail"); toast(T`E-mail désactivé`); await refresh(); }) }, T`Désactiver`))),

@@ -135,6 +135,7 @@ func (s *Server) api() []action {
 		{"POST /api/mail", roleAdmin, s.mailSave},
 		{"DELETE /api/mail", roleAdmin, s.mailDelete},
 		{"POST /api/mail/texts", roleAdmin, s.mailTextsSave},
+		{"POST /api/notify", roleAdmin, s.notifySave},
 		{"POST /api/siem", roleAdmin, s.siemSave},
 		{"DELETE /api/siem", roleAdmin, s.siemDelete},
 		{"POST /api/backup/prepare", roleAdmin, s.backupPrepare},
@@ -718,7 +719,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if me.role >= roleAdmin { // les réglages ne sont pas envoyés aux autres
 		out["trash"], out["pfxDefault"] = db.trashView(), db.PFXPassEnc != ""
 		out["alerts"], out["webhook"], out["alertDays"] = s.alertsConfigured(), s.cfg.Alerts.WebhookURL != "", s.alertDays()
-		out["mail"], out["mailTexts"] = s.mailView(), s.mailTextsView()
+		out["mail"], out["mailTexts"], out["notify"] = s.mailView(), s.mailTextsView(), db.topics()
 		out["ldap"], out["accounts"] = s.ldapView(), accountsView(db)
 		out["keys"], out["siem"] = keysView(db), s.siemView(db)
 		out["backup"], out["backupReminder"] = s.backupView(db, time.Now()), db.Backup == nil && !db.BackupQuiet

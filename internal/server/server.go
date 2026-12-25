@@ -235,20 +235,21 @@ func (s *Server) eventBy(r *http.Request, level, format string, a ...any) {
 		log.Printf("journal : %v", err)
 	}
 	if level == "error" {
-		s.queue(alert{msg, mailAlert})
+		s.queue(topicOf(format), alert{msg, mailAlert})
 	}
 }
 
 // success journalise une bonne nouvelle, et l'envoie par e-mail si c'est demandé.
 func (s *Server) success(r *http.Request, format string, a ...any) {
 	s.eventBy(r, "info", format, a...)
-	if m := s.store.View().Mail; m != nil && !m.Off && m.Successes {
-		s.queue(alert{fmt.Sprintf(format, a...), mailSuccess})
+	if s.mailOn() {
+		s.queue(topicOf(format), alert{fmt.Sprintf(format, a...), mailSuccess})
 	}
 }
 
-func (s *Server) queue(a alert) {
-	if s.cfg.Trial {
+// queue prépare un envoi, sauf si ce sujet n'est pas demandé.
+func (s *Server) queue(topic string, a alert) {
+	if s.cfg.Trial || !s.wants(topic) {
 		return
 	}
 	select {

@@ -262,13 +262,13 @@ func TestMail(t *testing.T) {
 		port, got := fakeSMTP(t, cert, sec == "tls")
 		in := func(extra map[string]any) map[string]any {
 			m := map[string]any{"host": "localhost", "port": port, "security": sec, "user": "robot", "password": "secret-smtp",
-				"from": "Certmanager <certs@exemple.fr>", "to": "a@exemple.fr; b@exemple.fr", "days": []int{20, 5}, "ca": pki.CertPEM(ca), "successes": true}
+				"from": "Certmanager <certs@exemple.fr>", "to": "a@exemple.fr; b@exemple.fr", "ca": pki.CertPEM(ca)}
 			for k, v := range extra {
 				m[k] = v
 			}
 			return m
 		}
-		for _, x := range []map[string]any{{"ca": ""}, {"password": "faux"}, {"password": ""}, {"to": "pas une adresse"}, {"from": "a@b.fr\r\nBcc: x@y.fr"}, {"host": "https://x"}, {"days": []int{}}} {
+		for _, x := range []map[string]any{{"ca": ""}, {"password": "faux"}, {"password": ""}, {"to": "pas une adresse"}, {"from": "a@b.fr\r\nBcc: x@y.fr"}, {"host": "https://x"}} {
 			if code, _ := c.call("POST", "/api/mail", in(x)); code == 200 || s.store.View().Mail != nil {
 				t.Fatalf("%s : réglage accepté : %v", sec, x)
 			}
@@ -288,12 +288,15 @@ func TestMail(t *testing.T) {
 		if code, _ := c.call("POST", "/api/mail", in(map[string]any{"password": "", "host": "127.0.0.1"})); code == 200 {
 			t.Error("mot de passe enregistré envoyé à un autre serveur")
 		}
+		if code, out := c.call("POST", "/api/notify", map[string]any{"topics": map[string]bool{"installed": true}, "days": []int{20, 5}}); code != 200 {
+			t.Fatal(out)
+		}
 		if !slices.Equal(s.alertDays(), []int{20, 5}) {
 			t.Error("rappels ignorés")
 		}
 		s.event("error", "Échec à corriger")
-		s.success(nil, "Certificat installé")
-		for _, want := range []string{"Échec à corriger", "Certificat installé"} {
+		s.success(nil, "%s installé sur %s", "Certificat", "SRV")
+		for _, want := range []string{"Échec à corriger", "Certificat installé sur SRV"} {
 			if err := s.notify(<-s.notifyCh); err != nil {
 				t.Fatal(err)
 			}

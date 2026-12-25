@@ -22,20 +22,21 @@ import (
 
 // MailSettings est le réglage SMTP fait dans l'interface ; il remplace celui de server.json.
 type MailSettings struct {
-	Off       bool   `json:"off"` // désactivé dans l'interface, même si server.json contient un réglage
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Security  string `json:"security"` // starttls | tls | none | auto (server.json : STARTTLS si proposé)
-	User      string `json:"user"`
-	PassEnc   string `json:"passEnc"`
-	From      string `json:"from"`
-	To        string `json:"to"`
-	CA        string `json:"ca"` // autorité interne, en PEM
-	Successes bool   `json:"successes"`
-	FoundOff  bool   `json:"foundOff"` // pas d'alerte pour les certificats non gérés de SSL Discovery
-	Days      []int  `json:"days"`
+	Off      bool   `json:"off"` // désactivé dans l'interface, même si server.json contient un réglage
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Security string `json:"security"` // starttls | tls | none | auto (server.json : STARTTLS si proposé)
+	User     string `json:"user"`
+	PassEnc  string `json:"passEnc"`
+	From     string `json:"from"`
+	To       string `json:"to"`
+	CA       string `json:"ca"` // autorité interne, en PEM
 
-	AddressOff bool `json:"addressOff,omitempty"` // pas d'alerte quand un agent change d'adresse
+	// Cases des versions antérieures à la 1.31, relues par notifyChoice.
+	Successes  bool  `json:"successes,omitempty"`
+	FoundOff   bool  `json:"foundOff,omitempty"`
+	AddressOff bool  `json:"addressOff,omitempty"`
+	Days       []int `json:"days,omitempty"`
 }
 
 const (
@@ -64,7 +65,7 @@ func (s *Server) mailConf() (*MailSettings, string, error) {
 	if a.SMTPHost == "" {
 		return nil, "", nil
 	}
-	m := &MailSettings{Host: a.SMTPHost, Port: a.SMTPPort, Security: "auto", User: a.SMTPUser, From: a.MailFrom, To: a.MailTo, Days: a.Days}
+	m := &MailSettings{Host: a.SMTPHost, Port: a.SMTPPort, Security: "auto", User: a.SMTPUser, From: a.MailFrom, To: a.MailTo}
 	if m.Port == 0 {
 		m.Port = 587
 	}
@@ -79,13 +80,6 @@ func (s *Server) mailOn() bool {
 		return !m.Off
 	}
 	return s.cfg.Alerts.SMTPHost != ""
-}
-
-func (s *Server) alertDays() []int {
-	if m := s.store.View().Mail; m != nil && len(m.Days) > 0 {
-		return m.Days
-	}
-	return s.cfg.Alerts.Days
 }
 
 // tlsConfig vérifie toujours le serveur ; ca ajoute une autorité interne à celles du système.
@@ -269,19 +263,16 @@ func (s *Server) sendMail(m *MailSettings, pass string, texts *MailTexts, kind, 
 // ---- Réglage dans l'interface ----
 
 type mailView struct {
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Security  string `json:"security"`
-	User      string `json:"user"`
-	HasPass   bool   `json:"hasPassword"`
-	From      string `json:"from"`
-	FromName  string `json:"fromName"`
-	To        string `json:"to"`
-	CA        string `json:"ca"`
-	Successes bool   `json:"successes"`
-	Found     bool   `json:"found"`
-	Address   bool   `json:"address"`
-	FromFile  bool   `json:"fromFile"`
+	Host     string `json:"host"`
+	Port     int    `json:"port"`
+	Security string `json:"security"`
+	User     string `json:"user"`
+	HasPass  bool   `json:"hasPassword"`
+	From     string `json:"from"`
+	FromName string `json:"fromName"`
+	To       string `json:"to"`
+	CA       string `json:"ca"`
+	FromFile bool   `json:"fromFile"`
 }
 
 func (s *Server) mailView() *mailView {
@@ -296,7 +287,7 @@ func (s *Server) mailView() *mailView {
 	if t := s.store.View().MailTexts; t != nil && t.FromName != "" {
 		name = t.FromName
 	}
-	return &mailView{m.Host, m.Port, m.Security, m.User, pass != "" || m.PassEnc != "", from, name, m.To, m.CA, m.Successes, !m.FoundOff, !m.AddressOff, s.store.View().Mail == nil}
+	return &mailView{m.Host, m.Port, m.Security, m.User, pass != "" || m.PassEnc != "", from, name, m.To, m.CA, s.store.View().Mail == nil}
 }
 
 func validHost(h string) bool {
@@ -308,16 +299,12 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		Host, Security, User, Password, From, FromName, To, CA string
 		Port                                                   int
-		Successes, Found                                       bool
-		Address                                                *bool // absent : une page ouverte avant la 1.20
-		Days                                                   []int
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
 	m := &MailSettings{Host: strings.TrimSpace(in.Host), Port: in.Port, Security: in.Security, User: strings.TrimSpace(in.User),
-		To: strings.TrimSpace(in.To), Successes: in.Successes, FoundOff: !in.Found,
-		AddressOff: in.Address != nil && !*in.Address}
+		To: strings.TrimSpace(in.To)}
 	if !validHost(m.Host) {
 		return nil, bad("indiquez le nom du serveur SMTP, sans « https:// » ni port")
 	}
@@ -350,14 +337,6 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if m.CA, err = cleanCA(in.CA); err != nil {
 		return nil, err
 	}
-	for _, d := range in.Days {
-		if d < 1 || d > 365 {
-			return nil, bad("les rappels doivent être compris entre 1 et 365 jours")
-		}
-	}
-	if m.Days = in.Days; len(m.Days) == 0 {
-		return nil, bad("indiquez au moins un rappel avant l'expiration, par exemple 30")
-	}
 	pass := ""
 	if m.User != "" {
 		if m.Security == "none" && !isLoopback(m.Host) {
@@ -380,6 +359,7 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return nil, bad("Rien n'a été enregistré, l'e-mail de test a échoué : %v", err)
 	}
 	if err := s.store.Update(func(d *DB) error {
+		d.Notify = d.notifyChoice() // les anciennes cases disparaissent avec l'ancien réglage
 		d.Mail = m
 		if d.MailTexts == nil {
 			d.MailTexts = &MailTexts{}
@@ -394,7 +374,11 @@ func (s *Server) mailSave(_ http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 func (s *Server) mailDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
-	if err := s.store.Update(func(d *DB) error { d.Mail = &MailSettings{Off: true}; return nil }); err != nil {
+	if err := s.store.Update(func(d *DB) error {
+		d.Notify = d.notifyChoice()
+		d.Mail = &MailSettings{Off: true}
+		return nil
+	}); err != nil {
 		return nil, err
 	}
 	s.eventBy(r, "warn", "Notifications par e-mail désactivées par %s", s.who(r))

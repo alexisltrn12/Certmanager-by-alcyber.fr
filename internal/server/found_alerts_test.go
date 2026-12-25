@@ -120,7 +120,7 @@ func TestMailTexts(t *testing.T) {
 		t.Error("personnalisation proposée sans e-mail réglé")
 	}
 	conf := map[string]any{"host": "localhost", "port": port, "security": "starttls", "user": "robot", "password": "secret-smtp",
-		"from": "Ancien <certs@exemple.fr>", "to": "a@exemple.fr", "days": []int{20}, "ca": pki.CertPEM(ca), "found": true}
+		"from": "Ancien <certs@exemple.fr>", "to": "a@exemple.fr", "ca": pki.CertPEM(ca)}
 	if code, out := c.call("POST", "/api/mail", conf); code != 200 {
 		t.Fatal(out)
 	}

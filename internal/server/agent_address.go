@@ -66,11 +66,9 @@ func (s *Server) noteAddress(a *Agent, r *http.Request) error {
 		return err
 	}
 	s.eventBy(r, "warn", "Le serveur %s se connecte depuis une nouvelle adresse : %s au lieu de %s", a.Name, ip, old)
-	if m := s.store.View().Mail; m == nil || !m.AddressOff {
-		s.queue(alert{"Le serveur " + a.Name + " se connecte depuis une nouvelle adresse : " + ip + " au lieu de " + old + ".\n\n" +
-			"Si vous avez changé l'adresse de cette machine, confirmez-la dans « Serveurs ». Sinon, son accès a peut-être été copié : " +
-			"retirez ce serveur dans « Serveurs », puis remplacez ses certificats.", mailAlert})
-	}
+	s.queue(aboutAddress, alert{"Le serveur " + a.Name + " se connecte depuis une nouvelle adresse : " + ip + " au lieu de " + old + ".\n\n" +
+		"Si vous avez changé l'adresse de cette machine, confirmez-la dans « Serveurs ». Sinon, son accès a peut-être été copié : " +
+		"retirez ce serveur dans « Serveurs », puis remplacez ses certificats.", mailAlert})
 	return nil
 }
 

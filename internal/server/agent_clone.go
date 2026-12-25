@@ -167,7 +167,7 @@ func (s *Server) checkMachine(a *Agent, in *proto.Identity, r *http.Request) err
 	}
 	if seen != nil {
 		s.eventBy(r, "warn", "Copie bloquée : une autre machine (%s, %s) utilise l'accès du serveur %s", seen.host(), ip, a.Name)
-		s.queue(alert{"Une autre machine (" + seen.host() + ", " + ip + ") utilise l'accès du serveur " + a.Name + ". Elle est bloquée et ne reçoit aucun certificat.\n\n" +
+		s.queue(aboutClone, alert{"Une autre machine (" + seen.host() + ", " + ip + ") utilise l'accès du serveur " + a.Name + ". Elle est bloquée et ne reçoit aucun certificat.\n\n" +
 			"Si vous avez cloné ce serveur, reliez la copie à part : « Serveurs », puis « Ajouter un serveur ». Si c'est la même machine, " +
 			"par exemple avec une nouvelle carte réseau, confirmez-la dans « Serveurs ». Si vous ne la connaissez pas, " +
 			"retirez ce serveur, puis remplacez ses certificats.", mailAlert})

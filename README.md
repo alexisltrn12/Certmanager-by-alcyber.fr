@@ -332,10 +332,13 @@ Le renouvellement se fait au dernier tiers de la validité, sauf réglage contra
 ## Notifications par e-mail
 
 « Réglages », puis « Configurer l'e-mail (SMTP) ». Un message de test part d'abord : le réglage n'est enregistré que
-s'il est accepté. Le mot de passe est chiffré. Vous êtes prévenu des échecs, des expirations proches et des serveurs
-qui ne répondent plus et, si vous cochez la case, des renouvellements et installations réussis. Une autre case, cochée au
-départ, concerne les certificats non gérés trouvés par SSL Discovery. La dernière, cochée aussi, concerne les
-[agents qui changent d'adresse](#adresse-des-agents).
+s'il est accepté. Le mot de passe est chiffré.
+
+« Choisir les notifications » règle ce qui vous est envoyé, sujet par sujet : renouvellements et installations en échec,
+expirations, serveurs muets, [changements d'adresse](#adresse-des-agents), copies d'une machine, sauvegardes, mises à jour
+et autres problèmes. Au départ, tous les problèmes sont cochés, et les bonnes nouvelles (renouvelé, installé, mis à jour) ne
+le sont pas. Les rappels avant l'expiration se règlent au même endroit. Ce choix vaut aussi pour le webhook, qui ne reçoit
+jamais les bonnes nouvelles. Un sujet décoché reste noté dans le journal.
 
 Le nom de l'expéditeur, par exemple « Certmanager EXEMPLE.FR », se règle à côté de son adresse. Certaines messageries
 imposent le leur.
@@ -701,7 +704,7 @@ privées des certificats installés sur ce serveur. Certmanager retient donc les
 - **Vous n'avez rien changé** : retirez le serveur, son accès est coupé aussitôt. Remplacez ensuite ses certificats.
 
 L'agent n'est pas bloqué en attendant, pour ne pas empêcher un renouvellement. Si vos machines changent souvent d'adresse,
-décochez l'alerte dans les réglages de l'e-mail : l'avertissement reste affiché dans « Serveurs ». La première adresse
+décochez ce sujet dans « Choisir les notifications » : l'avertissement reste affiché dans « Serveurs ». La première adresse
 vue après la mise à jour en 1.20 sert de référence. Derrière un proxy, déclarez-le dans
 [`trusted_proxies`](#derrière-nginx-ou-un-autre-proxy), sinon tous les agents semblent avoir la même adresse. Une copie
 utilisée depuis la même adresse, par exemple derrière la même box, n'est pas détectée ainsi : c'est le rôle de la partie suivante.
@@ -858,7 +861,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Serveur dans Docker | environnement de test seulement (x86-64) |
 | Reprise des données de la 1.7 dans la base | environnement de test seulement, sous Linux |
 | Alertes par e-mail | environnement de test seulement (STARTTLS, TLS) |
-| Alertes sur les certificats non gérés, e-mails personnalisés | environnement de test seulement |
+| Alertes sur les certificats non gérés, e-mails personnalisés, choix des notifications | environnement de test seulement |
 | Active Directory | environnement de test seulement (contrôleur de domaine Samba, LDAPS) |
 | SSL Discovery sous Linux et sur le réseau | environnement de test seulement (Nginx) |
 | SSL Discovery sous Windows | pas encore testé sur une vraie machine |

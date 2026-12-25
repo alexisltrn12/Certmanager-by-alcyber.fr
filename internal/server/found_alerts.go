@@ -112,7 +112,7 @@ func (s *Server) foundOn(db *DB, now time.Time) map[string]*dueCert {
 
 // checkFound prévient, en un seul message, des certificats non gérés qui arrivent à expiration.
 func (s *Server) checkFound(db *DB, now time.Time) {
-	if !s.alertsConfigured() || db.Mail != nil && db.Mail.FoundOff {
+	if !s.alertsConfigured() || !db.topics()[aboutFound] {
 		return
 	}
 	found := s.foundOn(db, now)
@@ -161,7 +161,7 @@ func (s *Server) checkFound(db *DB, now time.Time) {
 		names = append(names, f.Name)
 	}
 	s.event("warn", "Certificats non gérés expirés ou bientôt expirés : %s", clip(strings.Join(names, ", "), 500))
-	s.queue(alert{foundText(due), mailFound})
+	s.queue(aboutFound, alert{foundText(due), mailFound})
 }
 
 func foundText(due []*dueCert) string {

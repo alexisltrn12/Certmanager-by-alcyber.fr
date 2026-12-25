@@ -114,6 +114,7 @@ var eventKinds = map[string]eventKind{
 	"Connexion par annuaire désactivée par %s":                                            {"settings.ldap_disabled", []string{"user"}},
 	"Notifications par e-mail réglées sur %s par %s":                                      {"settings.mail_changed", nil},
 	"Notifications par e-mail désactivées par %s":                                         {"settings.mail_disabled", nil},
+	"Choix des notifications modifié par %s":                                              {"settings.notify_changed", nil},
 	"Textes des e-mails modifiés par %s":                                                  {"settings.mail_texts_changed", nil},
 	"Adresse de l'interface réglée sur %s par %s":                                         {"settings.web_changed", []string{"", "user"}},
 	"Adresse de l'interface retirée par %s":                                               {"settings.web_removed", []string{"user"}},

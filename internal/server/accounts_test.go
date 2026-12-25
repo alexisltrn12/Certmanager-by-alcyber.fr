@@ -79,7 +79,7 @@ func TestRoles(t *testing.T) {
 		if code != 200 || out["role"] != r.key() {
 			t.Error(code, out["role"])
 		}
-		for _, k := range []string{"mail", "mailTexts", "ldap", "accounts", "trash", "alerts", "webhook", "alertDays", "pfxDefault", "update"} {
+		for _, k := range []string{"mail", "mailTexts", "notify", "ldap", "accounts", "trash", "alerts", "webhook", "alertDays", "pfxDefault", "update"} {
 			if _, ok := out[k]; ok {
 				t.Errorf("réglage %s envoyé au rôle %s", k, r)
 			}

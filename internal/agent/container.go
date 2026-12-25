@@ -23,6 +23,8 @@ import (
 
 type container struct {
 	id     string
+	pidNS  string // espaces de noms du conteneur, d'après Docker
+	mntNS  string
 	name   string
 	kind   string // nginx ou apache
 	image  string
@@ -44,6 +46,7 @@ type mount struct {
 	Src  string `json:"src"`
 	Dst  string `json:"dst"`
 	File bool   `json:"file,omitempty"`
+	Ino  uint64 `json:"ino,omitempty"` // d'un fichier monté seul, tel que le conteneur le voit
 }
 
 // below donne la place de p dans dir, si p s'y trouve.
@@ -134,7 +137,7 @@ func (b *container) glob(pattern string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := b.root.Open(inRoot(real))
+	f, err := b.root.OpenFile(inRoot(real), os.O_RDONLY|openNow, 0)
 	if err != nil {
 		return nil, err
 	}
@@ -218,13 +221,13 @@ func (b *container) read(p string) (*confFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := b.root.Open(inRoot(real))
+	f, err := b.root.OpenFile(inRoot(real), os.O_RDONLY|openNow, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
 	out := &confFile{path: p, real: b.label(real), inner: real}
-	if out.data, err = readRegular(f); err != nil {
+	if out.data, err = readRegular(f, maxConfSize); err != nil {
 		return nil, err
 	}
 	if h, _ := b.mapped(real); h != "" {
@@ -363,6 +366,23 @@ func (m *mount) open(p string) (*os.Root, string, error) {
 	return root, rel, err
 }
 
+// openFile ouvre un fichier monté seul, et vérifie que c'est encore celui du conteneur : un lien a pu prendre sa place.
+func (m *mount) openFile(flag int) (*os.File, error) {
+	f, err := os.OpenFile(m.Src, flag|openNow, 0)
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err == nil && (!st.Mode().IsRegular() || m.Ino != 0 && inode(st) != m.Ino) {
+		err = fmt.Errorf("%s a été remplacé sur la machine, et le conteneur utilise encore l'ancien : redémarrez le conteneur, puis relancez l'analyse", m.Src)
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
+}
+
 // snapshot garde un fichier avant de le changer. Sans montage, c'est un fichier ordinaire de la machine.
 func (m *mount) snapshot(p string) (saved, error) {
 	if m == nil {
@@ -372,7 +392,7 @@ func (m *mount) snapshot(p string) (saved, error) {
 	var f *os.File
 	var err error
 	if m.File {
-		f, err = os.Open(m.Src)
+		f, err = m.openFile(os.O_RDONLY)
 	} else {
 		root, rel, e := m.open(p)
 		if e != nil {
@@ -389,7 +409,7 @@ func (m *mount) snapshot(p string) (saved, error) {
 		if e != nil {
 			return s, e
 		}
-		f, err = root.Open(rel)
+		f, err = root.OpenFile(rel, os.O_RDONLY|openNow, 0)
 	}
 	if err != nil {
 		return s, err
@@ -400,7 +420,7 @@ func (m *mount) snapshot(p string) (saved, error) {
 		return s, err
 	}
 	s.exists, s.mode, s.own = true, st.Mode().Perm(), sameOwner(st, p)
-	s.data, err = readRegular(f)
+	s.data, err = readRegular(f, maxConfSize)
 	return s, err
 }
 
@@ -410,11 +430,13 @@ func (m *mount) replace(p string, data []byte, mode os.FileMode, own func(*os.Fi
 	}
 	if m.File {
 		// Un fichier monté seul doit rester le même : le conteneur garderait l'ancien. Le journal couvre un arrêt au milieu.
-		f, err := os.OpenFile(m.Src, os.O_WRONLY|os.O_TRUNC, 0)
+		f, err := m.openFile(os.O_WRONLY)
 		if err != nil {
 			return err
 		}
-		_, err = f.Write(data)
+		if err = f.Truncate(0); err == nil {
+			_, err = f.Write(data)
+		}
 		return errors.Join(err, f.Sync(), f.Close())
 	}
 	root, rel, err := m.open(p)

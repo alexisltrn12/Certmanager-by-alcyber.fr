@@ -65,12 +65,12 @@ func (w *webConf) onHost(p string) string {
 
 // loadPair relit un certificat et sa clé sur le disque.
 func loadPair(cert, key, chain string) (*pki.Material, error) {
-	b, err := os.ReadFile(cert)
+	b, err := readFile(cert, maxConfSize)
 	if err != nil {
 		return nil, err
 	}
 	if chain != "" {
-		if more, err := os.ReadFile(chain); err == nil {
+		if more, err := readFile(chain, maxConfSize); err == nil {
 			b = append(append(b, '\n'), more...)
 		}
 	}
@@ -78,7 +78,7 @@ func loadPair(cert, key, chain string) (*pki.Material, error) {
 	if err != nil {
 		return nil, err
 	}
-	kb, err := os.ReadFile(key)
+	kb, err := readFile(key, maxConfSize)
 	if err != nil {
 		return nil, err
 	}

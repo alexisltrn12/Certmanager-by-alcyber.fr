@@ -208,9 +208,14 @@ func (d smbDest) Close() error {
 	defer d.stop()
 	return errors.Join(d.Share.Umount(), d.session.Logoff(), ignoreClosed(d.conn.Close()))
 }
-func (d smbDest) List() ([]string, error) {
+func (d smbDest) List() (out []string, err error) {
+	// La bibliothèque SMB plante sur une réponse mal formée : ce n'est qu'une sauvegarde ratée, pas l'arrêt du serveur.
+	defer func() {
+		if recover() != nil {
+			out, err = nil, errors.New("le partage a envoyé une réponse illisible")
+		}
+	}()
 	list, err := d.Share.ReadDir(d.dir)
-	var out []string
 	for _, e := range list {
 		if e.Mode().IsRegular() {
 			out = append(out, e.Name())

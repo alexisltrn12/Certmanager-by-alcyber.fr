@@ -21,6 +21,10 @@ import (
 //go:embed windows.ps1
 var psScript string
 
+const openNow = 0
+
+func inode(os.FileInfo) uint64 { return 0 }
+
 // Les droits viennent du dossier parent (héritage des ACL).
 func sameOwner(os.FileInfo, string) func(*os.File) error { return nil }
 

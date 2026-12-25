@@ -28,6 +28,8 @@ type process struct {
 	started   time.Time
 	outside   bool   // dans un conteneur
 	container string // son identifiant, chez Docker
+	pidNS     string
+	mntNS     string
 }
 
 var containerID = regexp.MustCompile(`[0-9a-f]{64}`)
@@ -78,6 +80,8 @@ func processes() (out []process) {
 		ns, err := os.Readlink(dir + "/ns/pid")
 		p.container = containerOf(dir)
 		p.outside = err == nil && ns != mine || p.container != self
+		p.pidNS = ns
+		p.mntNS, _ = os.Readlink(dir + "/ns/mnt")
 		out = append(out, p)
 	}
 	return
@@ -162,11 +166,11 @@ func (c *Config) readWeb(ctx context.Context, kind string, strict bool, box *con
 	if kind != "nginx" && kind != "apache" {
 		return nil, fmt.Errorf("type %q inconnu", kind)
 	}
-	all, id := processes(), ""
+	all := processes()
+	ps := within(all, "")
 	if box != nil {
-		id = box.id
+		ps = box.own(all)
 	}
-	ps := within(all, id)
 	m, err := master(ps, kind)
 	if err != nil {
 		return nil, err
@@ -390,10 +394,10 @@ func certbotUse(ctx context.Context, sites []proto.Site) (out []proto.Certbot) {
 			}
 			return nil
 		}
-		if st, err := os.Stat(path); err != nil || !st.Mode().IsRegular() || st.Size() > maxScanSize {
+		b, err := readFile(path, maxScanSize)
+		if err != nil {
 			return nil
 		}
-		b, _ := os.ReadFile(path)
 		if strings.Contains(string(b), "/etc/letsencrypt/") {
 			text[path] = uncomment(string(b))
 		}

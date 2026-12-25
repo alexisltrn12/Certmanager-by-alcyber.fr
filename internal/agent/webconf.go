@@ -94,24 +94,29 @@ func readConf(path string) (*confFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := os.Open(real)
+	b, err := readFile(real, maxConfSize)
+	return &confFile{path: path, real: real, data: b}, err
+}
+
+// readFile ouvre sans attendre : un tube nommé (FIFO) à la place du fichier bloquerait l'agent pour toujours.
+func readFile(path string, limit int64) ([]byte, error) {
+	f, err := os.OpenFile(path, os.O_RDONLY|openNow, 0)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	b, err := readRegular(f)
-	return &confFile{path: path, real: real, data: b}, err
+	return readRegular(f, limit)
 }
 
-func readRegular(f *os.File) ([]byte, error) {
+func readRegular(f *os.File, limit int64) ([]byte, error) {
 	st, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	if !st.Mode().IsRegular() || st.Size() > maxConfSize {
+	if !st.Mode().IsRegular() || st.Size() > limit {
 		return nil, errUnusual
 	}
-	return io.ReadAll(io.LimitReader(f, maxConfSize))
+	return io.ReadAll(io.LimitReader(f, limit))
 }
 
 func (w *webConf) stat(p string) (os.FileInfo, error) {

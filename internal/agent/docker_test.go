@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -390,5 +391,53 @@ func TestDockerRefused(t *testing.T) {
 				t.Errorf("%q : %s", s.ID, s.Problem)
 			}
 		})
+	}
+}
+
+// Un programme de la machine qui se range dans un groupe de contrôle au nom du conteneur n'est pas pris pour le sien.
+func TestDockerImpostor(t *testing.T) {
+	r := newRig(t, "nginx", map[string]string{"conf.d/site.conf": "server { listen 443 ssl; server_name site; ssl_certificate /etc/nginx/certs/site.crt; ssl_certificate_key /etc/nginx/certs/site.key; }\n"})
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Skip(err)
+	}
+	b, _ := os.ReadFile(sleep)
+	fake := filepath.Join(r.dir, "nginx")
+	os.WriteFile(fake, b, 0o755)
+	id := docker(t, "run", "-d", "--name", r.name, "nginx:alpine")
+	t.Cleanup(func() { exec.Command("docker", "rm", "-fv", r.name).Run() })
+
+	group := "/sys/fs/cgroup"
+	if !exists(group + "/cgroup.procs") { // cgroup v1
+		group += "/systemd"
+	}
+	group = filepath.Join(group, "essai-"+id)
+	if err := os.Mkdir(group, 0o755); err != nil {
+		t.Skip(err)
+	}
+	cmd := exec.Command(fake, "120")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait(); os.Remove(group) })
+	if err := os.WriteFile(filepath.Join(group, "cgroup.procs"), []byte(strconv.Itoa(cmd.Process.Pid)), 0); err != nil {
+		t.Skip(err)
+	}
+	if got := containerOf("/proc/" + strconv.Itoa(cmd.Process.Pid)); got != id {
+		t.Fatalf("groupe de contrôle %q", got)
+	}
+	var box *container
+	for range 40 {
+		if box, err = findContainer(t.Context(), "nginx", r.name); err == nil {
+			break
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer box.close()
+	if box.pid == cmd.Process.Pid || len(within(processes(), id)) <= len(box.own(processes())) {
+		t.Error("programme de la machine pris pour celui du conteneur")
 	}
 }

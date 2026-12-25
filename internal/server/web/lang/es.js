@@ -1283,6 +1283,8 @@ loadCatalog({
   "numéro de version illisible": "número de versión ilegible",
   "place insuffisante sur la machine : {0} Mo libres sont nécessaires pour copier les données": "espacio insuficiente en la máquina: se necesitan {0} MB libres para copiar los datos",
   "retour demandé sur la machine": "vuelta solicitada en la máquina",
+  "le partage a envoyé une réponse illisible": "el recurso compartido ha enviado una respuesta ilegible",
+  "réponse trop longue": "respuesta demasiado larga",
   "réponse de Docker illisible": "respuesta de Docker ilegible",
   "signature de l'image illisible": "firma de la imagen ilegible",
   "une mise à jour est déjà en cours": "ya hay una actualización en curso",

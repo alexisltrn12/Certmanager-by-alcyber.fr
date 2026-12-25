@@ -75,11 +75,23 @@ func runFull(ctx context.Context, argv []string, env ...string) (string, error) 
 	return out, nil
 }
 
+const maxOutput = 64 << 20
+
+// capped arrête une commande qui écrit sans fin : elle remplirait la mémoire de la machine.
+type capped struct{ buf *bytes.Buffer } // sans exposer ReadFrom, qui contournerait la limite
+
+func (c *capped) Write(b []byte) (int, error) {
+	if c.buf.Len()+len(b) > maxOutput {
+		return 0, errors.New("réponse trop longue")
+	}
+	return c.buf.Write(b)
+}
+
 // runOut ne rend que la sortie normale : « docker exec » peut glisser les messages d'erreur au milieu d'une ligne.
 func runOut(ctx context.Context, argv []string) (string, error) {
 	var out, msg bytes.Buffer
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
-	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &out, &msg, 5*time.Second
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &capped{&out}, &capped{&msg}, 5*time.Second
 	if err := cmd.Run(); err != nil {
 		return "", fmt.Errorf("%s : %v : %s", strings.Join(argv, " "), err, tail(strings.TrimSpace(strings.ToValidUTF8(msg.String(), "?"))))
 	}

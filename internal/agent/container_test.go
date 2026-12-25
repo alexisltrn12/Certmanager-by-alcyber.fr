@@ -3,13 +3,16 @@
 package agent
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // Le « conteneur » est ici un dossier : root est ce qu'il voit, src un dossier de la machine qui y est monté (par un lien physique).
@@ -189,5 +192,92 @@ func TestCgroupContainer(t *testing.T) {
 		if got := cgroupContainer(text); got != want {
 			t.Errorf("%q : %q", text, got)
 		}
+	}
+}
+
+// Un tube nommé ne rend jamais la main à qui l'ouvre simplement.
+func TestReadNeverWaits(t *testing.T) {
+	b, dir := fakeBox(t)
+	p := filepath.Join(dir, "tube")
+	if err := syscall.Mkfifo(p, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m := &mount{Src: p, Dst: "/tube", File: true}
+	for name, fn := range map[string]func() error{
+		"conteneur":  func() error { _, err := b.read("/tube"); return err },
+		"motif":      func() error { _, err := b.glob("/tube/*.conf"); return err },
+		"certificat": func() error { _, err := loadPair(p, p, ""); return err },
+		"machine":    func() error { _, err := readConf(p); return err },
+		"sauvegarde": func() error { _, err := m.snapshot(p); return err },
+		"remplacé":   func() error { return m.replace(p, []byte("x"), 0o600, nil) },
+	} {
+		done := make(chan error, 1)
+		go func() { done <- fn() }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("%s : tube accepté", name)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s : bloqué", name)
+		}
+	}
+}
+
+// Un fichier monté seul, remplacé par un lien, ne mène pas à un autre fichier de la machine.
+func TestSingleFileSwapped(t *testing.T) {
+	dir := t.TempDir()
+	one, other := filepath.Join(dir, "a.conf"), filepath.Join(dir, "autre")
+	write(t, dir, map[string]string{"a.conf": "a", "autre": "machine"})
+	st, _ := os.Stat(one)
+	m := &mount{Src: one, Dst: "/a.conf", File: true, Ino: inode(st)}
+	if s, err := m.snapshot(one); err != nil || string(s.data) != "a" {
+		t.Fatal(err)
+	}
+	os.Remove(one)
+	os.Symlink(other, one)
+	if _, err := m.snapshot(one); err == nil {
+		t.Error("autre fichier lu")
+	}
+	if err := m.replace(one, []byte("x"), 0o600, nil); err == nil {
+		t.Error("autre fichier écrit")
+	}
+	if b, _ := os.ReadFile(other); string(b) != "machine" {
+		t.Errorf("%s", b)
+	}
+}
+
+func TestContainerOwn(t *testing.T) {
+	mine, _ := os.Readlink("/proc/self/ns/pid")
+	b := &container{id: "c", pidNS: "p1", mntNS: "m1"}
+	ps := []process{
+		{pid: 1, container: "c", outside: true, pidNS: "p1", mntNS: "m1"},
+		{pid: 2, container: "c", outside: true, pidNS: "p1", mntNS: "m2"}, // PrivateTmp de systemd
+		{pid: 3, container: "c", outside: true, pidNS: mine, mntNS: "m0"}, // même groupe de contrôle seulement
+		{pid: 4, container: "d", outside: true, pidNS: "p1", mntNS: "m1"},
+	}
+	pids := func() (out []int) {
+		for _, p := range b.own(ps) {
+			out = append(out, p.pid)
+		}
+		return
+	}
+	if got := pids(); !slices.Equal(got, []int{1, 2}) {
+		t.Error(got)
+	}
+	b.pidNS, b.mntNS = mine, "m1" // --pid=host
+	if got := pids(); !slices.Equal(got, []int{1}) {
+		t.Error(got)
+	}
+}
+
+func TestRunOutLimit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	if _, err := runOut(ctx, []string{"cat", "/dev/zero"}); err == nil || ctx.Err() != nil {
+		t.Error(err, ctx.Err())
+	}
+	if out, err := runOut(ctx, []string{"echo", "a"}); err != nil || out != "a\n" {
+		t.Error(out, err)
 	}
 }

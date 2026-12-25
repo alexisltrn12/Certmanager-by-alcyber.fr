@@ -13,6 +13,16 @@ import (
 	"certmanager/internal/proto"
 )
 
+// openNow évite d'attendre à l'ouverture d'un tube nommé.
+const openNow = syscall.O_NONBLOCK
+
+func inode(st os.FileInfo) uint64 {
+	if s, ok := st.Sys().(*syscall.Stat_t); ok {
+		return s.Ino
+	}
+	return 0
+}
+
 // sameOwner reprend le propriétaire et les attributs du fichier remplacé : ACL et contexte SELinux.
 func sameOwner(st os.FileInfo, path string) func(*os.File) error {
 	s, ok := st.Sys().(*syscall.Stat_t)

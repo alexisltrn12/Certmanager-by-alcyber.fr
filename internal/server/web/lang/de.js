@@ -1283,6 +1283,8 @@ loadCatalog({
   "numéro de version illisible": "Versionsnummer nicht lesbar",
   "place insuffisante sur la machine : {0} Mo libres sont nécessaires pour copier les données": "zu wenig Platz auf dem Rechner: {0} MB müssen frei sein, um die Daten zu kopieren",
   "retour demandé sur la machine": "Rückkehr auf dem Rechner angefordert",
+  "le partage a envoyé une réponse illisible": "Die Freigabe hat eine nicht lesbare Antwort gesendet",
+  "réponse trop longue": "Antwort zu lang",
   "réponse de Docker illisible": "Antwort von Docker nicht lesbar",
   "signature de l'image illisible": "Image-Signatur nicht lesbar",
   "une mise à jour est déjà en cours": "eine Aktualisierung läuft bereits",

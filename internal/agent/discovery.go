@@ -7,7 +7,6 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -139,11 +138,7 @@ func scanFiles(ctx context.Context, f *findings, roots []string) (truncated bool
 				return fs.SkipAll
 			}
 			seen[path] = true
-			st, err := os.Stat(path)
-			if err != nil || !st.Mode().IsRegular() || st.Size() > maxScanSize {
-				return nil
-			}
-			b, err := os.ReadFile(path)
+			b, err := readFile(path, maxScanSize)
 			if err != nil {
 				return nil
 			}

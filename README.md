@@ -237,7 +237,7 @@ chemin, ni contenu de configuration. `allowed_paths` s'applique aussi à ces cha
 ### Dans un conteneur Docker
 
 Depuis la 1.27, « Gérer ce site » marche aussi quand Nginx ou Apache tourne dans un conteneur Docker, lancé avec Compose ou
-`docker run`. L'agent reste installé sur la machine, pas dans le conteneur, et doit être en 1.27.0 ou plus récent.
+`docker run`. L'agent reste installé sur la machine, pas dans le conteneur, et doit être en 1.27.0 ou plus récent (1.27.1 conseillée).
 
 La configuration et le dossier du certificat doivent venir de la machine :
 

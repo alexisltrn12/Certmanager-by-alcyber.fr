@@ -19,8 +19,11 @@ func dockerBin() string { return first("docker", "/usr/bin/docker", "/snap/bin/d
 
 // inspected est la partie utile de « docker inspect ».
 type inspected struct {
-	Name   string
-	State  struct{ Running, Paused bool }
+	Name  string
+	State struct {
+		Running, Paused bool
+		Pid             int
+	}
 	Mounts []struct{ Type, Source, Destination string }
 	Config struct {
 		Image  string
@@ -87,7 +90,15 @@ func containers(ctx context.Context, ps []process) (out []*container, other bool
 				err = e
 				continue
 			}
-			b, e := newContainer(p.container, kind, x, ps)
+			b := &container{id: p.container, kind: kind}
+			if !b.locate(x.State.Pid) {
+				continue // il vient de s'arrêter
+			}
+			if !slices.ContainsFunc(b.own(ps), func(q process) bool { return slices.Contains(webNames[kind], q.comm) }) {
+				other = true
+				continue
+			}
+			e = b.fill(x, ps)
 			if e != nil {
 				err = errors.Join(err, fmt.Errorf("%s : %w", strings.TrimPrefix(x.Name, "/"), e))
 				continue
@@ -102,13 +113,37 @@ func containers(ctx context.Context, ps []process) (out []*container, other bool
 	return
 }
 
-func newContainer(id, kind string, x *inspected, ps []process) (*container, error) {
-	m, err := master(within(ps, id), kind)
-	if err != nil {
-		return nil, err
+// locate retient les espaces de noms du conteneur, à partir du processus que Docker y a lancé.
+func (b *container) locate(pid int) bool {
+	if pid <= 0 {
+		return false
 	}
-	b := &container{id: id, kind: kind, name: strings.TrimPrefix(x.Name, "/"), image: x.Config.Image, labels: x.Config.Labels,
-		host: x.HostConfig.NetworkMode == "host", ports: map[string][]string{}, pid: m.pid, exe: m.exe, cmd: m.cmd}
+	var err1, err2 error
+	b.pidNS, err1 = os.Readlink(fmt.Sprintf("/proc/%d/ns/pid", pid))
+	b.mntNS, err2 = os.Readlink(fmt.Sprintf("/proc/%d/ns/mnt", pid))
+	return err1 == nil && err2 == nil
+}
+
+// own ne garde que les processus du conteneur. Le nom du groupe de contrôle ne suffit pas : un utilisateur de la machine
+// peut en créer un au même nom. Il ne peut pas, en revanche, entrer dans les espaces de noms du conteneur.
+func (b *container) own(ps []process) (out []process) {
+	mine, _ := os.Readlink("/proc/self/ns/pid")
+	for _, p := range within(ps, b.id) {
+		if p.mntNS == b.mntNS || p.pidNS == b.pidNS && p.pidNS != mine {
+			out = append(out, p)
+		}
+	}
+	return
+}
+
+func (b *container) fill(x *inspected, ps []process) error {
+	m, err := master(b.own(ps), b.kind)
+	if err != nil {
+		return err
+	}
+	b.name, b.image, b.labels = strings.TrimPrefix(x.Name, "/"), x.Config.Image, x.Config.Labels
+	b.host, b.ports = x.HostConfig.NetworkMode == "host", map[string][]string{}
+	b.pid, b.exe, b.cmd = m.pid, m.exe, m.cmd
 	for _, v := range x.Mounts {
 		n := mount{Dst: path.Clean(v.Destination)}
 		if v.Type == "bind" || v.Type == "volume" {
@@ -141,7 +176,7 @@ func newContainer(id, kind string, x *inspected, ps []process) (*container, erro
 			b.ip = x.NetworkSettings.Networks[n].IPAddress
 		}
 	}
-	if kind == "nginx" {
+	if b.kind == "nginx" {
 		b.templates = "/etc/nginx/templates"
 		for _, e := range x.Config.Env {
 			if v, ok := strings.CutPrefix(e, "NGINX_ENVSUBST_TEMPLATE_DIR="); ok && v != "" {
@@ -150,8 +185,20 @@ func newContainer(id, kind string, x *inspected, ps []process) (*container, erro
 		}
 	}
 	b.uid, b.gid = owner(m.pid)
-	b.root, err = os.OpenRoot(fmt.Sprintf("/proc/%d/root", m.pid))
-	return b, err
+	if b.root, err = os.OpenRoot(fmt.Sprintf("/proc/%d/root", m.pid)); err != nil {
+		return err
+	}
+	for i := range b.mounts {
+		if n := &b.mounts[i]; n.File {
+			st, err := b.stat(n.Dst)
+			if err != nil {
+				n.Src = "" // inutilisable
+				continue
+			}
+			n.Ino = inode(st)
+		}
+	}
+	return nil
 }
 
 // owner donne le compte effectif d'un processus, tel que la machine le voit.

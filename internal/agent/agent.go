@@ -311,6 +311,43 @@ func Move(dir, server string) error {
 	return nil
 }
 
+// Allow ajoute des dossiers à ceux où l'agent peut écrire. Seule la machine elle-même peut le faire, jamais le serveur.
+func Allow(dir string, paths []string) error {
+	c, err := Load(dir)
+	if err != nil {
+		return err
+	}
+	var added []string
+	for _, p := range paths {
+		p = filepath.Clean(p)
+		if !filepath.IsAbs(p) {
+			return fmt.Errorf("%s : indiquez le chemin complet du dossier", p)
+		}
+		st, err := os.Stat(p)
+		if err != nil {
+			return err
+		}
+		if !st.IsDir() {
+			return fmt.Errorf("%s n'est pas un dossier", p)
+		}
+		if real, err := filepath.EvalSymlinks(p); err != nil || real == filepath.Dir(real) {
+			return errors.New("autoriser toute la machine n'est pas possible : indiquez un dossier précis")
+		}
+		if !slices.Contains(c.AllowedPaths, p) {
+			c.AllowedPaths, added = append(c.AllowedPaths, p), append(added, p)
+		}
+	}
+	if len(added) == 0 {
+		fmt.Println("Ces dossiers étaient déjà autorisés.")
+		return nil
+	}
+	if err := saveJSON(filepath.Join(dir, "agent.json"), c); err != nil {
+		return err
+	}
+	fmt.Printf("L'agent peut maintenant écrire dans : %s\n", strings.Join(added, ", "))
+	return nil
+}
+
 // ---- Boucle principale ----
 
 type applied struct {

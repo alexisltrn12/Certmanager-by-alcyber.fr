@@ -1301,7 +1301,7 @@ func (s *Server) agentSync(a *Agent, r *http.Request) (any, error) {
 		if d.AgentID != a.ID || c == nil || c.Current() == nil {
 			continue
 		}
-		if d.Params["site_id"] != "" && !canManage(in.Version) { // un agent plus ancien ne changerait pas la configuration
+		if d.Params["site_id"] != "" && (!canManage(in.Version) || d.Params["container"] != "" && !canDocker(in.Version)) { // un agent plus ancien ne changerait pas la configuration
 			continue
 		}
 		out.Deployments = append(out.Deployments, proto.Deployment{ID: d.ID, Kind: d.Kind, Params: d.Params,

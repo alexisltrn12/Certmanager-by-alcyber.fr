@@ -227,12 +227,48 @@ secondes avant ce retour. L'agent ne refait pas d'essai seul. S'il est arrêté 
 - **Ancien certificat Certbot** : une fois qu'aucun site ne l'utilise, Certmanager affiche la commande pour le supprimer. Il
   ne la lance pas : la suppression est définitive, et un autre programme peut encore s'en servir.
 
-Certmanager ne touche pas à ce qu'il ne sait pas lire avec certitude, et l'écrit à côté du site : Nginx ou Apache dans Docker, Nginx
+Certmanager ne touche pas à ce qu'il ne sait pas lire avec certitude, et l'écrit à côté du site : Nginx
 Proxy Manager, chemins contenant une variable, macros, deux certificats à la fois (RSA et ECDSA), clé et certificat dans le
 même fichier, fichiers écrits par Ansible ou Plesk, plusieurs Nginx sur la machine. Pour ceux-là, suivez la partie 3.
 
 Le serveur central ne peut que renvoyer à l'agent la proposition que celui-ci a faite : il n'envoie ni commande, ni
 chemin, ni contenu de configuration. `allowed_paths` s'applique aussi à ces changements.
+
+### Dans un conteneur Docker
+
+Depuis la 1.27, « Gérer ce site » marche aussi quand Nginx ou Apache tourne dans un conteneur Docker, lancé avec Compose ou
+`docker run`. L'agent reste installé sur la machine, pas dans le conteneur, et doit être en 1.27.0 ou plus récent.
+
+La configuration et le dossier du certificat doivent venir de la machine :
+
+```yaml
+services:
+  web:
+    image: nginx
+    ports: ["443:443"]
+    volumes:
+      - ./conf.d:/etc/nginx/conf.d:ro
+      - ./certs:/etc/nginx/certs:ro
+```
+
+L'agent n'écrit que dans les dossiers que vous autorisez. La première fois, l'interface affiche la commande à lancer sur la
+machine, par exemple `sudo certagent allow /opt/web/conf.d /opt/web/certs`. Le nouveau certificat va dans un sous-dossier
+`certmanager`, à côté de l'ancien. Il contient une clé privée : ne l'ajoutez pas à un dépôt Git.
+
+L'agent lance `nginx -t` puis `nginx -s reload` dans le conteneur, sans le redémarrer. Il le retrouve par son nom, même
+recréé : si vous changez ce nom, retirez le déploiement et gérez le site de nouveau.
+
+| Ce qui est écrit | Quoi faire |
+|---|---|
+| l'agent n'a pas le droit d'écrire dans ces dossiers | lancez sur la machine la commande affichée, `sudo certagent allow …`, puis attendez une minute |
+| … est à l'intérieur du conteneur | montez ce fichier depuis la machine, avec `volumes` : un changement dans le conteneur serait perdu |
+| le certificat est monté fichier par fichier | montez le dossier du certificat, pas les fichiers un par un |
+| … a été remplacé sur la machine | redémarrez le conteneur : il utilise encore l'ancien fichier |
+| … est recréé à partir d'un modèle | la configuration vient d'un fichier `.template` : changez le chemin du certificat dans ce modèle |
+| … sert aussi au conteneur … | deux conteneurs partagent cette configuration : changez-la à la main |
+| l'image … écrit elle-même sa configuration | Nginx Proxy Manager et nginx-proxy : gérez le certificat dans cet outil |
+
+Ne sont pas gérés : Caddy, Traefik, HAProxy, Podman, Docker sans root, Docker Swarm et Kubernetes.
 
 ## Let's Encrypt avec Cloudflare
 
@@ -711,7 +747,7 @@ autorité ne pourront plus se connecter, et les accès suspendus sont rétablis.
 
 `/etc/certagent/agent.json` ou `C:\ProgramData\CertAgent\agent.json`. Redémarrez le service après une modification.
 
-- `allowed_paths` : seuls dossiers où l'agent accepte d'écrire.
+- `allowed_paths` : seuls dossiers où l'agent accepte d'écrire. `sudo certagent allow DOSSIER` en ajoute un et redémarre le service.
 - `discovery_paths` : dossiers à analyser en plus pour « SSL Discovery », en lecture seule.
 - `hooks` : actions locales. Le serveur central ne peut que citer leur nom, jamais envoyer une commande.
 - `p12_password` : mot de passe des fichiers PKCS#12, à reporter dans la configuration de Tomcat.
@@ -786,7 +822,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Nginx sous Debian | utilisé en conditions réelles |
 | Apache, HAProxy | environnement de test seulement |
 | IIS, Bureau à distance | pas encore testé en conditions réelles |
-| Nginx dans Docker | pas encore testé |
+| Nginx ou Apache dans Docker | environnement de test seulement (Docker 29 et Compose, x86-64 ; images nginx, nginx-unprivileged, httpd et php), retour arrière et arrêt brutal compris ; pas encore testé avec SELinux, `userns-remap` ni en IPv6 |
 | Gérer un site déjà en service | environnement de test seulement (Nginx sous Debian avec systemd, Apache sous Ubuntu), retour arrière et arrêt brutal compris ; pas encore testé sous Red Hat ni en IPv6 |
 | Serveur dans Docker | environnement de test seulement (x86-64) |
 | Reprise des données de la 1.7 dans la base | environnement de test seulement, sous Linux |
@@ -826,7 +862,7 @@ Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).
 - Un seul serveur central, sans haute disponibilité. S'il s'arrête, les certificats installés continuent de fonctionner.
 - Une machine retirée garde les certificats déjà installés : [révoquez-les](#révoquer-un-certificat) si elle est compromise.
 - Les anciens certificats ne sont pas supprimés du magasin Windows.
-- Un site déjà en service se gère en un clic avec Nginx et Apache sous Linux, pas encore avec IIS, HAProxy ou Docker.
+- Un site déjà en service se gère en un clic avec Nginx et Apache sous Linux, dans Docker aussi, pas encore avec IIS ou HAProxy.
 
 ## Compiler
 

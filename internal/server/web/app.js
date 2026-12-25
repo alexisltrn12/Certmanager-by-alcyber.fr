@@ -679,13 +679,14 @@ function foundRows(list) {
 
 // ---- Gérer un site existant ----
 const siteKinds = { nginx: "Nginx", apache: "Apache" };
+const siteService = (kind, container) => siteKinds[kind] + (container ? ` (${T`conteneur ${container}`})` : "");
 const siteTitle = (x) => x.names[0] || x.cert;
 // Même règle que les navigateurs : *.exemple.fr couvre un seul niveau.
 const covered = (c, name) => c.domains.some((d) => d === name || d.startsWith("*.") && !name.startsWith("*.") && name.split(".").slice(1).join(".") === d.slice(2));
 function siteRow(a, x) {
   const dep = S.deployments.find((d) => d.id === x.deployId), stuck = dep?.status === "failed" && !dep.appliedId;
   const [cls, txt] = dep && !stuck ? statusText[dep.status] : [x.current ? foundState(x.current)[0] : "muted", ""];
-  const where = `${siteKinds[x.kind]}, ${[...new Set(x.listen.map((l) => l.replace(/^.*:/, "")))].map((p) => T`port ${p}`).join(", ")}`;
+  const where = [siteService(x.kind, x.container), ...new Set(x.listen.map((l) => T`port ${l.replace(/^.*:/, "")}`))].join(", ");
   return h("li", null, tile(dep && !stuck ? statusIcon[dep.status] : "network", cls),
     h("div", { class: "grow" }, h("b", null, x.names.join(", ") || x.cert),
       h("p", null, x.current ? `${where}. ${T`Émetteur : ${x.current.selfSigned ? T`Autosigné` : x.current.issuerCn}, expire le ${fmtDate(x.current.notAfter)}`}` : where),
@@ -708,7 +709,7 @@ function dlgSite(a, x) {
   const files = [...new Set((x.edits || []).map((e) => e.file))];
   const about = h("div", { class: "stack" },
     h("dl", null, h("dt", null, T`Site`), h("dd", null, x.names.join(", ")),
-      h("dt", null, T`Serveur`), h("dd", null, `${a.name}, ${siteKinds[x.kind]}`),
+      h("dt", null, T`Serveur`), h("dd", null, `${a.name}, ${siteService(x.kind, x.container)}`),
       h("dt", null, T`Certificat actuel`), h("dd", null, T`${x.current.issuerCn}, jusqu'au ${fmtDate(x.current.notAfter)}`)),
     x.extra?.length > 0 && h("p", { class: "notice" }, T`Le certificat actuel ne couvre pas ${x.extra.join(", ")}, pourtant dans la configuration. Le nouveau ne le couvrira pas non plus.`));
   const plan = h("div", { class: "stack section" }, h("h3", null, T`Ce qui va changer`),
@@ -808,7 +809,7 @@ function deployItem(d, withCert = true) {
   return h("li", null,
     withCert && tile(statusIcon[d.status], cls),
     h("div", { class: "grow" }, h("div", { class: "route" }, withCert && [h("b", null, c?.name), icon("arrow")], h("b", null, a?.name)),
-      h("p", null, [kinds[d.kind][0], where].filter(Boolean).join(", ")),
+      h("p", null, [p.container ? siteService(d.kind, p.container) : kinds[d.kind][0], where].filter(Boolean).join(", ")),
       d.message && h("p", { class: d.status === "failed" ? "notice" : "" }, capital(fromServer(d.message)))),
     h("span", { class: "pill " + cls }, txt),
     canOperate() && h("div", { class: "actions" },

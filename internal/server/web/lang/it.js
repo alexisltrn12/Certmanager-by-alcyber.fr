@@ -1,5 +1,6 @@
 loadCatalog({
  "ui": {
+  "conteneur {0}": "contenitore {0}",
   "Accès suspendu : l'autorité interne a été remplacée après un vol. Les certificats installés fonctionnent encore, mais ne seront plus renouvelés tant que cette machine n'est pas reliée à nouveau.": "Accesso sospeso: l'autorità interna è stata sostituita dopo un furto. I certificati installati funzionano ancora, ma non verranno rinnovati finché questa macchina non sarà ricollegata.",
   "Autorité interne": "Autorità interna",
   "Autorité interne remplacée": "Autorità interna sostituita",
@@ -812,6 +813,21 @@ loadCatalog({
   "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Per sostituire un server perso, sulla nuova macchina:"
  },
  "server": {
+  "Conteneurs Docker non lus : {0}": "Contenitori Docker non letti: {0}",
+  "Docker a répondu : {0}": "Docker ha risposto: {0}",
+  "D'autres services web tournent dans des conteneurs que Certmanager ne sait pas gérer (Caddy, Traefik, HAProxy, Podman…) : il n'y touche pas.": "Altri servizi web girano in contenitori che Certmanager non sa gestire (Caddy, Traefik, HAProxy, Podman…): non li tocca.",
+  "Sites du conteneur {0} non lus : {1}": "Siti del contenitore {0} non letti: {1}",
+  "ce conteneur est créé par Docker Swarm ou Kubernetes, qui peut le remplacer à tout moment": "questo contenitore è creato da Docker Swarm o Kubernetes, che può sostituirlo in qualsiasi momento",
+  "l'agent n'a pas le droit d'écrire dans ces dossiers de la machine. Pour l'autoriser, lancez-y : sudo certagent allow {0}": "l'agente non può scrivere in queste cartelle della macchina. Per autorizzarlo, esegua sulla macchina: sudo certagent allow {0}",
+  "l'image {0} écrit elle-même sa configuration : gérez le certificat dans cet outil": "l'immagine {0} scrive da sola la propria configurazione: gestisca il certificato in quello strumento",
+  "le certificat est monté fichier par fichier dans le conteneur : montez plutôt son dossier {0}": "il certificato è montato file per file nel contenitore: monti invece la sua cartella {0}",
+  "le conteneur {0} n'est pas démarré, ou n'existe plus": "il contenitore {0} non è avviato o non esiste più",
+  "plusieurs {0} tournent dans ce conteneur": "più istanze di {0} girano in questo contenitore",
+  "{0} a été remplacé sur la machine, et le conteneur utilise encore l'ancien : redémarrez le conteneur, puis relancez l'analyse": "{0} è stato sostituito sulla macchina e il contenitore usa ancora il vecchio: riavvii il contenitore, poi rilanci l'analisi",
+  "{0} est recréé à chaque démarrage du conteneur à partir d'un modèle : changez le modèle": "{0} viene ricreato da un modello a ogni avvio del contenitore: modifichi il modello",
+  "{0} est à l'intérieur du conteneur et serait perdu avec lui : montez ce fichier depuis la machine": "{0} è all'interno del contenitore e andrebbe perso con esso: monti questo file dalla macchina",
+  "{0} n'est plus visible depuis le conteneur {1}": "{0} non è più visibile dal contenitore {1}",
+  "{0} sert aussi au conteneur {1}": "{0} è usato anche dal contenitore {1}",
   "Ancienne autorité interne retirée": "Vecchia autorità interna rimossa",
   "Autorité interne remplacée, tous les serveurs connaissent la nouvelle": "Autorità interna sostituita, tutti i server conoscono la nuova",
   "Autorité interne remplacée. Ces serveurs ne connaissent pas encore la nouvelle : {0}": "Autorità interna sostituita. Questi server non conoscono ancora la nuova: {0}",

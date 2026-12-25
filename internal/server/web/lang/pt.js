@@ -1,5 +1,6 @@
 loadCatalog({
  "ui": {
+  "conteneur {0}": "contentor {0}",
   "Accès suspendu : l'autorité interne a été remplacée après un vol. Les certificats installés fonctionnent encore, mais ne seront plus renouvelés tant que cette machine n'est pas reliée à nouveau.": "Acesso suspenso: a autoridade interna foi substituída após um roubo. Os certificados instalados continuam a funcionar, mas não serão renovados enquanto esta máquina não for ligada de novo.",
   "Autorité interne": "Autoridade interna",
   "Autorité interne remplacée": "Autoridade interna substituída",
@@ -812,6 +813,21 @@ loadCatalog({
   "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Para substituir um servidor perdido, na nova máquina:"
  },
  "server": {
+  "Conteneurs Docker non lus : {0}": "Contentores Docker não lidos: {0}",
+  "Docker a répondu : {0}": "O Docker respondeu: {0}",
+  "D'autres services web tournent dans des conteneurs que Certmanager ne sait pas gérer (Caddy, Traefik, HAProxy, Podman…) : il n'y touche pas.": "Há outros serviços web em contentores que o Certmanager não sabe gerir (Caddy, Traefik, HAProxy, Podman…): não lhes toca.",
+  "Sites du conteneur {0} non lus : {1}": "Sites do contentor {0} não lidos: {1}",
+  "ce conteneur est créé par Docker Swarm ou Kubernetes, qui peut le remplacer à tout moment": "este contentor é criado pelo Docker Swarm ou pelo Kubernetes, que o pode substituir a qualquer momento",
+  "l'agent n'a pas le droit d'écrire dans ces dossiers de la machine. Pour l'autoriser, lancez-y : sudo certagent allow {0}": "o agente não tem permissão para escrever nestas pastas da máquina. Para o autorizar, execute nela: sudo certagent allow {0}",
+  "l'image {0} écrit elle-même sa configuration : gérez le certificat dans cet outil": "a imagem {0} escreve ela própria a sua configuração: faça a gestão do certificado nessa ferramenta",
+  "le certificat est monté fichier par fichier dans le conteneur : montez plutôt son dossier {0}": "o certificado está montado ficheiro a ficheiro no contentor: monte antes a sua pasta {0}",
+  "le conteneur {0} n'est pas démarré, ou n'existe plus": "o contentor {0} não está em execução ou já não existe",
+  "plusieurs {0} tournent dans ce conteneur": "várias instâncias de {0} estão em execução neste contentor",
+  "{0} a été remplacé sur la machine, et le conteneur utilise encore l'ancien : redémarrez le conteneur, puis relancez l'analyse": "{0} foi substituído na máquina e o contentor ainda usa o antigo: reinicie o contentor e volte a lançar a análise",
+  "{0} est recréé à chaque démarrage du conteneur à partir d'un modèle : changez le modèle": "{0} é recriado a partir de um modelo sempre que o contentor arranca: altere o modelo",
+  "{0} est à l'intérieur du conteneur et serait perdu avec lui : montez ce fichier depuis la machine": "{0} está dentro do contentor e perder-se-ia com ele: monte este ficheiro a partir da máquina",
+  "{0} n'est plus visible depuis le conteneur {1}": "{0} já não é visível a partir do contentor {1}",
+  "{0} sert aussi au conteneur {1}": "{0} também é usado pelo contentor {1}",
   "Ancienne autorité interne retirée": "Autoridade interna antiga removida",
   "Autorité interne remplacée, tous les serveurs connaissent la nouvelle": "Autoridade interna substituída, todos os servidores conhecem a nova",
   "Autorité interne remplacée. Ces serveurs ne connaissent pas encore la nouvelle : {0}": "Autoridade interna substituída. Estes servidores ainda não conhecem a nova: {0}",

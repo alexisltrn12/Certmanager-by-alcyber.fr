@@ -1,7 +1,7 @@
 // Package proto décrit les messages échangés entre l'agent et le serveur.
 package proto
 
-const AgentVersion = "1.26.0"
+const AgentVersion = "1.27.0"
 
 type EnrollRequest struct {
 	Token   string `json:"token"`
@@ -109,9 +109,12 @@ type Discovery struct {
 // Site est un certificat servi par Nginx ou Apache, avec le changement exact que l'agent propose.
 // Le serveur ne peut que renvoyer cette proposition : l'agent la recalcule et refuse si elle a changé.
 type Site struct {
-	ID      string   `json:"id"` // vide si l'agent ne propose rien ; Problem dit alors pourquoi
-	Kind    string   `json:"kind"`
-	Problem string   `json:"problem,omitempty"`
+	ID      string `json:"id"` // vide si l'agent ne propose rien ; Problem dit alors pourquoi
+	Kind    string `json:"kind"`
+	Problem string `json:"problem,omitempty"`
+
+	Container string `json:"container,omitempty"` // conteneur Docker où tourne le service ; les chemins restent ceux de la machine
+
 	Names   []string `json:"names"`           // noms que le nouveau certificat doit couvrir
 	Extra   []string `json:"extra,omitempty"` // noms du site que le certificat actuel ne couvre pas
 	Listen  []string `json:"listen"`

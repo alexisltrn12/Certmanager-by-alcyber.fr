@@ -75,6 +75,17 @@ func runFull(ctx context.Context, argv []string, env ...string) (string, error) 
 	return out, nil
 }
 
+// runOut ne rend que la sortie normale : « docker exec » peut glisser les messages d'erreur au milieu d'une ligne.
+func runOut(ctx context.Context, argv []string) (string, error) {
+	var out, msg bytes.Buffer
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdout, cmd.Stderr, cmd.WaitDelay = &out, &msg, 5*time.Second
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("%s : %v : %s", strings.Join(argv, " "), err, tail(strings.TrimSpace(strings.ToValidUTF8(msg.String(), "?"))))
+	}
+	return strings.ToValidUTF8(out.String(), "?"), nil
+}
+
 // checkPath refuse tout chemin hors des dossiers autorisés sur cette machine,
 // liens symboliques compris.
 func (c *Config) checkPath(p string) (string, error) {
@@ -109,6 +120,7 @@ type saved struct {
 	data   []byte
 	mode   os.FileMode
 	own    func(*os.File) error
+	in     *mount // pour un service en conteneur
 }
 
 func snapshot(path string) (saved, error) {
@@ -132,7 +144,7 @@ func snapshot(path string) (saved, error) {
 
 func (s saved) restore() error {
 	if !s.exists {
-		if err := os.Remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := s.in.remove(s.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
 		return nil
@@ -141,15 +153,11 @@ func (s saved) restore() error {
 		os.Remove(s.path)
 		return os.Symlink(s.link, s.path)
 	}
-	return replaceFile(s.path, s.data, s.mode, s.own)
+	return s.in.replace(s.path, s.data, s.mode, s.own)
 }
 
 func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bundle, m *pki.Material) (string, error) {
 	p := d.Params
-	hook, err := c.hookFor(d.Kind, p["hook"])
-	if err != nil {
-		return "", err
-	}
 	setOwner, err := ownerFunc(p["owner"], p["group"])
 	if err != nil {
 		return "", err
@@ -160,24 +168,41 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		if site, err = c.prepareSite(ctx, d, m); err != nil {
 			return "", err
 		}
+		defer site.box.close()
 		defer func() {
 			if site.mkdir != "" {
-				os.Remove(site.mkdir) // sans effet s'il contient les fichiers installés
+				site.mkdirIn.remove(site.mkdir) // sans effet s'il contient les fichiers installés
 			}
 		}()
+	}
+	var hook Hook
+	if site.box != nil {
+		hook = site.hook
+	} else if hook, err = c.hookFor(d.Kind, p["hook"]); err != nil {
+		return "", err
+	}
+	// place dit où écrire, dans les dossiers autorisés seulement ; pour un conteneur, à travers son montage.
+	place := func(path string) (string, *mount, error) {
+		real, err := c.checkPath(path)
+		if err != nil || site.box == nil {
+			return real, nil, err
+		}
+		m, err := site.box.mountFor(path)
+		return filepath.Clean(path), m, err
 	}
 
 	type file struct {
 		path   string
 		data   []byte
 		secret bool
+		in     *mount
 	}
 	var files []file
 	add := func(param string, data []byte, secret bool) error {
 		if p[param] == "" || p["undo"] != "" { // un retour en arrière ne change que la configuration
 			return nil
 		}
-		path, err := c.checkPath(p[param])
+		path, in, err := place(p[param])
 		if err != nil {
 			return err
 		}
@@ -186,7 +211,7 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 				return fmt.Errorf("%s est indiqué deux fois", path)
 			}
 		}
-		files = append(files, file{path, data, secret})
+		files = append(files, file{path, data, secret, in})
 		return nil
 	}
 	chain := []byte(b.ChainPEM)
@@ -211,17 +236,17 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 
 	// La configuration en dernier : elle ne désigne jamais un fichier qui n'existe pas encore.
 	for _, path := range slices.Sorted(maps.Keys(site.edits)) {
-		real, err := c.checkPath(path)
+		real, in, err := place(path)
 		if err != nil {
 			return "", err
 		}
-		files = append(files, file{real, site.edits[path], false})
+		files = append(files, file{real, site.edits[path], false, in})
 	}
 
 	var undo []saved
 	var data [][]byte
 	for _, f := range files {
-		s, err := snapshot(f.path)
+		s, err := f.in.snapshot(f.path)
 		if err != nil {
 			return "", err
 		}
@@ -231,7 +256,7 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		undo, data = append(undo, s), append(data, f.data)
 	}
 	if len(site.edits) > 0 {
-		if err := c.writeJournal(d.Kind, undo, data); err != nil {
+		if err := c.writeJournal(d.Kind, site, undo, data); err != nil {
 			return "", err
 		}
 		defer os.Remove(c.journalPath())
@@ -247,14 +272,17 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 			}
 		}
 		own := setOwner
-		if own == nil && undo[i].exists && undo[i].link == "" {
+		if own == nil && f.secret && site.box != nil { // la clé doit être lisible par le compte qui la charge dans le conteneur
+			own = func(f *os.File) error { return f.Chown(site.box.uid, site.box.gid) }
+		}
+		if setOwner == nil && undo[i].exists && undo[i].link == "" {
 			// Fichier déjà en place : on garde ses droits, sauf l'accès public à une clé.
 			mode, own = undo[i].mode, undo[i].own
 			if f.secret {
 				mode &^= 0o027
 			}
 		}
-		if err = replaceFile(f.path, f.data, mode, own); err != nil {
+		if err = f.in.replace(f.path, f.data, mode, own); err != nil {
 			err = fmt.Errorf("écriture de %s : %w", f.path, err)
 			break
 		}
@@ -296,7 +324,7 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 	var bad []error
 	for i, s := range slices.Backward(undo) {
 		if _, conf := site.reads[s.path]; conf {
-			if cur, e := os.ReadFile(s.path); e == nil && !bytes.Equal(cur, s.data) && !bytes.Equal(cur, data[i]) {
+			if cur, e := s.in.snapshot(s.path); e == nil && !bytes.Equal(cur.data, s.data) && !bytes.Equal(cur.data, data[i]) && !cur.partial(data[i]) {
 				bad = append(bad, fmt.Errorf("%s a été modifié entre-temps par quelqu'un d'autre", s.path))
 				continue
 			}

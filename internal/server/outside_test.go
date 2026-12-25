@@ -126,7 +126,7 @@ func TestOutsideEnroll(t *testing.T) {
 		t.Error(n)
 	}
 	// Un passage par l'autre port la remet parmi les machines internes.
-	r := httptest.NewRequest("POST", syncPath, strings.NewReader(`{"version":"1.26.0"}`))
+	r := httptest.NewRequest("POST", syncPath, strings.NewReader(`{"version":"1.27.0"}`))
 	r.Header.Set("Authorization", "Bearer "+access)
 	w := httptest.NewRecorder()
 	c.h.ServeHTTP(w, r)

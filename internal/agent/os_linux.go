@@ -31,7 +31,8 @@ func sameOwner(st os.FileInfo, path string) func(*os.File) error {
 			return err
 		}
 		for name, v := range attrs {
-			if err := syscall.Setxattr(f.Name(), name, v, 0); err != nil {
+			// Par le fichier ouvert : son nom peut avoir changé dans un dossier partagé avec un conteneur.
+			if err := syscall.Setxattr(fmt.Sprintf("/proc/self/fd/%d", f.Fd()), name, v, 0); err != nil {
 				return fmt.Errorf("attribut %s de %s : %w", name, path, err)
 			}
 		}

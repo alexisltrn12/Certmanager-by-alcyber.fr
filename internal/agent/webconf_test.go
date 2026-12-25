@@ -51,7 +51,7 @@ func TestNginxConf(t *testing.T) {
 	})
 	os.Mkdir(filepath.Join(dir, "sites-enabled"), 0o755)
 	os.Symlink("../sites-available/immich", filepath.Join(dir, "sites-enabled/immich"))
-	w, err := readNginx(filepath.Join(dir, "nginx.conf"))
+	w, err := readNginx(nil, filepath.Join(dir, "nginx.conf"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,17 +88,17 @@ func TestNginxUnusual(t *testing.T) {
 	for _, text := range []string{"http { server { }", "http { } }", "http { content_by_lua_block { x = '}' } }", `a "b"c;`, "a b", "include absent.conf;"} {
 		dir := t.TempDir()
 		write(t, dir, map[string]string{"nginx.conf": text})
-		if _, err := readNginx(filepath.Join(dir, "nginx.conf")); err == nil {
+		if _, err := readNginx(nil, filepath.Join(dir, "nginx.conf")); err == nil {
 			t.Errorf("%q aurait dû être refusé", text)
 		}
 	}
 	dir := t.TempDir()
 	write(t, dir, map[string]string{"nginx.conf": "include nginx.conf;"})
-	if _, err := readNginx(filepath.Join(dir, "nginx.conf")); err == nil {
+	if _, err := readNginx(nil, filepath.Join(dir, "nginx.conf")); err == nil {
 		t.Error("inclusion sans fin")
 	}
 	write(t, dir, map[string]string{"nginx.conf": "# Ansible managed\nhttp { server { listen 443 ssl; ssl_certificate /a.crt; ssl_certificate_key /a.key; } }"})
-	w, err := readNginx(filepath.Join(dir, "nginx.conf"))
+	w, err := readNginx(nil, filepath.Join(dir, "nginx.conf"))
 	if err != nil || w.groups()[0].problem == nil {
 		t.Error("un fichier écrit par un autre outil doit être refusé")
 	}
@@ -115,7 +115,7 @@ func TestApacheConf(t *testing.T) {
 		"ports.conf":   "Listen 443\n",
 		"sites/a.conf": site,
 	})
-	w, err := readApache(dir, filepath.Join(dir, "apache2.conf"), map[string]bool{"ssl_module": true}, nil)
+	w, err := readApache(nil, dir, filepath.Join(dir, "apache2.conf"), map[string]bool{"ssl_module": true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +137,7 @@ func TestApacheConf(t *testing.T) {
 	}
 	for _, text := range []string{"<VirtualHost *:443>\n", "<Macro X $a>\n</Macro>\n", "<IfVersion >= 2.4>\n<VirtualHost *:443>\n</VirtualHost>\n</IfVersion>\n", "Include ${X}/a.conf\n", "</VirtualHost>\n"} {
 		write(t, dir, map[string]string{"x.conf": text})
-		if _, err := readApache(dir, filepath.Join(dir, "x.conf"), nil, map[string]bool{"X": true}); err == nil {
+		if _, err := readApache(nil, dir, filepath.Join(dir, "x.conf"), nil, map[string]bool{"X": true}); err == nil {
 			t.Errorf("%q aurait dû être refusé", text)
 		}
 	}

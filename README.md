@@ -310,7 +310,7 @@ Derrière un proxy sortant, seules les adresses clairement internes sont reconnu
 ## Autorité interne pour vos noms privés
 
 Pour les noms que Let's Encrypt ne peut pas vérifier, comme `srv-dc1.exemple.lan` ou `imprimante.local`, Certmanager signe
-lui-même les certificats, puis les installe et les renouvelle comme les autres.
+lui-même les certificats, puis les installe et les renouvelle comme les autres (depuis la 1.33).
 
 1. « Réglages », « Sources de certificats », puis « Créer une autorité interne ». Indiquez vos domaines internes et la durée :
    10, 20 ou 50 ans. 10 ans convient presque toujours.
@@ -328,7 +328,7 @@ lui-même les certificats, puis les installe et les renouvelle comme les autres.
 - Elle n'a aucun lien avec [celle des agents](#remplacement-de-lautorité-interne).
 
 Si votre nom interne est un sous-domaine d'un domaine public à vous, Let's Encrypt avec votre fournisseur DNS est plus simple :
-rien à installer sur les postes. Revenir à une version sans ce réglage efface l'autorité et sa clé.
+rien à installer sur les postes. Revenir à une version antérieure à la 1.33 efface l'autorité et sa clé.
 
 ## Sources de certificats
 

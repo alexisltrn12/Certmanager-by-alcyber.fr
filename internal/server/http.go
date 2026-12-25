@@ -546,7 +546,10 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) (any, error) {
-	var in struct{ Current, Next string }
+	var in struct {
+		Current, Next string
+		CAYears       int // durée de l'autorité interne, à la première connexion seulement
+	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
@@ -560,6 +563,15 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	first := s.mustChange(r)
 	if !first {
 		if err := s.verifyPassword(r, in.Current); err != nil {
+			return nil, err
+		}
+	}
+	// Avant le mot de passe : en cas d'échec, l'étape est à refaire en entier.
+	if first && in.CAYears != 0 {
+		if !slices.Contains(caChoices, in.CAYears) {
+			return nil, errCAYears
+		}
+		if err := s.chooseCAYears(in.CAYears); err != nil {
 			return nil, err
 		}
 	}
@@ -653,7 +665,7 @@ type issuerView struct {
 
 func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if s.mustChange(r) {
-		return map[string]bool{"mustChange": true}, nil
+		return map[string]bool{"mustChange": true, "chooseCa": s.caUnused(s.store.View())}, nil
 	}
 	me, _ := s.session(r)
 	if me.enroll {

@@ -101,7 +101,7 @@ const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
 async function refresh() {
   const x = await api("GET", statePath());
-  if (x.mustChange) { S = null; renderFirst(); return; }
+  if (x.mustChange) { S = null; renderFirst(x.chooseCa); return; }
   if (x.mustEnroll) { S = null; await renderEnroll(x.login); return; }
   S = x;
   if (outdated() && !document.querySelector("dialog")) location.reload(); else { render(); updateResult(); }
@@ -145,8 +145,8 @@ const field = (label, name, attrs = {}, hint) =>
   h("label", null, label, h("input", { name, autocomplete: "off", ...attrs }), hint && h("small", null, hint));
 const area = (label, name, attrs = {}, hint) =>
   h("label", null, label, h("textarea", { name, spellcheck: "false", ...attrs }), hint && h("small", null, hint));
-const select = (label, name, opts, attrs = {}) =>
-  h("label", null, label, h("select", { name, ...attrs }, opts.map(([v, t]) => h("option", { value: v }, t))));
+const select = (label, name, opts, attrs = {}, hint) =>
+  h("label", null, label, h("select", { name, ...attrs }, opts.map(([v, t]) => h("option", { value: v }, t))), hint && h("small", null, hint));
 
 // Avertissement affiché dans un formulaire : le même bouton permet alors de continuer, sauf si la saisie change.
 function warning() {
@@ -1598,6 +1598,11 @@ function serverCASection() {
       h("button", { class: "btn", onclick: dlgServerCA }, T`Remplacer maintenant`)),
   ];
 }
+function caYearsField(years, hint) {
+  const f = select(T`Durée de l'autorité interne`, "years", [10, 20, 50].map((n) => [n, T`${n} ans`]), {}, hint);
+  f.querySelector("select").value = years;
+  return f;
+}
 function dlgServerCA() {
   const busy = S.serverCa.phase !== "ok", n = S.agents.length;
   const text = h("div", { class: "stack" });
@@ -1613,10 +1618,11 @@ function dlgServerCA() {
   show(busy ? "stolen" : "normal");
   const why = [["normal", T`Remplacement normal`], ["stolen", T`Elle a été volée, ou je le crains`]];
   const d = openDialog(T`Remplacer l'autorité interne`, form([
-    choices(T`Raison`, "why", busy ? why.slice(1) : why, show), text, confirmField(),
+    choices(T`Raison`, "why", busy ? why.slice(1) : why, show), text,
+    caYearsField(S.serverCa.years, T`Plus elle dure, plus longtemps un voleur de sa clé pourrait s'en servir. La suivante durera autant.`), confirmField(),
   ], T`Remplacer`, async (f) => {
     const stolen = f.get("why") === "stolen";
-    await api("POST", "/api/server-ca/replace", { stolen, confirm: f.get("confirm") });
+    await api("POST", "/api/server-ca/replace", { stolen, years: Number(f.get("years")), confirm: f.get("confirm") });
     await refresh(); d.close();
     if (stolen && S.agents.length) dlgRelink(); else toast(stolen ? T`Autorité interne remplacée` : T`Remplacement commencé`);
   }, true));
@@ -1790,7 +1796,7 @@ async function renderLogin() {
   $app.querySelector("input").focus();
 }
 // Première connexion : le mot de passe de départ doit être remplacé avant d'aller plus loin.
-function renderFirst() {
+function renderFirst(chooseCa) {
   openGate();
   $app.querySelector(".gate").replaceChildren(form([
     h("h1", { class: "brand" }, logo(), "Certmanager"),
@@ -1798,9 +1804,10 @@ function renderFirst() {
     h("input", { name: "login", value: "admin", autocomplete: "username", hidden: true }), // pour les gestionnaires de mots de passe
     field(T`Nouveau mot de passe`, "next", { type: "password", required: true, minlength: 12, autocomplete: "new-password" }, T`12 caractères au minimum.`),
     field(T`Nouveau mot de passe, encore une fois`, "again", { type: "password", required: true, autocomplete: "new-password" }),
+    chooseCa && caYearsField(10, T`Certmanager a sa propre autorité, qui prouve à vos serveurs qu'ils parlent bien à lui. Il la remplace tout seul un an avant la fin : dans le doute, gardez 10 ans.`),
   ], T`Enregistrer et continuer`, async (f) => {
     if (f.get("next") !== f.get("again")) throw new Error(T`Les deux nouveaux mots de passe sont différents.`);
-    await api("POST", "/api/password", { next: f.get("next") });
+    await api("POST", "/api/password", { next: f.get("next"), caYears: Number(f.get("years")) });
     await refresh(); toast(T`Mot de passe changé`);
   }));
   $app.querySelector("input:not([hidden])").focus();

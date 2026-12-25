@@ -553,6 +553,19 @@ func (t *tlsManager) use(ca *localCA, st ServerCAState) {
 	}
 }
 
+// extend remplace l'autorité par la même, d'une autre durée : le certificat présenté reste valable.
+func (t *tlsManager) extend(cert *x509.Certificate) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.ca = &localCA{cert, t.ca.key, t.ca.days}
+	if t.cert != nil {
+		c := *t.cert
+		c.Certificate = [][]byte{c.Leaf.Raw, cert.Raw}
+		t.cert = &c
+	}
+	t.outside = nil
+}
+
 // authority est nil quand un certificat fourni par l'utilisateur est utilisé.
 func (t *tlsManager) authority() *localCA {
 	t.mu.Lock()

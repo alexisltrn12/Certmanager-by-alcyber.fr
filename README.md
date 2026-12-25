@@ -36,7 +36,8 @@ propose de l'installer. Vous pouvez [la lire](install.sh) avant de la lancer. La
 vos données. Pour qu'elle ne pose pas de question, donnez le nom d'avance : `| CERTMANAGER_HOSTNAMES=certs.exemple.fr sh`.
 
 Ouvrez ensuite `https://votre-serveur:8443` et connectez-vous avec l'identifiant `admin` et le mot de passe `certmanager`.
-Certmanager vous demande aussitôt d'en choisir un autre ; rien n'est accessible avant.
+Certmanager vous demande aussitôt d'en choisir un autre, avec la [durée de son autorité interne](#remplacement-de-lautorité-interne) ;
+rien n'est accessible avant.
 
 > **Faites-le dès l'installation, avant d'ouvrir l'accès à d'autres réseaux.** Ce mot de passe de départ est public :
 > tant qu'il n'est pas changé, la première personne qui atteint la page peut prendre la main sur le serveur.
@@ -737,17 +738,18 @@ Limites :
 
 ## Remplacement de l'autorité interne
 
-Au premier démarrage, Certmanager crée sa propre autorité, valable dix ans. Elle prouve aux agents qu'ils parlent bien à ce
-serveur. Elle se remplace sans relier les machines à nouveau (serveur et agents 1.21.0 ou plus récents).
+Certmanager crée sa propre autorité, qui prouve aux agents qu'ils parlent bien à ce serveur. Vous choisissez sa durée à la
+première connexion : 10, 20 ou 50 ans. Dans le doute, gardez 10 ans. Plus elle dure, plus longtemps un voleur de sa clé pourrait
+s'en servir. Elle se remplace sans relier les machines à nouveau (serveur et agents 1.21.0 ou plus récents).
 
 - **Tout seul** : un an avant la fin, le serveur crée la nouvelle autorité et l'envoie aux agents, sur la liaison que
-  l'ancienne protège encore. Il change quand tous la connaissent, ou au bout de 30 jours.
+  l'ancienne protège encore. Il change quand tous la connaissent, ou au bout de 30 jours. La nouvelle dure autant que l'ancienne.
 - **Machines éteintes, agents anciens** : après le changement, le serveur présente aussi la nouvelle autorité signée par
   l'ancienne. Ces machines restent donc reliées jusqu'à la fin de l'ancienne. Mettez-les à jour d'ici là : leur liste est
   dans « Réglages », partie « Autorité interne », et une alerte part 60 jours avant.
 - **Après la fin de l'ancienne** : « Relier à nouveau » donne une commande à lancer sur la machine. Son nom, ses sites et ses
   réglages sont gardés.
-- **À la main** : « Remplacer maintenant », puis « Remplacement normal ».
+- **À la main** : « Remplacer maintenant », puis « Remplacement normal ». Vous pouvez y choisir une autre durée.
 
 L'ancienne autorité est oubliée 90 jours après le changement, une fois tous les agents prêts. Une sauvegarde plus ancienne
 que cela remettrait en service une autorité que les agents ne reconnaissent plus : il faudrait les relier à nouveau.

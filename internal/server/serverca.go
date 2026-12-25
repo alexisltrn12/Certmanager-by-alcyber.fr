@@ -190,11 +190,11 @@ func (s *Server) matchServerCA(ca *x509.Certificate) error {
 // ---- Déroulement ----
 
 // prepareCA crée la nouvelle autorité. Elle ne sert encore à rien, sauf à être connue des agents.
-func (s *Server) prepareCA(stolen bool) error {
+func (s *Server) prepareCA(stolen bool, years int) error {
 	cur := s.tls.authority()
 	now := time.Now().UTC()
 	// Un nom différent : deux autorités de même nom se confondent dans certains programmes.
-	ca, key, err := pki.NewCA(serverCAName + " " + now.Format("2006-01-02") + " " + newID()[:4])
+	ca, key, err := pki.NewCAFor(serverCAName+" "+now.Format("2006-01-02")+" "+newID()[:4], years)
 	if err != nil {
 		return err
 	}
@@ -280,7 +280,7 @@ func (s *Server) stepServerCA(now time.Time) error {
 			s.event("info", "Autorité interne remplacée, tous les serveurs connaissent la nouvelle")
 		}
 	case now.After(caDue(cur)):
-		if err := s.prepareCA(false); err != nil {
+		if err := s.prepareCA(false, caYears(cur)); err != nil {
 			return err
 		}
 		s.event("info", "Nouvelle autorité interne créée, l'actuelle expire le %s. Les agents la reçoivent avant le changement", cur.NotAfter.Format("02/01/2006"))
@@ -312,6 +312,53 @@ func (s *Server) stepServerCA(now time.Time) error {
 // caDue est la date de création de la remplaçante : un an avant la fin, moins si l'autorité dure peu.
 func caDue(c *x509.Certificate) time.Time {
 	return c.NotAfter.Add(-min(365*24*time.Hour, c.NotAfter.Sub(c.NotBefore)/4))
+}
+
+// caChoices liste les durées proposées, en années. La première vaut pour qui ne choisit pas.
+var caChoices = []int{10, 20, 50}
+
+var errCAYears = bad("choisissez une durée de 10, 20 ou 50 ans")
+
+// caYears retrouve la durée choisie pour une autorité : sa remplaçante durera autant.
+func caYears(c *x509.Certificate) int {
+	y := int(c.NotAfter.Sub(c.NotBefore).Hours()/24/365.25 + 0.5)
+	if !slices.Contains(caChoices, y) { // autorité déposée à la main
+		return caChoices[0]
+	}
+	return y
+}
+
+// caUnused est vrai tant qu'aucune machine ne connaît l'autorité, ni aucune commande d'ajout son empreinte.
+func (s *Server) caUnused(db *DB) bool {
+	st := db.serverCA()
+	return s.tls.internal() && len(db.Agents) == 0 && len(db.Tokens) == 0 && st.Next == nil && st.Previous == ""
+}
+
+// chooseCAYears donne à l'autorité créée au démarrage la durée choisie à la première connexion. Elle garde sa clé et son
+// nom : le certificat que le navigateur vient d'accepter reste en service, sans nouvelle alerte.
+func (s *Server) chooseCAYears(years int) error {
+	s.caOp.Lock()
+	defer s.caOp.Unlock()
+	if !s.caUnused(s.store.View()) {
+		return bad("l'autorité interne sert déjà : remplacez-la dans « Réglages »")
+	}
+	cur := s.tls.authority()
+	if caYears(cur.cert) == years {
+		return nil
+	}
+	ca, err := pki.SelfSign(cur.key, cur.cert.Subject.CommonName, years)
+	if err != nil {
+		return err
+	}
+	crt, _ := s.cfg.serverCAFiles()
+	s.caFiles.Lock()
+	err = WriteFileAtomic(crt, []byte(pki.CertPEM(ca)), 0o644)
+	s.caFiles.Unlock()
+	if err != nil {
+		return err
+	}
+	s.tls.extend(ca)
+	return nil
 }
 
 // ---- Agents ----
@@ -460,6 +507,7 @@ type serverCAView struct {
 	Phase    string      `json:"phase"` // ok | sending | after
 	Until    time.Time   `json:"until"`
 	Renew    time.Time   `json:"renew"`
+	Years    int         `json:"years"`
 	SwitchBy *time.Time  `json:"switchBy"`
 	OldUntil *time.Time  `json:"oldUntil"`
 	Late     []lateAgent `json:"late"`
@@ -470,7 +518,7 @@ func (s *Server) serverCAView(db *DB) *serverCAView {
 		return nil
 	}
 	st, cur := db.serverCA(), s.tls.authority().cert
-	v := &serverCAView{Phase: "ok", Until: cur.NotAfter, Renew: caDue(cur), Late: []lateAgent{}}
+	v := &serverCAView{Phase: "ok", Until: cur.NotAfter, Renew: caDue(cur), Years: caYears(cur), Late: []lateAgent{}}
 	if st.Next != nil {
 		t := st.Next.Since.Add(caWait)
 		v.Phase, v.SwitchBy = "sending", &t
@@ -491,6 +539,7 @@ var errNoServerCA = bad("ce serveur utilise votre propre certificat (tls_cert) :
 func (s *Server) serverCAReplace(_ http.ResponseWriter, r *http.Request) (any, error) {
 	var in struct {
 		Stolen  bool
+		Years   int // 0 : autant que l'actuelle
 		Confirm string
 	}
 	if err := readJSON(r, &in); err != nil {
@@ -498,6 +547,12 @@ func (s *Server) serverCAReplace(_ http.ResponseWriter, r *http.Request) (any, e
 	}
 	if !s.tls.internal() {
 		return nil, errNoServerCA
+	}
+	if in.Years == 0 {
+		in.Years = caYears(s.tls.authority().cert)
+	}
+	if !slices.Contains(caChoices, in.Years) {
+		return nil, errCAYears
 	}
 	if err := s.confirm(r, in.Confirm); err != nil {
 		return nil, err
@@ -508,7 +563,7 @@ func (s *Server) serverCAReplace(_ http.ResponseWriter, r *http.Request) (any, e
 	if !in.Stolen && (st.Next != nil || st.Previous != "") {
 		return nil, bad("un remplacement est déjà en cours")
 	}
-	if err := s.prepareCA(in.Stolen); err != nil {
+	if err := s.prepareCA(in.Stolen, in.Years); err != nil {
 		return nil, err
 	}
 	s.caNextTry = time.Time{}

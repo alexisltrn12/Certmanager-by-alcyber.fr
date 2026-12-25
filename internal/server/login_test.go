@@ -18,7 +18,7 @@ func TestFirstLogin(t *testing.T) {
 			t.Fatal(out)
 		}
 	}
-	if _, out := c.call("GET", "/api/state", nil); out["mustChange"] != true || len(out) != 1 {
+	if _, out := c.call("GET", "/api/state", nil); out["mustChange"] != true || out["chooseCa"] != true || len(out) != 2 {
 		t.Errorf("état donné avant le changement de mot de passe : %v", out)
 	}
 	for _, p := range []string{"/api/tokens", "/api/certs/import", "/api/totp/setup", "/api/ldap"} {

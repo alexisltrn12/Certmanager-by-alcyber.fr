@@ -168,7 +168,7 @@ func TestServerCAInterrupted(t *testing.T) {
 			s, _ := newTest(t)
 			addAgent(s, "n", proto.AgentVersion)
 			oldPEM := pki.CertPEM(s.tls.authority().cert)
-			if err := s.prepareCA(stolen); err != nil {
+			if err := s.prepareCA(stolen, 10); err != nil {
 				t.Fatal(err)
 			}
 			n := s.store.View().serverCA().Next
@@ -307,7 +307,7 @@ func TestServerCABackup(t *testing.T) {
 	addAgent(s, "n", "1.20.0")
 	s.cfg.path = filepath.Join(t.TempDir(), "server.json")
 	os.WriteFile(s.cfg.path, []byte("{}"), 0o600)
-	if err := s.prepareCA(false); err != nil {
+	if err := s.prepareCA(false, 10); err != nil {
 		t.Fatal(err)
 	}
 	next := pemSHA256(s.store.View().serverCA().Next.PEM)
@@ -344,4 +344,88 @@ func TestServerCAOwnCertificate(t *testing.T) {
 	if code, _ := c.call("POST", "/api/server-ca/replace", map[string]any{"confirm": testPw}); code != 400 {
 		t.Error(code)
 	}
+}
+
+func lasts(t *testing.T, ca *x509.Certificate, years int) {
+	t.Helper()
+	if d := time.Until(ca.NotAfter.AddDate(-years, 0, 0)).Abs(); d > 48*time.Hour || caYears(ca) != years {
+		t.Errorf("fin le %s, attendue dans %d ans", ca.NotAfter, years)
+	}
+}
+
+func TestServerCAYearsAtFirstLogin(t *testing.T) {
+	cfg := &Config{Listen: ":8443", Hostnames: []string{"certs.exemple.fr"}, DataDir: t.TempDir()}
+	s, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &testClient{t: t, h: s.routes()}
+	c.call("POST", "/api/login", map[string]any{"login": "admin", "password": startPw})
+	if _, out := c.call("GET", "/api/state", nil); out["chooseCa"] != true {
+		t.Fatal(out)
+	}
+	first, shown := s.tls.authority().cert, s.tls.cert.Leaf
+	lasts(t, first, 10)
+	if code, _ := c.call("POST", "/api/password", map[string]any{"next": testPw, "caYears": 500}); code != 400 || !s.store.View().MustChange {
+		t.Error("durée inconnue acceptée", code)
+	}
+	if code, out := c.call("POST", "/api/password", map[string]any{"next": testPw, "caYears": 50}); code != 200 {
+		t.Fatal(out)
+	}
+	ca := s.tls.authority().cert
+	lasts(t, ca, 50)
+	if due := caDue(ca); !due.Equal(ca.NotAfter.Add(-365 * 24 * time.Hour)) {
+		t.Errorf("remplacement prévu le %s", due)
+	}
+	// Le navigateur a accepté ce certificat : il ne change pas, mais les agents y trouvent la nouvelle autorité.
+	now, _ := s.tls.get(nil)
+	if !now.Leaf.Equal(shown) || len(now.Certificate) != 2 || !bytes.Equal(now.Certificate[1], ca.Raw) || !accepts(t, s, pki.CertPEM(ca)) {
+		t.Error("certificat présenté changé, ou sans la nouvelle autorité")
+	}
+	if code, _ := c.call("POST", "/api/password", map[string]any{"current": testPw, "next": testPw, "caYears": 20}); code != 200 || !s.tls.authority().cert.Equal(ca) {
+		t.Error("durée changée après la première connexion", code)
+	}
+	addAgent(s, "a", proto.AgentVersion)
+	if s.chooseCAYears(20) == nil {
+		t.Error("autorité changée alors qu'une machine la connaît")
+	}
+	s.Close()
+	if s, err = New(cfg); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if !s.tls.authority().cert.Equal(ca) || !accepts(t, s, pki.CertPEM(ca)) {
+		t.Error("autorité perdue au redémarrage")
+	}
+}
+
+func TestServerCAYearsAtReplacement(t *testing.T) {
+	s, c := newTest(t)
+	defer s.Close()
+	agingCA(t, s)
+	old := pki.CertPEM(s.tls.authority().cert)
+	addAgent(s, "ancien", "1.20.0")
+	if code, _ := c.call("POST", "/api/server-ca/replace", map[string]any{"years": 11, "confirm": testPw}); code != 400 {
+		t.Error("durée inconnue acceptée", code)
+	}
+	if code, out := c.call("POST", "/api/server-ca/replace", map[string]any{"years": 50, "confirm": testPw}); code != 200 {
+		t.Fatal(out)
+	}
+	s.tickServerCA(time.Now().Add(caWait + time.Hour))
+	ca := s.tls.authority().cert
+	lasts(t, ca, 50)
+	if !accepts(t, s, old) || !accepts(t, s, pki.CertPEM(ca)) {
+		t.Error("un agent ne reconnaît plus le serveur")
+	}
+	if v := s.serverCAView(s.store.View()); v.Years != 50 {
+		t.Error(v.Years)
+	}
+	// La suivante, créée toute seule, dure autant.
+	s.store.Update(func(d *DB) error { d.ServerCA = nil; return nil })
+	s.tickServerCA(caDue(ca).Add(time.Hour))
+	n := s.store.View().serverCA().Next
+	if n == nil {
+		t.Fatal("remplacement automatique absent")
+	}
+	lasts(t, onePEM(n.PEM), 50)
 }

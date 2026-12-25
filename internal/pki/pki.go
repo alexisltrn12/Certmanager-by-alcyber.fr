@@ -258,24 +258,32 @@ func serial() *big.Int {
 	return n.Add(n, big.NewInt(1))
 }
 
-func NewCA(cn string) (*x509.Certificate, crypto.Signer, error) {
+// NewCA crée une autorité valable dix ans.
+func NewCA(cn string) (*x509.Certificate, crypto.Signer, error) { return NewCAFor(cn, 10) }
+
+func NewCAFor(cn string, years int) (*x509.Certificate, crypto.Signer, error) {
 	key, err := NewKey("ecdsa")
 	if err != nil {
 		return nil, nil, err
 	}
+	c, err := SelfSign(key, cn, years)
+	return c, key, err
+}
+
+// SelfSign crée le certificat d'une autorité. Avec la clé et le nom d'une autre, il reconnaît tout ce qu'elle a signé.
+func SelfSign(key crypto.Signer, cn string, years int) (*x509.Certificate, error) {
 	now := time.Now()
 	t := &x509.Certificate{
 		SerialNumber: serial(), Subject: pkix.Name{CommonName: cn},
-		NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(10, 0, 0),
+		NotBefore: now.Add(-5 * time.Minute), NotAfter: now.AddDate(years, 0, 0),
 		IsCA: true, BasicConstraintsValid: true,
 		KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, t, t, key.Public(), key)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
-	c, err := x509.ParseCertificate(der)
-	return c, key, err
+	return x509.ParseCertificate(der)
 }
 
 // CrossSign rend l'autorité ca, avec la même clé et le même nom, signée par old : qui ne connaît que old reconnaît ainsi

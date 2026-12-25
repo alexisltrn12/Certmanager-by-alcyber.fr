@@ -5,6 +5,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -396,14 +397,16 @@ func TestDockerRefused(t *testing.T) {
 
 // Un programme de la machine qui se range dans un groupe de contrôle au nom du conteneur n'est pas pris pour le sien.
 func TestDockerImpostor(t *testing.T) {
-	r := newRig(t, "nginx", map[string]string{"conf.d/site.conf": "server { listen 443 ssl; server_name site; ssl_certificate /etc/nginx/certs/site.crt; ssl_certificate_key /etc/nginx/certs/site.key; }\n"})
-	sleep, err := exec.LookPath("sleep")
-	if err != nil {
-		t.Skip(err)
+	if os.Getenv("CERTMANAGER_TEST_IMPOSTOR") != "" { // lancé plus bas sous le nom nginx
+		time.Sleep(2 * time.Minute)
+		return
 	}
-	b, _ := os.ReadFile(sleep)
+	r := newRig(t, "nginx", map[string]string{"conf.d/site.conf": "server { listen 443 ssl; server_name site; ssl_certificate /etc/nginx/certs/site.crt; ssl_certificate_key /etc/nginx/certs/site.key; }\n"})
+	b, err := os.ReadFile("/proc/self/exe")
 	fake := filepath.Join(r.dir, "nginx")
-	os.WriteFile(fake, b, 0o755)
+	if err := errors.Join(err, os.WriteFile(fake, b, 0o755)); err != nil {
+		t.Fatal(err)
+	}
 	id := docker(t, "run", "-d", "--name", r.name, "nginx:alpine")
 	t.Cleanup(func() { exec.Command("docker", "rm", "-fv", r.name).Run() })
 
@@ -415,7 +418,8 @@ func TestDockerImpostor(t *testing.T) {
 	if err := os.Mkdir(group, 0o755); err != nil {
 		t.Skip(err)
 	}
-	cmd := exec.Command(fake, "120")
+	cmd := exec.Command(fake, "-test.run=^TestDockerImpostor$")
+	cmd.Env = append(os.Environ(), "CERTMANAGER_TEST_IMPOSTOR=1")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

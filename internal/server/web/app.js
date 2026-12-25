@@ -906,10 +906,18 @@ function dlgCloudflare() {
     await refresh(); d.close(); toast(zonesText(r.zones));
   }));
 }
+function dlgRenameSource(name) {
+  const d = openDialog(T`Renommer la source`, form(
+    field(T`Nom de la source`, "name", { required: true, maxlength: 100, value: name }, T`Ses certificats suivent le nouveau nom. Rien n'est redemandé et le jeton ne change pas.`),
+    T`Renommer`, async (f) => {
+      await api("POST", "/api/cloudflare/rename", { name, newName: f.get("name") });
+      await refresh(); d.close(); toast(T`Source renommée`);
+    }));
+}
 function dlgToken(name) {
   const d = openDialog(T`Changer le jeton de ${name}`, form(tokenField(), T`Vérifier et remplacer`, async (f) => {
     const r = await api("POST", "/api/cloudflare/token", { name, token: f.get("token") });
-    d.close(); toast(zonesText(r.zones));
+    await refresh(); d.close(); toast(zonesText(r.zones));
   }));
 }
 
@@ -1399,8 +1407,10 @@ function pageSettings() {
       card("server", T`Machines extérieures`, "wide", !!S.outside?.open, outsideSection()),
       card("cert", T`Sources de certificats`, "wide", null,
         S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null, i.letsEncrypt && leLogo(),
-          h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${typeName(i)}, mode essai` : typeName(i))),
+          h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${typeName(i)}, mode essai` : typeName(i)),
+            i.zones?.length > 0 && h("p", null, T`Domaines : ${i.zones.join(", ")}`)),
           i.type === "cloudflare" && h("div", { class: "actions" },
+            h("button", { class: "btn", onclick: () => dlgRenameSource(i.name) }, T`Renommer`),
             h("button", { class: "btn", onclick: () => dlgToken(i.name) }, T`Changer le jeton`),
             h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
         S.issuers.some((i) => i.letsEncrypt) && h("p", null, T`Let's Encrypt™ est une marque de l'Internet Security Research Group. Tous droits réservés. Certmanager n'y est pas affilié.`),

@@ -160,6 +160,8 @@ type ManagedIssuer struct {
 	Email    string `json:"email"`
 	Staging  bool   `json:"staging"`
 	TokenEnc string `json:"tokenEnc"`
+	// Domaines ouverts par le jeton au dernier contrôle, pour l'affichage seulement.
+	Zones []string `json:"zones,omitempty"`
 }
 
 func (s *Server) buildManaged(m ManagedIssuer) (Issuer, error) {
@@ -213,7 +215,7 @@ func (s *Server) cloudflareAdd(_ http.ResponseWriter, r *http.Request) (any, err
 	if err != nil {
 		return nil, err
 	}
-	m := ManagedIssuer{Name: in.Name, Email: in.Email, Staging: in.Staging, TokenEnc: s.store.Seal(in.Token, "cloudflare:"+in.Name)}
+	m := ManagedIssuer{Name: in.Name, Email: in.Email, Staging: in.Staging, TokenEnc: s.store.Seal(in.Token, "cloudflare:"+in.Name), Zones: zones}
 	is, err := s.buildManaged(m)
 	if err != nil {
 		return nil, err
@@ -256,6 +258,7 @@ func (s *Server) cloudflareToken(_ http.ResponseWriter, r *http.Request) (any, e
 		for i := range d.Issuers {
 			if d.Issuers[i].Name == in.Name {
 				d.Issuers[i].TokenEnc = s.store.Seal(in.Token, "cloudflare:"+in.Name)
+				d.Issuers[i].Zones = zones
 				m = d.Issuers[i]
 				return nil
 			}
@@ -271,6 +274,118 @@ func (s *Server) cloudflareToken(_ http.ResponseWriter, r *http.Request) (any, e
 	s.setIssuer(m.Name, is)
 	s.eventBy(r, "info", "Jeton Cloudflare remplacé pour %s", m.Name)
 	return map[string]any{"zones": zones}, nil
+}
+
+// cloudflareRename change le nom d'une source. Ce nom sert aussi de clé : il lie le jeton et le compte ACME chiffrés,
+// et chaque certificat le porte. Tout change donc ensemble, sans rien redemander à Cloudflare ni à Let's Encrypt.
+func (s *Server) cloudflareRename(_ http.ResponseWriter, r *http.Request) (any, error) {
+	var in struct{ Name, NewName string }
+	if err := readJSON(r, &in); err != nil {
+		return nil, err
+	}
+	in.NewName = strings.TrimSpace(in.NewName)
+	if in.NewName == "" || len(in.NewName) > 100 {
+		return nil, bad("donnez un nom à la source")
+	}
+	if in.NewName == in.Name {
+		return nil, nil
+	}
+	if err := s.renameIssuer(in.Name, in.NewName); err != nil {
+		return nil, err
+	}
+	s.eventBy(r, "info", "Source %s renommée en %s", in.Name, in.NewName)
+	return nil, nil
+}
+
+func (s *Server) renameIssuer(from, to string) error {
+	// Gardé pendant tout le changement : personne ne voit une source sous un nom que ses certificats n'ont pas encore.
+	s.issuersMu.Lock()
+	defer s.issuersMu.Unlock()
+	if s.issuers[to] != nil {
+		return bad("une source porte déjà le nom %q", to)
+	}
+	var is Issuer
+	if err := s.store.Update(func(d *DB) error {
+		i := slices.IndexFunc(d.Issuers, func(m ManagedIssuer) bool { return m.Name == from })
+		if i < 0 {
+			return errNotFound
+		}
+		reseal := func(enc, kind string) (string, error) {
+			p, err := s.store.Unseal(enc, kind+from)
+			if err != nil {
+				return "", err
+			}
+			return s.store.Seal(p, kind+to), nil
+		}
+		m := &d.Issuers[i]
+		tok, err := reseal(m.TokenEnc, "cloudflare:")
+		if err != nil {
+			return err
+		}
+		m.Name, m.TokenEnc = to, tok
+		// Un compte resté sous ce nom vient d'une source supprimée : il ne doit pas servir à celle-ci.
+		delete(d.ACMEKeys, to)
+		if enc := d.ACMEKeys[from]; enc != "" {
+			if d.ACMEKeys[to], err = reseal(enc, "acme:"); err != nil {
+				return err
+			}
+			delete(d.ACMEKeys, from)
+		}
+		for id, c := range d.Certificates {
+			if c.Source != "issuer" || c.Issuer != from {
+				continue
+			}
+			if _, busy := s.inflight.Load(id); busy { // la demande en cours utilise encore l'ancien nom
+				return bad("une demande est en cours avec cette source : réessayez dans quelques minutes")
+			}
+			c.Issuer = to
+		}
+		for _, t := range d.Trash {
+			if t.Cert.Source == "issuer" && t.Cert.Issuer == from {
+				t.Cert.Issuer = to
+			}
+		}
+		is, err = s.buildManaged(*m)
+		return err
+	}); err != nil {
+		return err
+	}
+	delete(s.issuers, from)
+	s.issuers[to] = is
+	return nil
+}
+
+// watchZones relève chaque jour les domaines de chaque jeton : ils changent dans Cloudflare, sans passer par ici.
+func (s *Server) watchZones(ctx context.Context) {
+	for {
+		s.refreshZones(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(24 * time.Hour):
+		}
+	}
+}
+
+func (s *Server) refreshZones(ctx context.Context) {
+	for _, m := range s.store.View().Issuers {
+		tok, err := s.store.Unseal(m.TokenEnc, "cloudflare:"+m.Name)
+		if err != nil {
+			continue
+		}
+		zones, err := cloudflareDNS{tok}.zones(ctx)
+		if err != nil || slices.Equal(zones, m.Zones) { // en cas de coupure, la liste connue reste affichée
+			continue
+		}
+		s.store.Update(func(d *DB) error {
+			for i := range d.Issuers {
+				if d.Issuers[i].TokenEnc == m.TokenEnc { // sinon, renommée ou jeton changé entre-temps
+					d.Issuers[i].Zones = zones
+				}
+			}
+			return nil
+		})
+	}
 }
 
 func (s *Server) cloudflareDelete(_ http.ResponseWriter, r *http.Request) (any, error) {

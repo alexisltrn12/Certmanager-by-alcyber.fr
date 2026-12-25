@@ -278,6 +278,9 @@ Ne sont pas gérés : Caddy, Traefik, HAProxy, Podman, Docker sans root, Docker 
 2. Dans « Réglages », cliquez sur « Ajouter Cloudflare » et collez le jeton. Il est contrôlé puis chiffré.
 3. Dans « Certificats », demandez votre certificat, `*.exemple.fr` compris.
 
+Avec plusieurs jetons, « Réglages » montre les domaines de chaque source, et « Renommer » change son nom : ses certificats
+suivent, sans nouvelle demande.
+
 Le serveur crée l'enregistrement DNS de preuve, obtient le certificat, puis efface l'enregistrement. Il lui faut un
 accès sortant vers `api.cloudflare.com` et `acme-v02.api.letsencrypt.org`. Rien n'est à ouvrir depuis Internet.
 

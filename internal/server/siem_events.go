@@ -104,6 +104,7 @@ var eventKinds = map[string]eventKind{
 	// Réglages
 	"Source %s ajoutée (Let's Encrypt avec Cloudflare)":                                   {"settings.source_added", []string{"source"}},
 	"Jeton Cloudflare remplacé pour %s":                                                   {"settings.source_token_changed", []string{"source"}},
+	"Source %s renommée en %s":                                                            {"settings.source_renamed", []string{"previous", "source"}},
 	"Source %s supprimée":                                                                 {"settings.source_deleted", []string{"source"}},
 	"Analyse du réseau réglée par %s : %s":                                                {"settings.scan_changed", nil},
 	"Analyse du réseau désactivée par %s":                                                 {"settings.scan_disabled", nil},

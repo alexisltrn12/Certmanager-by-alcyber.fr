@@ -115,6 +115,7 @@ func (s *Server) api() []action {
 		{"DELETE /api/trash", roleAdmin, s.trashEmpty},
 		{"POST /api/cloudflare", roleAdmin, s.cloudflareAdd},
 		{"POST /api/cloudflare/token", roleAdmin, s.cloudflareToken},
+		{"POST /api/cloudflare/rename", roleAdmin, s.cloudflareRename},
 		{"POST /api/cloudflare/delete", roleAdmin, s.cloudflareDelete},
 		// Gérer un site change la configuration de Nginx ou d'Apache.
 		{"POST /api/sites/manage", roleAdmin, s.siteManage},
@@ -643,7 +644,8 @@ type issuerView struct {
 	Type    string `json:"type"` // cloudflare : gérée depuis l'interface
 	Staging bool   `json:"staging"`
 	// Vrai seulement quand l'autorité est Let's Encrypt : une autre autorité ACME ne doit pas porter son logo.
-	LetsEncrypt bool `json:"letsEncrypt"`
+	LetsEncrypt bool     `json:"letsEncrypt"`
+	Zones       []string `json:"zones,omitempty"` // domaines du jeton Cloudflare, pour les administrateurs
 }
 
 func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -682,7 +684,11 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		issuers = append(issuers, issuerView{Name: i.Name, Type: i.Type, LetsEncrypt: i.Type == "acme" && isLetsEncrypt(i.Directory)})
 	}
 	for _, m := range db.Issuers {
-		issuers = append(issuers, issuerView{m.Name, "cloudflare", m.Staging, true})
+		v := issuerView{Name: m.Name, Type: "cloudflare", Staging: m.Staging, LetsEncrypt: true}
+		if me.role >= roleAdmin {
+			v.Zones = m.Zones
+		}
+		issuers = append(issuers, v)
 	}
 	ev := slices.Clone(db.Events)
 	slices.Reverse(ev)

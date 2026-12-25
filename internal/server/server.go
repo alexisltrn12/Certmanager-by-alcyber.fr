@@ -129,13 +129,14 @@ func (s *Server) Run(ctx context.Context) error {
 	defer cancel()
 	s.ctx = ctx
 	if !s.cfg.Trial {
-		s.wg.Add(6)
+		s.wg.Add(7)
 		go func() { defer s.wg.Done(); s.notifier(ctx) }()
 		go func() { defer s.wg.Done(); s.scheduler(ctx) }()
 		go func() { defer s.wg.Done(); s.watchAccounts(ctx) }()
 		go func() { defer s.wg.Done(); s.siemRun(ctx) }()
 		go func() { defer s.wg.Done(); s.backupRun(ctx) }()
 		go func() { defer s.wg.Done(); s.watchUpdate(ctx) }()
+		go func() { defer s.wg.Done(); s.watchZones(ctx) }()
 	}
 
 	if s.cfg.CheckUpdates {

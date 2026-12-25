@@ -1421,15 +1421,19 @@ function accountsSection() {
 // ---- Accès pour une IA (MCP) ----
 const mcpURL = () => location.origin + "/mcp";
 const KEY_ROLES = { reader: T`Lecture seule : tout consulter, sans rien changer`, operator: T`Opérateur : aussi demander, renouveler et relancer une installation`, admin: T`Administrateur : aussi la corbeille et la mise à jour des agents` };
+const FOREVER = ["0", T`Sans expiration`]; // en dernier : jamais choisi par défaut
+const keyLife = (f) => f.get("days") === "0" ? { forever: true } : { days: Number(f.get("days")) };
+const endless = (k) => new Date(k.expiresAt).getFullYear() < 2000;
+const keyExpired = (k) => !endless(k) && new Date(k.expiresAt) < new Date(S.now);
 function dlgKey() {
   const d = openDialog(T`Créer une clé API`, form([
     field(T`Nom de la clé`, "name", { required: true, maxlength: 60, placeholder: T`Claude d'Alexis` }, T`Il apparaît dans le journal à chaque action. Utilisez une clé par personne ou par IA.`),
     select(T`Droits`, "role", ["admin", "operator", "reader"].map((r) => [r, KEY_ROLES[r]])),
-    select(T`Durée`, "days", [["30", T`30 jours`], ["90", T`90 jours`], ["365", T`1 an`]]),
+    select(T`Durée`, "days", [["30", T`30 jours`], ["90", T`90 jours`], ["365", T`1 an`], FOREVER]),
     h("p", { class: "notice" }, T`Les noms de vos serveurs et de vos domaines, et les messages du journal, seront envoyés au fournisseur de l'IA. Les clés privées et les mots de passe ne sortent jamais par cet accès.`),
     confirmField(),
   ], T`Créer la clé`, async (f) => {
-    const r = await api("POST", "/api/keys", { name: f.get("name"), role: f.get("role"), days: Number(f.get("days")), confirm: f.get("confirm") });
+    const r = await api("POST", "/api/keys", { name: f.get("name"), role: f.get("role"), ...keyLife(f), confirm: f.get("confirm") });
     d.close(); await refresh(); dlgKeyReady(r.key);
   }));
 }
@@ -1446,9 +1450,9 @@ function dlgKeyReady(key) {
     h("p", { class: "muted" }, T`L'IA doit pouvoir joindre cette adresse. N'ouvrez pas Certmanager sur Internet pour cela.`)));
 }
 const appKey = (k) => !!APP_ROLES[k.role]; // les autres clés sont celles d'une IA
-const keysOn = (keys) => keys.some((k) => new Date(k.expiresAt) > new Date(S.now));
+const keysOn = (keys) => keys.some((k) => !keyExpired(k));
 function keyList(keys, rights, lost) {
-  const state = (k) => new Date(k.expiresAt) < new Date(S.now) ? T`Expirée depuis le ${fmtDate(k.expiresAt)}` : T`Valable jusqu'au ${fmtDate(k.expiresAt)}`;
+  const state = (k) => endless(k) ? T`Sans expiration` : keyExpired(k) ? T`Expirée depuis le ${fmtDate(k.expiresAt)}` : T`Valable jusqu'au ${fmtDate(k.expiresAt)}`;
   const never = (k) => new Date(k.lastUsed).getFullYear() < 2000;
   return keys.length > 0 && h("ul", { class: "list" }, keys.map((k) => h("li", null,
     h("div", { class: "grow" }, h("b", null, k.name),
@@ -1471,7 +1475,7 @@ const appURL = (path) => `${location.origin}/api/v1/${path}`;
 function dlgAppKey() {
   const days = select(T`Durée`, "days", []), info = h("p", { class: "notice" });
   const fill = (role) => {
-    days.querySelector("select").replaceChildren(...(role === "status" ? [["365", T`1 an`], ["1825", T`${5} ans`]] : [["90", T`90 jours`], ["365", T`1 an`]]).map(([v, t]) => h("option", { value: v }, t)));
+    days.querySelector("select").replaceChildren(...(role === "status" ? [["365", T`1 an`], ["1825", T`${5} ans`]] : [["90", T`90 jours`], ["365", T`1 an`]]).concat([FOREVER]).map(([v, t]) => h("option", { value: v }, t)));
     info.className = role === "status" ? "muted" : "notice";
     info.textContent = role === "status" ? T`Cette clé ne donne que des nombres et des dates : aucun nom de serveur ni de domaine.`
       : T`Cette clé donne les noms de vos serveurs et de vos domaines, et les messages du journal. Les clés privées et les mots de passe ne sortent jamais par cet accès.`;
@@ -1481,7 +1485,7 @@ function dlgAppKey() {
     select(T`Droits`, "role", [["status", T`État seulement : pour un outil de supervision`], ["read", T`Lecture complète : pour une application interne`]], { onchange: (e) => fill(e.target.value) }),
     days, info, confirmField(),
   ], T`Créer la clé`, async (f) => {
-    const role = f.get("role"), r = await api("POST", "/api/keys", { name: f.get("name"), role, days: Number(f.get("days")), confirm: f.get("confirm") });
+    const role = f.get("role"), r = await api("POST", "/api/keys", { name: f.get("name"), role, ...keyLife(f), confirm: f.get("confirm") });
     d.close(); await refresh(); dlgAppKeyReady(r.key, role);
   }));
   fill("status");

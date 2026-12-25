@@ -18,10 +18,12 @@ type APIKey struct {
 	Account   string    `json:"account"` // compte de l'annuaire qui l'a créée, vide pour le compte local
 	Login     string    `json:"login"`
 	CreatedAt time.Time `json:"createdAt"`
-	ExpiresAt time.Time `json:"expiresAt"`
+	ExpiresAt time.Time `json:"expiresAt"` // zéro : sans expiration
 	LastUsed  time.Time `json:"lastUsed"`
 	LastIP    string    `json:"lastIp"`
 }
+
+func (k APIKey) expired(now time.Time) bool { return !k.ExpiresAt.IsZero() && !now.Before(k.ExpiresAt) }
 
 const (
 	keyPrefix     = "cmk_"
@@ -66,6 +68,7 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 	var in struct {
 		Name, Role, Confirm string
 		Days                int
+		Forever             bool // demandé explicitement : une durée oubliée ne doit pas créer une clé sans fin
 	}
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
@@ -84,7 +87,11 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if in.Role == "status" {
 		limit = maxStatusDays
 	}
-	if in.Days < 1 || in.Days > limit {
+	if in.Forever {
+		if in.Days != 0 {
+			return nil, bad("choisissez une durée, ou une clé API sans expiration")
+		}
+	} else if in.Days < 1 || in.Days > limit {
 		return nil, bad("la durée de la clé API doit être comprise entre 1 et %d jours", limit)
 	}
 	// La clé reste valable après la session : une session laissée ouverte ne suffit pas pour en créer une.
@@ -94,7 +101,10 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 	x, _ := s.session(r)
 	secret, now := keyPrefix+newSecret(), time.Now().UTC()
 	k := APIKey{ID: newID(), Name: in.Name, Hash: hashToken(secret), Role: in.Role, Account: x.account, Login: x.login,
-		CreatedAt: now, ExpiresAt: now.AddDate(0, 0, in.Days)}
+		CreatedAt: now}
+	if !in.Forever {
+		k.ExpiresAt = now.AddDate(0, 0, in.Days)
+	}
 	if k.Role == "status" {
 		k.Account = "" // la supervision ne s'arrête pas avec l'annuaire, ni au départ de celui qui l'a réglée
 	}
@@ -113,7 +123,11 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 		return nil, err
 	}
 	s.auth.sawOwner(k.Account)
-	s.eventBy(r, "warn", "Clé API %q créée par %s, droits : %s, valable jusqu'au %s", k.Name, s.who(r), rights, k.ExpiresAt.Format("02/01/2006"))
+	if in.Forever {
+		s.eventBy(r, "warn", "Clé API %q créée par %s, droits : %s, sans expiration", k.Name, s.who(r), rights)
+	} else {
+		s.eventBy(r, "warn", "Clé API %q créée par %s, droits : %s, valable jusqu'au %s", k.Name, s.who(r), rights, k.ExpiresAt.Format("02/01/2006"))
+	}
 	return map[string]string{"key": secret}, nil
 }
 
@@ -219,7 +233,7 @@ func (s *Server) useKey(r *http.Request, allowed func(role string) bool) (APIKey
 		return APIKey{}, errKey
 	}
 	k := db.APIKeys[i]
-	if !now.Before(k.ExpiresAt) || !s.auth.ownerOK(k.Account) {
+	if k.expired(now) || !s.auth.ownerOK(k.Account) {
 		return APIKey{}, errKey
 	}
 	if !allowed(k.Role) {

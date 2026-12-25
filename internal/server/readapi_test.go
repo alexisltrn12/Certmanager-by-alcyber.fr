@@ -221,3 +221,42 @@ func TestReadAPIDirectoryOwner(t *testing.T) {
 		t.Errorf("clé de lecture : %d", code)
 	}
 }
+
+// Une clé sans expiration se demande explicitement, et reste valable jusqu'à sa suppression.
+func TestKeyForever(t *testing.T) {
+	s, c := newTest(t)
+	srv := httptest.NewServer(c.h)
+	defer srv.Close()
+	for _, role := range []string{"status", "read", "admin"} {
+		for _, in := range []map[string]any{{}, {"days": 30, "forever": true}, {"days": 0, "forever": false}} {
+			in["name"], in["role"], in["confirm"] = "x", role, testPw
+			if code, _ := c.call("POST", "/api/keys", in); code != 400 {
+				t.Errorf("clé acceptée avec %v", in)
+			}
+		}
+		code, out := c.call("POST", "/api/keys", map[string]any{"name": role, "role": role, "forever": true, "confirm": testPw})
+		if code != 200 {
+			t.Fatal(out)
+		}
+		key := out["key"].(string)
+		use := func() int {
+			if role == "admin" {
+				code, _ := post(t, srv.URL, key, "", "", oldInit)
+				return code
+			}
+			code, out := readAPI(t, c, key, readPath+"/status", "192.0.2.1")
+			if k, _ := out["key"].(map[string]any); code == 200 && (k == nil || k["expires_at"] != nil || k["days_left"] != nil) {
+				t.Errorf("durée annoncée pour une clé sans expiration : %v", out["key"])
+			}
+			return code
+		}
+		if code := use(); code != 200 {
+			t.Errorf("%s : %d", role, code)
+		}
+		keys := s.store.View().APIKeys
+		c.call("DELETE", "/api/keys/"+keys[len(keys)-1].ID, nil)
+		if code := use(); code != 401 {
+			t.Errorf("%s, clé supprimée : %d", role, code)
+		}
+	}
+}

@@ -558,8 +558,12 @@ ne peut être modifié par cette API. Elle est fermée tant qu'aucune clé n'exi
 
 | Droits de la clé | Ce qu'elle lit | Durée |
 |---|---|---|
-| **État seulement** | `/api/v1/status` : des nombres, des dates et la version, sans nom de serveur ni de domaine | 1 ou 5 ans |
-| **Lecture complète** | toutes les adresses ci-dessous, avec les noms, les chemins des fichiers et les messages du journal | 90 jours ou 1 an |
+| **État seulement** | `/api/v1/status` : des nombres, des dates et la version, sans nom de serveur ni de domaine | 1 an, 5 ans ou sans expiration |
+| **Lecture complète** | toutes les adresses ci-dessous, avec les noms, les chemins des fichiers et les messages du journal | 90 jours, 1 an ou sans expiration |
+
+Une clé sans expiration reste valable jusqu'à ce que vous la supprimiez : gardez-la dans un coffre, et supprimez-la dès que
+l'application ne sert plus. « Réglages » affiche la dernière utilisation de chaque clé. La durée d'une clé ne se change pas après
+sa création : créez-en une autre, puis supprimez l'ancienne.
 
 **Jamais donnés par l'API** : les clés privées, les mots de passe, les jetons et les réglages. Une clé d'application n'ouvre ni
 l'interface ni l'accès des IA, et la clé d'une IA n'ouvre pas cette API.
@@ -610,6 +614,8 @@ bloque cet appel vers un autre site.
 }
 ```
 
+Dans `key`, `expires_at` et `days_left` valent `null` pour une clé sans expiration.
+
 `status` vaut `ok`, `warning` ou `critical`, et `status_code` 0, 1 ou 2. La réponse HTTP reste `200` dans les trois cas. Si
 Certmanager est arrêté, rien ne répond : réglez aussi une alerte pour cela dans votre outil.
 
@@ -646,7 +652,7 @@ Une demande par minute suffit. L'outil doit reconnaître l'autorité du certific
   local. Une clé « État seulement » ne dépend pas de l'annuaire.
 - **Réseau** : l'API est sur le port de l'interface, jamais sur le port réservé aux machines extérieures. Elle ne répond pas
   pendant un essai de restauration.
-- Une version antérieure à la 1.35 refuse ces clés.
+- Une version antérieure à la 1.35 refuse ces clés. La 1.35 refuse celles sans expiration, y compris pour une IA.
 
 ## Interroger Certmanager avec une IA (MCP)
 
@@ -655,7 +661,7 @@ Une IA qui prend en charge [MCP](https://modelcontextprotocol.io), comme Claude 
 fermé tant qu'aucune clé API n'existe.
 
 1. Dans « Réglages », « Accès pour une IA (MCP) », cliquez sur « Créer une clé API ». Choisissez ses droits et sa durée
-   (un an au plus). Votre mot de passe est redemandé. La clé ne s'affiche qu'une fois.
+   (30 jours, 90 jours, 1 an, ou sans expiration : elle reste alors valable jusqu'à sa suppression). Votre mot de passe est redemandé. La clé ne s'affiche qu'une fois.
 2. Sur l'ordinateur où se trouve l'IA, lancez la commande affichée. Pour Claude Code :
 
    ```sh

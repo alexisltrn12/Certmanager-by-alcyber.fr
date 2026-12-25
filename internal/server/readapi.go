@@ -164,8 +164,8 @@ type statusBackup struct {
 }
 
 type statusKey struct {
-	ExpiresAt time.Time `json:"expires_at"`
-	DaysLeft  int       `json:"days_left"`
+	ExpiresAt *time.Time `json:"expires_at"` // null : sans expiration
+	DaysLeft  *int       `json:"days_left"`
 }
 
 func (s *Server) readStatus(k APIKey, r *http.Request) (any, error) {
@@ -178,7 +178,9 @@ func (s *Server) readStatus(k APIKey, r *http.Request) (any, error) {
 		soon = *days
 	}
 	out := statusOf(s.store.View(), time.Now().UTC(), soon)
-	out.Key = statusKey{k.ExpiresAt, *daysTo(k.ExpiresAt)}
+	if !k.ExpiresAt.IsZero() {
+		out.Key = statusKey{&k.ExpiresAt, daysTo(k.ExpiresAt)}
+	}
 	return out, nil
 }
 

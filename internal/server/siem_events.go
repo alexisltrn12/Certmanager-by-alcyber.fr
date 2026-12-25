@@ -34,6 +34,7 @@ var eventKinds = map[string]eventKind{
 
 	// Clés API
 	"Clé API %q créée par %s, droits : %s, valable jusqu'au %s":           {"apikey.created", []string{"api_key", "", "role"}},
+	"Clé API %q créée par %s, droits : %s, sans expiration":               {"apikey.created", []string{"api_key", "", "role"}},
 	"Clé API %q supprimée par %s":                                         {"apikey.deleted", []string{"api_key", "user"}},
 	"Clé API %q supprimée : %s n'est plus administrateur dans l'annuaire": {"apikey.deleted", []string{"api_key", "account"}},
 	"Clés API de %s non supprimées : %v":                                  {"apikey.delete_failed", []string{"account", "reason"}},

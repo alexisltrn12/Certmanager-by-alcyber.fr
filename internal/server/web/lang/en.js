@@ -458,6 +458,7 @@ loadCatalog({
   "À créer dans Cloudflare, page « API Tokens », avec le modèle « Edit zone DNS ». Il est chiffré ici et ne sera plus affiché. N'utilisez pas la clé API globale.": "Create it in Cloudflare, on the “API Tokens” page, with the “Edit zone DNS” template. It is encrypted here and will not be shown again. Do not use the global API key.",
   "Jeton accepté pour {0} et {1} de plus": "Token accepted for {0} and {1} more",
   "Jeton accepté pour {0}": "Token accepted for {0}",
+  "Let's Encrypt™ est une marque de l'Internet Security Research Group. Tous droits réservés. Certmanager n'y est pas affilié.": "Let's Encrypt™ is a trademark of Internet Security Research Group. All rights reserved. Certmanager is not affiliated with it.",
   "Let's Encrypt avec Cloudflare": "Let's Encrypt with Cloudflare",
   "Votre e-mail": "Your email",
   "Transmis à Let's Encrypt pour votre compte.": "Sent to Let's Encrypt for your account.",

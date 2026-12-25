@@ -148,6 +148,12 @@ func (c cloudflareDNS) Present(ctx context.Context, fqdn, value string) (func(co
 
 // ---- Sources Cloudflare créées depuis l'interface ----
 
+// isLetsEncrypt dit si une adresse ACME est celle de Let's Encrypt, en service réel ou en essai.
+func isLetsEncrypt(directory string) bool {
+	u, err := url.Parse(directory)
+	return err == nil && u.Scheme == "https" && strings.HasSuffix(strings.ToLower(u.Hostname()), ".api.letsencrypt.org")
+}
+
 // ManagedIssuer est une source Let's Encrypt + Cloudflare ; son jeton est chiffré.
 type ManagedIssuer struct {
 	Name     string `json:"name"`

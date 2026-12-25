@@ -54,6 +54,10 @@ const ICONS = {
 const icon = (name, cls = "") => svg("svg", { class: "icon " + cls, viewBox: "0 0 24 24", "aria-hidden": "true" }, svg("path", { d: ICONS[name] }));
 const tile = (name, cls = "") => h("span", { class: "tile " + cls }, icon(name));
 const osLogo = (win) => h("span", { class: "tile os" }, h("img", { src: win ? "windows.svg" : "tux.svg", alt: "" }));
+// Logo de Let's Encrypt, tel quel (marque de l'ISRG). Toujours à côté du nom écrit « Let's Encrypt ».
+const leLogo = () => h("span", { class: "tile le" }, h("img", { src: "lets-encrypt.svg", alt: "" }));
+const isLE = (name) => S.issuers.some((i) => i.name === name && i.letsEncrypt);
+const leName = (name) => (isLE(name) && !/let.?s encrypt/i.test(name) ? `${name} (Let's Encrypt)` : name);
 const $app = document.getElementById("app");
 const DAY = 864e5;
 const fmtDate = (d) => new Date(d).toLocaleDateString(LOCALE, { day: "numeric", month: "long", year: "numeric" });
@@ -321,9 +325,12 @@ function dlgIssue() {
     openDialog(T`Demander un certificat`, h("div", { class: "stack" }, h("p", null, T`Aucune source n'est configurée. La plus simple : Let's Encrypt avec votre compte Cloudflare.`), h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgCloudflare(); } }, T`Ajouter Cloudflare`))));
     return;
   }
-  const warn = warning();
+  const warn = warning(), mark = leLogo();
+  const showMark = (name) => { mark.hidden = !isLE(name); };
+  showMark(S.issuers[0].name);
   const d = openDialog(T`Demander un certificat`, form([
-    select(T`Source`, "issuer", S.issuers.map((i) => [i.name, i.name])),
+    h("label", null, T`Source`, h("span", { class: "le-row" }, mark,
+      h("select", { name: "issuer", onchange: (e) => showMark(e.target.value) }, S.issuers.map((i) => h("option", { value: i.name }, leName(i.name)))))),
     domainsField(),
     h("div", { class: "two" }, field(T`Nom affiché`, "name", {}, T`Par défaut, le premier domaine.`), select(T`Type de clé`, "keyType", keyTypes)), warn,
   ], T`Demander le certificat`, async (f, el) => {
@@ -385,7 +392,7 @@ function dlgCert(id) {
     v?.revoked && h("p", { class: "notice" }, c.autoRenew ? T`Ce certificat est révoqué. Son remplaçant est demandé puis installé automatiquement.` : T`Ce certificat est révoqué : les navigateurs finiront par le refuser. Renouvelez-le, ou retirez-le de vos serveurs.`),
     h("dl", null,
       h("dt", null, T`Domaines`), h("dd", null, c.domains.join(", ")),
-      h("dt", null, T`Source`), h("dd", null, sourceText(c)),
+      h("dt", null, T`Source`), c.source === "issuer" && isLE(c.issuer) ? h("dd", { class: "le-row" }, leLogo(), leName(c.issuer)) : h("dd", null, sourceText(c)),
       v && [h("dt", null, T`Émis par`), h("dd", null, v.issuerCn),
         h("dt", null, T`Valable`), h("dd", null, T`du ${fmtDate(v.notBefore)} au ${fmtDate(v.notAfter)}`),
         c.renewAt && [h("dt", null, T`Renouvellement`), h("dd", null, T`automatique, le ${fmtDate(c.renewAt)}`)],
@@ -1384,17 +1391,19 @@ function pageSettings() {
     h("div", { class: "settings" }, look, card("phone", T`Double authentification (TOTP)`, "wide", !!S.totp, totpSection())),
   ];
   const types = { cloudflare: T`Let's Encrypt avec Cloudflare`, acme: "ACME", command: T`commande externe`, local_ca: T`autorité interne` };
+  const typeName = (i) => (i.type === "acme" && i.letsEncrypt ? "Let's Encrypt (ACME)" : types[i.type]);
   return [
     h("div", { class: "head" }, h("h1", null, T`Réglages`)),
     h("div", { class: "settings" }, look,
       card("network", T`Adresse de l'interface`, "wide", !!S.web, webSection()),
       card("server", T`Machines extérieures`, "wide", !!S.outside?.open, outsideSection()),
       card("cert", T`Sources de certificats`, "wide", null,
-        S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null,
-          h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${types[i.type]}, mode essai` : types[i.type])),
+        S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null, i.letsEncrypt && leLogo(),
+          h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${typeName(i)}, mode essai` : typeName(i))),
           i.type === "cloudflare" && h("div", { class: "actions" },
             h("button", { class: "btn", onclick: () => dlgToken(i.name) }, T`Changer le jeton`),
             h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
+        S.issuers.some((i) => i.letsEncrypt) && h("p", null, T`Let's Encrypt™ est une marque de l'Internet Security Research Group. Tous droits réservés. Certmanager n'y est pas affilié.`),
         h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
         h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgCloudflare }, icon("plus"), T`Ajouter Cloudflare`))),
       card("safe", T`Sauvegarde automatique`, "wide", !!S.backup, backupSection()),

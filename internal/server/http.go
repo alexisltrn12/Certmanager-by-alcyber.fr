@@ -642,6 +642,8 @@ type issuerView struct {
 	Name    string `json:"name"`
 	Type    string `json:"type"` // cloudflare : gérée depuis l'interface
 	Staging bool   `json:"staging"`
+	// Vrai seulement quand l'autorité est Let's Encrypt : une autre autorité ACME ne doit pas porter son logo.
+	LetsEncrypt bool `json:"letsEncrypt"`
 }
 
 func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -677,10 +679,10 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	issuers := []issuerView{}
 	for _, i := range s.cfg.Issuers {
-		issuers = append(issuers, issuerView{Name: i.Name, Type: i.Type})
+		issuers = append(issuers, issuerView{Name: i.Name, Type: i.Type, LetsEncrypt: i.Type == "acme" && isLetsEncrypt(i.Directory)})
 	}
 	for _, m := range db.Issuers {
-		issuers = append(issuers, issuerView{m.Name, "cloudflare", m.Staging})
+		issuers = append(issuers, issuerView{m.Name, "cloudflare", m.Staging, true})
 	}
 	ev := slices.Clone(db.Events)
 	slices.Reverse(ev)

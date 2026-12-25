@@ -165,6 +165,14 @@ button.row:focus-visible { outline-offset: -3px; }
 .tile.os { background: #e8eef6; }
 .tile.os img { width: 1.9rem; height: 1.9rem; object-fit: contain; }
 .tile.os img[src="windows.svg"] { width: 1.4rem; height: 1.4rem; }
+/* Fond clair dans les deux thèmes : le logo garde ses couleurs, et son bleu reste lisible. */
+.tile.le { background: #e8eef6; }
+.tile.le img { width: 1.7rem; height: 1.7rem; }
+.tile.le[hidden] { display: none; }
+.le-row { display: flex; align-items: center; gap: .6rem; }
+.le-row select { flex: 1; min-width: 0; }
+dd .tile.le { width: 1.8rem; height: 1.8rem; border-radius: 6px; }
+dd .tile.le img { width: 1.3rem; height: 1.3rem; }
 .card .pill { align-self: flex-start; white-space: normal; }
 .card .who p { color: var(--muted); font-size: .95rem; }
 .held { list-style: none; margin: 0; padding: .3rem 1rem; border-radius: 12px; background: var(--well); }

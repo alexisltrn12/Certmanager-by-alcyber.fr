@@ -903,3 +903,8 @@ d'ouvrir une issue publique.
 Le manchot Tux est de Larry Ewing, redessiné par [Garrett LeSage](https://github.com/garrett/Tux) (domaine public).
 Windows et son logo sont des marques de Microsoft : ils servent seulement à indiquer le système d'une machine et ne sont
 pas couverts par la licence MIT. Certmanager n'est ni affilié à Microsoft, ni approuvé par Microsoft.
+
+Let's Encrypt™ is a trademark of Internet Security Research Group. All rights reserved. Son logo
+(`internal/server/web/lets-encrypt.svg`) sert seulement à indiquer les sources qui utilisent Let's Encrypt et n'est pas
+couvert par la licence MIT : consultez les [règles de l'ISRG](https://www.abetterinternet.org/trademarks) avant de le
+reprendre. Certmanager n'est ni affilié à l'ISRG, ni approuvé par l'ISRG.

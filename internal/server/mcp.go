@@ -439,7 +439,7 @@ func (c mcpCall) listSources(context.Context, noInput) (any, error) {
 		out = append(out, source{i.Name, i.Type, false})
 	}
 	for _, m := range c.s.store.View().Issuers {
-		out = append(out, source{m.Name, "cloudflare", m.Staging})
+		out = append(out, source{m.Name, m.provider(), m.Staging})
 	}
 	return map[string]any{"sources": out}, nil
 }

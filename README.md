@@ -85,7 +85,7 @@ avant `server.json`. Pour les autres réglages, montez votre propre `server.json
 Certmanager peut utiliser l'un de ses propres certificats. Aucun Nginx n'est nécessaire.
 
 1. Dans votre DNS, faites mener un nom, comme `certmanager.exemple.fr`, à ce serveur.
-2. Ajoutez une [source de certificats](#sources-de-certificats), par exemple Let's Encrypt avec Cloudflare.
+2. Ajoutez une [source de certificats](#sources-de-certificats), par exemple Let's Encrypt avec votre compte Cloudflare, OVHcloud, Gandi ou IONOS.
 3. Dans « Réglages », « Adresse de l'interface », indiquez ce nom et choisissez le certificat. Gardez le port 8443.
 
 L'adresse devient `https://certmanager.exemple.fr:8443`, et chaque renouvellement est pris en compte sans redémarrage. Les
@@ -272,21 +272,43 @@ recréé : si vous changez ce nom, retirez le déploiement et gérez le site de 
 
 Ne sont pas gérés : Caddy, Traefik, HAProxy, Podman, Docker sans root, Docker Swarm et Kubernetes.
 
-## Let's Encrypt avec Cloudflare
+## Let's Encrypt avec votre fournisseur DNS
 
-1. Dans Cloudflare, créez un jeton API avec le modèle « Edit zone DNS », limité aux domaines voulus.
-2. Dans « Réglages », cliquez sur « Ajouter Cloudflare » et collez le jeton. Il est contrôlé puis chiffré.
+1. Dans « Réglages », cliquez sur « Ajouter une source » et choisissez là où se règle le DNS de vos domaines. Ce n'est pas
+   toujours là où le nom a été acheté.
+2. Créez la clé chez ce fournisseur, puis collez-la. Elle est contrôlée puis chiffrée.
 3. Dans « Certificats », demandez votre certificat, `*.exemple.fr` compris.
 
-Avec plusieurs jetons, « Réglages » montre les domaines de chaque source, et « Renommer » change son nom : ses certificats
-suivent, sans nouvelle demande.
+| Fournisseur | Clé à créer | Accès sortant |
+|---|---|---|
+| Cloudflare | jeton API, modèle « Edit zone DNS », limité aux domaines voulus | `api.cloudflare.com` |
+| OVHcloud (comptes européens) | [trois clés, droits déjà remplis](https://api.eu.ovhcloud.com/createToken/?GET=/domain/zone&POST=/domain/zone/*&DELETE=/domain/zone/*), validité « Unlimited » | `api.eu.ovhcloud.com` |
+| Gandi (LiveDNS) | jeton d'accès personnel qui peut modifier le DNS de vos domaines | `api.gandi.net` |
+| IONOS | [clé API](https://developer.hosting.ionos.com/), sous la forme `préfixe.secret` | `api.hosting.ionos.com` |
 
-Le serveur crée l'enregistrement DNS de preuve, obtient le certificat, puis efface l'enregistrement. Il lui faut un
-accès sortant vers `api.cloudflare.com` et `acme-v02.api.letsencrypt.org`. Rien n'est à ouvrir depuis Internet.
+- **Gandi** : un jeton expire au bout d'un an au plus. Remplacez-le avant avec « Changer la clé », sinon les
+  renouvellements échouent.
+- **OVHcloud** : pour limiter les clés à un domaine, remplacez `*` par `exemple.fr/*` dans les droits POST et DELETE.
+- Avec plusieurs sources, « Réglages » montre les domaines de chacune, et « Renommer » change son nom : ses certificats
+  suivent, sans nouvelle demande.
+
+Le serveur crée l'enregistrement DNS de preuve, obtient le certificat, puis efface l'enregistrement. Il lui faut aussi un
+accès sortant vers `acme-v02.api.letsencrypt.org`. Rien n'est à ouvrir depuis Internet. Avec OVHcloud, Gandi et IONOS, il
+interroge les serveurs DNS du domaine (port 53) et demande la validation dès que la preuve y est visible, au plus tard après
+cinq minutes. Si un pare-feu bloque ce port, il attend deux minutes.
+
+### Une autre autorité (ZeroSSL, DigiCert…)
+
+Dans la même fenêtre, choisissez « Une autre, avec son adresse », puis collez l'adresse ACME et les codes EAB donnés par
+votre autorité. Le compte est ouvert tout de suite : une erreur se voit à l'ajout.
+
+L'adresse doit commencer par `https://` et mener à Internet. Une adresse de votre réseau est refusée, pour qu'un compte
+administrateur volé ne serve pas à sonder vos machines : une autorité interne comme step-ca se déclare dans `server.json`.
+Derrière un proxy sortant, seules les adresses clairement internes sont reconnues : c'est au proxy de bloquer les autres.
 
 ## Sources de certificats
 
-Hors Cloudflare, elles se déclarent dans `issuers` (`server.json`), puis le serveur doit être redémarré.
+Celles qui ne passent pas par « Ajouter une source » se déclarent dans `issuers` (`server.json`), puis le serveur doit être redémarré.
 
 | `type` | Usage | Réglages |
 |---|---|---|
@@ -824,6 +846,8 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Fonction | État |
 |---|---|
 | Let's Encrypt avec Cloudflare | utilisé en conditions réelles |
+| OVHcloud, Gandi, IONOS | environnement de test seulement : imitation de leur API, écrite d'après leur documentation, et Pebble ; pas encore essayé avec un vrai compte |
+| Autre autorité ACME, codes EAB | environnement de test seulement (Pebble) ; pas encore essayé avec ZeroSSL ni DigiCert |
 | Nginx sous Debian | utilisé en conditions réelles |
 | Apache, HAProxy | environnement de test seulement |
 | IIS, Bureau à distance | pas encore testé en conditions réelles |

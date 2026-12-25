@@ -21,7 +21,7 @@ func TestRenameSource(t *testing.T) {
 
 	const token = "jeton-de-test-assez-long"
 	for _, name := range []string{"A", "B"} {
-		if code, out := c.call("POST", "/api/cloudflare", map[string]any{"name": name, "email": "a@exemple.fr", "token": token}); code != 200 {
+		if code, out := c.call("POST", "/api/sources", map[string]any{"name": name, "email": "a@exemple.fr", "token": token}); code != 200 {
 			t.Fatal(out)
 		}
 	}
@@ -33,7 +33,7 @@ func TestRenameSource(t *testing.T) {
 		return nil
 	})
 	rename := func(from, to string) int {
-		code, _ := c.call("POST", "/api/cloudflare/rename", map[string]any{"name": from, "newName": to})
+		code, _ := c.call("POST", "/api/sources/rename", map[string]any{"name": from, "newName": to})
 		return code
 	}
 	s.inflight.Store("1", true)

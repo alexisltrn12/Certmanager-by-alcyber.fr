@@ -224,6 +224,7 @@ dialog .title { position: sticky; top: 0; z-index: 3; display: flex; justify-con
 dialog h2 { overflow-wrap: anywhere; min-width: 0; font-size: 1.4rem; }
 .close { flex: none; width: 2.75rem; padding: 0; color: var(--muted) !important; }
 form, .stack { display: grid; gap: 1.1rem; grid-template-columns: minmax(0, 1fr); }
+.stack:empty { display: none; }
 label, .field { display: grid; gap: .35rem; font-weight: 600; }
 label small { font-weight: 400; color: var(--muted); font-size: .9rem; }
 label.check { grid-template-columns: auto 1fr; gap: .6rem; align-items: center; }
@@ -252,7 +253,7 @@ pre { margin: 0; padding: 1rem; border-radius: 12px; background: var(--well); bo
 .diff .del { background: color-mix(in srgb, var(--bad) 10%, transparent); }
 .diff .ins { background: color-mix(in srgb, var(--good) 14%, transparent); }
 .sites { margin-bottom: 1rem; }
-.sheet p a { color: var(--action); }
+.sheet p a, .keyhelp a { color: var(--action); }
 .stack + form { margin-top: 1.1rem; }
 .sites h3 { padding: 1rem 1.4rem .25rem; }
 .sites > .muted { padding: .75rem 1.4rem 1rem; }

@@ -137,8 +137,11 @@ type acmeIssuer struct {
 	cfg IssuerConfig
 	srv *Server
 	dns dnsProvider
-	mu  sync.Mutex
-	cli *acme.Client
+	// Attendre que les serveurs DNS du domaine donnent la preuve, au-delà du délai fixe.
+	watchDNS bool
+	http     *http.Client // vide : celui de la bibliothèque
+	mu       sync.Mutex
+	cli      *acme.Client
 }
 
 func (a *acmeIssuer) client(ctx context.Context) (*acme.Client, error) {
@@ -147,8 +150,9 @@ func (a *acmeIssuer) client(ctx context.Context) (*acme.Client, error) {
 	if a.cli != nil {
 		return a.cli, nil
 	}
-	label := "acme:" + a.cfg.Name
+	label := sealKey + a.cfg.Name
 	var key crypto.Signer
+	known := false
 	if enc := a.srv.store.View().ACMEKeys[a.cfg.Name]; enc != "" {
 		p, err := a.srv.store.Unseal(enc, label)
 		if err != nil {
@@ -157,6 +161,7 @@ func (a *acmeIssuer) client(ctx context.Context) (*acme.Client, error) {
 		if key, err = pki.ParseKey([]byte(p)); err != nil {
 			return nil, err
 		}
+		known = true
 	} else {
 		var err error
 		if key, err = pki.NewKey("ecdsa"); err != nil {
@@ -173,7 +178,7 @@ func (a *acmeIssuer) client(ctx context.Context) (*acme.Client, error) {
 			return nil, err
 		}
 	}
-	cli := &acme.Client{Key: key.(*ecdsa.PrivateKey), DirectoryURL: a.cfg.Directory, UserAgent: "certmanager"}
+	cli := &acme.Client{Key: key.(*ecdsa.PrivateKey), DirectoryURL: a.cfg.Directory, UserAgent: "certmanager", HTTPClient: a.http}
 	if a.cfg.CAFile != "" {
 		b, err := os.ReadFile(a.cfg.CAFile)
 		if err != nil {
@@ -185,6 +190,14 @@ func (a *acmeIssuer) client(ctx context.Context) (*acme.Client, error) {
 		}
 		cli.HTTPClient = &http.Client{Timeout: 60 * time.Second, Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment, TLSClientConfig: &tls.Config{RootCAs: pool}}}
+	}
+	// Certaines autorités n'acceptent les codes EAB qu'une fois : un compte déjà ouvert se retrouve par sa clé.
+	if known && a.cfg.EABKid != "" {
+		if acct, err := cli.GetReg(ctx, ""); err == nil {
+			cli.KID = acme.KeyID(acct.URI)
+			a.cli = cli
+			return cli, nil
+		}
 	}
 	acct := &acme.Account{}
 	if a.cfg.Email != "" {
@@ -267,6 +280,7 @@ func (a *acmeIssuer) authorizeAll(ctx context.Context, cli *acme.Client, urls []
 	if len(todo) == 0 {
 		return nil
 	}
+	proofs := map[string][]string{}
 	for _, p := range todo {
 		if p.ch.Type == "http-01" {
 			resp, err := cli.HTTP01ChallengeResponse(p.ch.Token)
@@ -287,6 +301,7 @@ func (a *acmeIssuer) authorizeAll(ctx context.Context, cli *acme.Client, urls []
 		if err != nil {
 			return err
 		}
+		proofs[fqdn] = append(proofs[fqdn], val)
 		defer func() {
 			// Le nettoyage doit se faire même si la demande a expiré.
 			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
@@ -301,6 +316,11 @@ func (a *acmeIssuer) authorizeAll(ctx context.Context, cli *acme.Client, urls []
 		case <-time.After(time.Duration(a.cfg.DNSWait) * time.Second):
 		case <-ctx.Done():
 			return ctx.Err()
+		}
+		if a.watchDNS {
+			if err := waitDNS(ctx, proofs, dnsVisible, dnsMaxWait, dnsBlindWait, dnsPause); err != nil {
+				return err
+			}
 		}
 	}
 	for _, p := range todo {

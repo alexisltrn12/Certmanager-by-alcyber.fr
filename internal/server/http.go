@@ -113,10 +113,10 @@ func (s *Server) api() []action {
 		{"POST /api/trash/{id}/restore", roleAdmin, s.trashRestore},
 		{"DELETE /api/trash/{id}", roleAdmin, s.trashDelete},
 		{"DELETE /api/trash", roleAdmin, s.trashEmpty},
-		{"POST /api/cloudflare", roleAdmin, s.cloudflareAdd},
-		{"POST /api/cloudflare/token", roleAdmin, s.cloudflareToken},
-		{"POST /api/cloudflare/rename", roleAdmin, s.cloudflareRename},
-		{"POST /api/cloudflare/delete", roleAdmin, s.cloudflareDelete},
+		{"POST /api/sources", roleAdmin, s.sourceAdd},
+		{"POST /api/sources/keys", roleAdmin, s.sourceKeys},
+		{"POST /api/sources/rename", roleAdmin, s.sourceRename},
+		{"POST /api/sources/delete", roleAdmin, s.sourceDelete},
 		// Gérer un site change la configuration de Nginx ou d'Apache.
 		{"POST /api/sites/manage", roleAdmin, s.siteManage},
 		{"POST /api/deployments/{id}/undo", roleAdmin, s.siteUndo},
@@ -641,11 +641,14 @@ type agentView struct {
 
 type issuerView struct {
 	Name    string `json:"name"`
-	Type    string `json:"type"` // cloudflare : gérée depuis l'interface
+	Type    string `json:"type"` // acme, command ou local_ca pour server.json, managed pour l'interface
 	Staging bool   `json:"staging"`
+	// Pour les sources de l'interface : le fournisseur DNS, et l'autorité si ce n'est pas Let's Encrypt.
+	Provider  string `json:"provider,omitempty"`
+	Authority string `json:"authority,omitempty"`
 	// Vrai seulement quand l'autorité est Let's Encrypt : une autre autorité ACME ne doit pas porter son logo.
 	LetsEncrypt bool     `json:"letsEncrypt"`
-	Zones       []string `json:"zones,omitempty"` // domaines du jeton Cloudflare, pour les administrateurs
+	Zones       []string `json:"zones,omitempty"` // domaines ouverts par la clé DNS, pour les administrateurs
 }
 
 func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -684,7 +687,10 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		issuers = append(issuers, issuerView{Name: i.Name, Type: i.Type, LetsEncrypt: i.Type == "acme" && isLetsEncrypt(i.Directory)})
 	}
 	for _, m := range db.Issuers {
-		v := issuerView{Name: m.Name, Type: "cloudflare", Staging: m.Staging, LetsEncrypt: true}
+		v := issuerView{Name: m.Name, Type: "managed", Provider: m.provider(), Staging: m.Staging, LetsEncrypt: m.Directory == ""}
+		if m.Directory != "" {
+			v.Authority = m.authority()
+		}
 		if me.role >= roleAdmin {
 			v.Zones = m.Zones
 		}

@@ -37,8 +37,8 @@ type Config struct {
 	path string // emplacement de ce fichier, pour le sauvegarder
 }
 
-// IssuerConfig décrit une source de certificats. Elle ne se règle que dans ce
-// fichier : l'interface web ne peut donc pas faire exécuter une commande.
+// IssuerConfig décrit une source de certificats. L'interface web ne crée que des sources ACME (voir ManagedIssuer) :
+// une commande ne se règle que dans ce fichier, donc personne ne peut en faire exécuter une depuis l'interface.
 type IssuerConfig struct {
 	Name string `json:"name"`
 	Type string `json:"type"` // acme | command | local_ca

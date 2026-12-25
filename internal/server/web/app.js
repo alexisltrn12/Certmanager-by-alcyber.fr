@@ -258,7 +258,7 @@ function firstSteps() {
   const step = (name, text, done, btn, fn) => h("div", { class: "sheet step " + (done ? "done" : "") }, tile(done ? "check" : name), h("h3", null, text),
     h("button", { class: "btn" + (done ? "" : " main"), onclick: fn }, btn));
   return isAdmin() && h("div", { class: "steps" },
-    step("network", T`Sources de certificats`, S.issuers.length > 0, T`Ajouter Cloudflare`, dlgCloudflare),
+    step("network", T`Sources de certificats`, S.issuers.length > 0, T`Ajouter une source`, dlgSource),
     step("cert", T`Certificat`, false, T`Demander un certificat`, dlgIssue),
     step("server", T`Serveur`, S.agents.length > 0, T`Ajouter un serveur`, dlgEnroll));
 }
@@ -316,13 +316,13 @@ function pageCerts() {
 }
 
 const keyTypes = [["rsa2048", T`RSA 2048 (compatible partout)`], ["ecdsa", T`ECDSA P-256 (plus rapide)`], ["rsa4096", "RSA 4096"]];
-const domainsField = () => area(T`Noms de domaine`, "domains", { required: true, placeholder: T`www.exemple.fr\nexemple.fr` }, T`Un par ligne. Le premier devient le nom principal. Avec Cloudflare, *.exemple.fr est possible.`);
+const domainsField = () => area(T`Noms de domaine`, "domains", { required: true, placeholder: T`www.exemple.fr\nexemple.fr` }, T`Un par ligne. Le premier devient le nom principal. *.exemple.fr est possible avec une source reliée à votre DNS.`);
 const splitDomains = (f) => f.get("domains").split(/[\s,;]+/).filter(Boolean);
 
 function dlgIssue() {
   if (!S.issuers.length && !isAdmin()) { toast(T`Aucune source n'est configurée. Demandez à un administrateur d'en ajouter une.`); return; }
   if (!S.issuers.length) {
-    openDialog(T`Demander un certificat`, h("div", { class: "stack" }, h("p", null, T`Aucune source n'est configurée. La plus simple : Let's Encrypt avec votre compte Cloudflare.`), h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgCloudflare(); } }, T`Ajouter Cloudflare`))));
+    openDialog(T`Demander un certificat`, h("div", { class: "stack" }, h("p", null, T`Aucune source n'est configurée. La plus simple : Let's Encrypt, avec votre compte Cloudflare, OVHcloud, Gandi ou IONOS.`), h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgSource(); } }, T`Ajouter une source`))));
     return;
   }
   const warn = warning(), mark = leLogo();
@@ -726,7 +726,7 @@ function dlgSite(a, x) {
     h("p", { class: "muted" }, T`L'agent teste la configuration, la recharge, puis vérifie que le site répond avec le nouveau certificat. Au moindre problème, il remet tout comme avant et vous prévient.`));
   if (!opts.length) {
     openDialog(T`Gérer ${siteTitle(x)}`, about, h("div", { class: "stack section" }, h("p", null, T`Il manque un certificat pour ce site : ajoutez d'abord une source, ou importez-en un qui couvre ces noms.`),
-      h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgCloudflare(); } }, T`Ajouter Cloudflare`))));
+      h("div", { class: "foot" }, h("button", { class: "btn main", onclick: () => { document.querySelector("dialog").close(); dlgSource(); } }, T`Ajouter une source`))));
     return;
   }
   const d = openDialog(T`Gérer ${siteTitle(x)}`, about, form([select(T`Certificat à installer`, "source", opts), plan], T`Installer et vérifier`, async (f) => {
@@ -890,33 +890,70 @@ function dlgDeploy(certId) {
   sync(true);
 }
 
-// ---- Cloudflare ----
-const tokenField = () => field(T`Jeton API Cloudflare`, "token", { type: "password", required: true, autocomplete: "new-password" },
-  T`À créer dans Cloudflare, page « API Tokens », avec le modèle « Edit zone DNS ». Il est chiffré ici et ne sera plus affiché. N'utilisez pas la clé API globale.`);
-const zonesText = (z) => z.length > 4 ? T`Jeton accepté pour ${z.slice(0, 4).join(", ")} et ${z.length - 4} de plus` : T`Jeton accepté pour ${z.join(", ")}`;
-function dlgCloudflare() {
-  const d = openDialog(T`Let's Encrypt avec Cloudflare`, form([
-    tokenField(),
-    h("div", { class: "two" }, field(T`Votre e-mail`, "email", { type: "email", required: true }, T`Transmis à Let's Encrypt pour votre compte.`),
-      field(T`Nom de la source`, "name", { required: true, value: "Let's Encrypt (Cloudflare)" })),
-    h("label", { class: "check" }, h("input", { type: "checkbox", name: "staging" }), T`Mode essai : certificats non reconnus par les navigateurs`),
-    h("p", { class: "muted" }, T`En ajoutant cette source, vous acceptez les conditions d'utilisation de Let's Encrypt.`),
+// ---- Sources ACME ----
+// Où créer la clé chez chaque fournisseur DNS, et avec quels droits.
+const DNS = {
+  cloudflare: ["Cloudflare", "https://dash.cloudflare.com/profile/api-tokens", T`Créez un jeton API avec le modèle « Edit zone DNS ». N'utilisez pas la clé API globale.`],
+  ovh: ["OVHcloud", "https://api.eu.ovhcloud.com/createToken/?GET=/domain/zone&POST=/domain/zone/*&DELETE=/domain/zone/*", T`Le lien ouvre une page OVHcloud où les droits sont déjà remplis. Choisissez la validité « Unlimited », puis collez ici les trois clés. Comptes européens seulement.`],
+  gandi: ["Gandi", "https://admin.gandi.net/", T`Dans « Organisations », ouvrez la vôtre, puis l'onglet « Partage » : créez un jeton d'accès personnel qui peut modifier le DNS de vos domaines. Il expire au bout d'un an au plus : changez-le ici avant.`],
+  ionos: ["IONOS", "https://developer.hosting.ionos.com/", T`Créez une clé API. Collez ses deux parties avec un point entre les deux : préfixe.secret.`],
+};
+const secretField = (label, name) => field(label, name, { type: "password", required: true, autocomplete: "new-password" });
+const keyFields = (p) => [
+  h("p", { class: "muted keyhelp" }, DNS[p][2], " ", h("a", { href: DNS[p][1], target: "_blank", rel: "noreferrer" }, T`Ouvrir la page de ${DNS[p][0]}`), ". ", T`La clé est chiffrée ici et ne sera plus affichée.`),
+  p === "ovh" ? [secretField("Application Key", "appKey"), secretField("Application Secret", "appSecret"), secretField("Consumer Key", "consumerKey")]
+    : secretField(p === "ionos" ? T`Clé API ${DNS[p][0]}` : T`Jeton API ${DNS[p][0]}`, "token"),
+].flat();
+const keyValues = (f) => Object.fromEntries(["token", "appKey", "appSecret", "consumerKey"].map((k) => [k, f.get(k) || ""]));
+const zonesText = (z) => !z?.length ? T`Clé acceptée, mais aucun domaine n'est listé. Demandez un certificat pour vérifier.`
+  : z.length > 4 ? T`Clé acceptée pour ${z.slice(0, 4).join(", ")} et ${z.length - 4} de plus` : T`Clé acceptée pour ${z.join(", ")}`;
+function dlgSource() {
+  const keys = h("div", { class: "stack" }), other = h("div", { class: "stack" }), le = h("div", { class: "stack" });
+  const provider = select(T`Où se règle le DNS de vos domaines ?`, "provider", Object.entries(DNS).map(([k, [name]]) => [k, name]), { onchange: () => { keys.replaceChildren(...keyFields(value(provider))); rename(); } });
+  const authority = select(T`Autorité qui délivre les certificats`, "authority", [["", T`Let's Encrypt (gratuit)`], ["other", T`Une autre, avec son adresse (ZeroSSL, DigiCert…)`]], { onchange: () => sync() });
+  const name = field(T`Nom de la source`, "name", { required: true, maxlength: 100 });
+  const value = (label) => label.querySelector("select").value;
+  let auto = "";
+  const rename = () => { // suit les choix, tant que la personne n'a pas écrit le sien
+    const box = name.querySelector("input");
+    if (box.value !== auto) return;
+    let host = "";
+    try { host = new URL(other.querySelector("input").value).host; } catch { /* pas encore d'adresse */ }
+    box.value = auto = `${value(authority) ? host || T`Autre autorité` : "Let's Encrypt"} (${DNS[value(provider)][0]})`;
+  };
+  const sync = () => {
+    const custom = !!value(authority);
+    other.replaceChildren(...(custom ? [
+      field(T`Adresse ACME de l'autorité`, "directory", { type: "url", required: true, placeholder: "https://acme.zerossl.com/v2/DV90", oninput: rename }, T`Votre autorité la donne avec les codes EAB. Pour une autorité de votre réseau, passez par server.json.`),
+      h("div", { class: "two" }, field(T`Identifiant EAB (KID)`, "eabKid"), secretField(T`Clé EAB (HMAC)`, "eabHmac")),
+      h("p", { class: "muted" }, T`Laissez ces deux cases vides si votre autorité ne donne pas de codes EAB.`)] : []));
+    if (custom) other.querySelector("[name=eabHmac]").required = false;
+    le.replaceChildren(...(custom ? [h("p", { class: "muted" }, T`En ajoutant cette source, vous acceptez les conditions d'utilisation de cette autorité, qui peut facturer ses certificats.`)] : [
+      h("label", { class: "check" }, h("input", { type: "checkbox", name: "staging" }), T`Mode essai : certificats non reconnus par les navigateurs`),
+      h("p", { class: "muted" }, T`En ajoutant cette source, vous acceptez les conditions d'utilisation de Let's Encrypt.`)]));
+    rename();
+  };
+  keys.replaceChildren(...keyFields("cloudflare"));
+  sync();
+  const d = openDialog(T`Ajouter une source`, form([provider, keys, authority, other,
+    h("div", { class: "two" }, field(T`Votre e-mail`, "email", { type: "email", required: true }, T`Transmis à l'autorité pour votre compte.`), name), le,
   ], T`Vérifier et ajouter`, async (f) => {
-    const r = await api("POST", "/api/cloudflare", { name: f.get("name"), email: f.get("email"), token: f.get("token"), staging: f.has("staging") });
+    const r = await api("POST", "/api/sources", { name: f.get("name"), email: f.get("email"), provider: f.get("provider"), ...keyValues(f), staging: f.has("staging"),
+      directory: f.get("directory") || "", eabKid: f.get("eabKid") || "", eabHmac: f.get("eabHmac") || "" });
     await refresh(); d.close(); toast(zonesText(r.zones));
   }));
 }
 function dlgRenameSource(name) {
   const d = openDialog(T`Renommer la source`, form(
-    field(T`Nom de la source`, "name", { required: true, maxlength: 100, value: name }, T`Ses certificats suivent le nouveau nom. Rien n'est redemandé et le jeton ne change pas.`),
+    field(T`Nom de la source`, "name", { required: true, maxlength: 100, value: name }, T`Ses certificats suivent le nouveau nom. Rien n'est redemandé et les clés ne changent pas.`),
     T`Renommer`, async (f) => {
-      await api("POST", "/api/cloudflare/rename", { name, newName: f.get("name") });
+      await api("POST", "/api/sources/rename", { name, newName: f.get("name") });
       await refresh(); d.close(); toast(T`Source renommée`);
     }));
 }
-function dlgToken(name) {
-  const d = openDialog(T`Changer le jeton de ${name}`, form(tokenField(), T`Vérifier et remplacer`, async (f) => {
-    const r = await api("POST", "/api/cloudflare/token", { name, token: f.get("token") });
+function dlgKeys({ name, provider }) {
+  const d = openDialog(T`Changer la clé de ${name}`, form(keyFields(provider), T`Vérifier et remplacer`, async (f) => {
+    const r = await api("POST", "/api/sources/keys", { name, ...keyValues(f) });
     await refresh(); d.close(); toast(zonesText(r.zones));
   }));
 }
@@ -1398,8 +1435,8 @@ function pageSettings() {
     h("div", { class: "head" }, h("h1", null, T`Réglages`)),
     h("div", { class: "settings" }, look, card("phone", T`Double authentification (TOTP)`, "wide", !!S.totp, totpSection())),
   ];
-  const types = { cloudflare: T`Let's Encrypt avec Cloudflare`, acme: "ACME", command: T`commande externe`, local_ca: T`autorité interne` };
-  const typeName = (i) => (i.type === "acme" && i.letsEncrypt ? "Let's Encrypt (ACME)" : types[i.type]);
+  const types = { acme: "ACME", command: T`commande externe`, local_ca: T`autorité interne` };
+  const typeName = (i) => (i.type === "managed" ? T`${i.authority || "Let's Encrypt"} avec ${DNS[i.provider][0]}` : i.type === "acme" && i.letsEncrypt ? "Let's Encrypt (ACME)" : types[i.type]);
   return [
     h("div", { class: "head" }, h("h1", null, T`Réglages`)),
     h("div", { class: "settings" }, look,
@@ -1409,13 +1446,13 @@ function pageSettings() {
         S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null, i.letsEncrypt && leLogo(),
           h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${typeName(i)}, mode essai` : typeName(i)),
             i.zones?.length > 0 && h("p", null, T`Domaines : ${i.zones.join(", ")}`)),
-          i.type === "cloudflare" && h("div", { class: "actions" },
+          i.type === "managed" && h("div", { class: "actions" },
             h("button", { class: "btn", onclick: () => dlgRenameSource(i.name) }, T`Renommer`),
-            h("button", { class: "btn", onclick: () => dlgToken(i.name) }, T`Changer le jeton`),
-            h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et son jeton Cloudflare seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/cloudflare/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
+            h("button", { class: "btn", onclick: () => dlgKeys(i) }, T`Changer la clé`),
+            h("button", { class: "btn danger", onclick: () => confirmDialog(T`Supprimer la source`, T`${i.name} et ses clés d'accès au DNS seront effacés de ce serveur.`, T`Supprimer`, async () => { await api("POST", "/api/sources/delete", { name: i.name }); toast(T`Source supprimée`); await refresh(); }) }, T`Supprimer`))))) : null,
         S.issuers.some((i) => i.letsEncrypt) && h("p", null, T`Let's Encrypt™ est une marque de l'Internet Security Research Group. Tous droits réservés. Certmanager n'y est pas affilié.`),
         h("p", null, T`Les autres sources se règlent dans server.json, pour que personne ne puisse faire exécuter une commande depuis cette page.`),
-        h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgCloudflare }, icon("plus"), T`Ajouter Cloudflare`))),
+        h("div", { class: "actions" }, h("button", { class: "btn main", onclick: dlgSource }, icon("plus"), T`Ajouter une source`))),
       card("safe", T`Sauvegarde automatique`, "wide", !!S.backup, backupSection()),
       card("deploy", T`Mise à jour de Certmanager`, "wide", S.serverUpdate.ready, updaterSection()),
       S.serverCa && card("server", T`Autorité interne`, "wide", null, serverCASection()),
@@ -1469,7 +1506,7 @@ function dlgWeb() {
     if (opts.some(([v]) => v === chosen)) el.value = chosen;
     source.hidden = !opts.length; el.required = opts.length > 0;
     none.hidden = opts.length > 0;
-    none.textContent = T`Aucun certificat ne couvre ce nom. Ajoutez d'abord une source, comme Cloudflare, ou importez un certificat.`;
+    none.textContent = T`Aucun certificat ne couvre ce nom. Ajoutez d'abord une source ou importez un certificat.`;
   }
   fillSources();
   const d = openDialog(T`Adresse de l'interface`, form([

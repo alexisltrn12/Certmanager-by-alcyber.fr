@@ -106,7 +106,7 @@ button.stat:hover, a.stat:hover { background: rgb(255 255 255 / .18); }
 .chip[aria-pressed=true] { background: var(--action); border-color: var(--action); color: var(--on-action); font-weight: 600; }
 .chip[aria-pressed=true] small { color: inherit; }
 
-/* ---- Échéancier : chaque barre va d'aujourd'hui à l'expiration, sur une même échelle ---- */
+/* ---- Échéancier : chaque barre est pleine à l'émission et vide à l'expiration ---- */
 .sheet { isolation: isolate; background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r); box-shadow: var(--shadow); overflow: hidden; }
 .row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 10rem; gap: 1.75rem; align-items: center; padding: .95rem 1.4rem; width: 100%; }
 button.row { background: none; border: 0; border-top: 1px solid var(--rule); text-align: left; cursor: pointer; transition: background-color .15s; }
@@ -119,15 +119,9 @@ button.row:focus-visible { outline-offset: -3px; }
 .who > div { min-width: 0; }
 .tile, .row .tile { display: grid; place-items: center; width: 2.6rem; height: 2.6rem; flex: none; border-radius: 12px; background: color-mix(in srgb, currentColor 13%, transparent); }
 .axis { padding-block: .7rem; color: var(--muted); font-size: .9rem; background: var(--well); }
-.axis .scale { position: relative; height: 1.4rem; }
-.axis .scale span { position: absolute; transform: translateX(-50%); overflow: visible; }
-.axis .scale span:first-child { transform: none; } .axis .scale span:last-child { transform: translateX(-100%); }
 .axis .when { font-weight: 400; }
 .track { position: relative; height: 10px; border-radius: 5px; background: var(--track); }
-.track::before, .track::after { content: ""; position: absolute; left: 33.33%; top: -5px; bottom: -5px; width: 1px; background: var(--rule); }
-.track::after { left: 66.67%; }
 .track .bar { position: absolute; z-index: 1; inset: 0 auto 0 0; width: var(--w); min-width: 10px; border-radius: 5px; background: currentColor; transform-origin: left; }
-.track .bar.over { border-radius: 5px 0 0 5px; clip-path: polygon(0 0, calc(100% - 7px) 0, 100% 50%, calc(100% - 7px) 100%, 0 100%); }
 .track .mark, .legend i { width: 16px; height: 16px; border-radius: 50%; background: var(--sheet); border: 4px solid var(--ink); }
 .track .mark { position: absolute; z-index: 2; left: var(--x); top: -3px; margin-left: -8px; outline: 2px solid var(--sheet); }
 .legend { margin-top: .9rem; font-size: .9rem; color: var(--muted); display: flex; gap: .5rem; align-items: center; }

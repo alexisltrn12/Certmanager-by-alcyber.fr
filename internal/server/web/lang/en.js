@@ -269,7 +269,7 @@ loadCatalog({
   "Certificat": "Certificate",
   "Aujourd'hui": "Today",
   "30 jours": "30 days",
-  "60 jours": "60 days",
+  "Durée de vie": "Lifetime",
   "90 jours": "90 days",
   "Validité restante": "Time remaining",
   "Renouvellement automatique prévu": "Automatic renewal scheduled",

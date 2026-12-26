@@ -208,13 +208,15 @@ function sourceText(c) {
   return c.source === "csr" ? T`CSR signée par une autorité externe` : T`Importé`;
 }
 
+// Pleine quand le certificat est neuf, vide à sa date de fin, quelle que soit sa durée.
+// Le point est à une place fixe : le renouvellement part quand la barre l'atteint.
 function track(c, cls) {
   if (!c.current) return h("div", { class: "track" });
-  const pct = (d) => Math.max(0, Math.min(100, (d / 90) * 100)) + "%";
-  const d = daysLeft(c), ren = c.renewAt && (new Date(c.renewAt) - new Date(S.now)) / DAY;
+  const end = new Date(c.current.notAfter), life = end - new Date(c.current.notBefore);
+  const left = (at) => Math.max(0, Math.min(100, (end - new Date(at)) / life * 100)) + "%";
   return h("div", { class: "track", "aria-hidden": "true" },
-    h("div", { class: `bar ${cls} ${d > 90 ? "over" : ""}`, vars: { "--w": pct(d) } }),
-    ren != null && ren >= 0 && ren <= 90 && h("div", { class: "mark", vars: { "--x": pct(ren) } }));
+    h("div", { class: "bar " + cls, vars: { "--w": left(S.now) } }),
+    c.renewAt && h("div", { class: "mark", vars: { "--x": left(c.renewAt) } }));
 }
 
 // Filtre et recherche de la page Certificats, gardés pendant l'actualisation.
@@ -308,9 +310,7 @@ function pageCerts() {
               oninput: (e) => { certSearch = e.target.value; sift(); } }))),
           h("div", { class: "sheet" },
             h("div", { class: "row axis" }, h("span", null, T`Certificat`),
-              h("div", { class: "scale" }, [[T`Aujourd'hui`, 0], [T`30 jours`, 33.33], [T`60 jours`, 66.67], [T`90 jours`, 100]].map(([t, x]) => {
-                const s = h("span", null, t); s.style.left = x + "%"; return s;
-              })),
+              h("span", null, T`Durée de vie`),
               h("span", { class: "when" }, T`Validité restante`)),
             items.map(([, el]) => el), none),
           rows.some((c) => c.renewAt) && h("p", { class: "legend" }, h("i"), T`Renouvellement automatique prévu`)),

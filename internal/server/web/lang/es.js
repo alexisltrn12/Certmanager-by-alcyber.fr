@@ -269,7 +269,7 @@ loadCatalog({
   "Certificat": "Certificado",
   "Aujourd'hui": "Hoy",
   "30 jours": "30 días",
-  "60 jours": "60 días",
+  "Durée de vie": "Vida útil",
   "90 jours": "90 días",
   "Validité restante": "Validez restante",
   "Renouvellement automatique prévu": "Renovación automática prevista",

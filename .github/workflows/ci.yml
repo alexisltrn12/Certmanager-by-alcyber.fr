@@ -113,7 +113,7 @@ jobs:
           rm /tmp/c
           api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
           test "$before" = "$(api GET /api/state '' | jq -r '.certs[0].current.fingerprint')"
-          (cd /opt/certmanager && sudo docker compose down -v) && sudo rm -rf /opt/certmanager
+          sudo sh -c 'cd /opt/certmanager && docker compose down -v && cd / && rm -rf /opt/certmanager'
       - name: Mettre à jour d'un coup un conteneur 1.8.0
         run: |
           mkdir /tmp/v18 && cd /tmp/v18

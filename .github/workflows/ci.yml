@@ -81,15 +81,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
       - run: docker build -t certmanager:test .
       - name: Passer dans Docker un serveur 1.24.1 installé comme service
         run: |
           api() { curl -fsSk -b /tmp/c -c /tmp/c -H 'X-Certmanager: 1' -X "$1" "https://localhost:8443$2" -d "$3"; }
-          curl -fsSLo /tmp/a.zip https://github.com/${{ github.repository }}/releases/download/v1.24.1/certmanager-linux-amd64.zip
-          unzip -q /tmp/a.zip -d /tmp/ancien
+          # Compilé depuis l'étiquette : les anciennes versions ne restent pas publiées sur GitHub.
+          git fetch -q --depth 1 origin tag v1.24.1
+          git worktree add -q /tmp/ancien v1.24.1
+          (cd /tmp/ancien && CGO_ENABLED=0 go build -trimpath ./cmd/certserver)
           sudo mkdir -p /etc/certmanager
-          sudo sed 's/certs.exemple.fr/localhost/' /tmp/ancien/linux-amd64/examples/server.json | sudo tee /etc/certmanager/server.json >/dev/null
-          sudo chmod +x /tmp/ancien/linux-amd64/certserver && sudo /tmp/ancien/linux-amd64/certserver install
+          sudo sed 's/certs.exemple.fr/localhost/' /tmp/ancien/examples/server.json | sudo tee /etc/certmanager/server.json >/dev/null
+          sudo chmod +x /tmp/ancien/certserver && sudo /tmp/ancien/certserver install
           timeout 30 sh -c 'until curl -fsSko /dev/null https://localhost:8443/; do sleep 1; done'
           api POST /api/login '{"login":"admin","password":"certmanager"}'
           api POST /api/password '{"next":"mot-de-passe-de-la-ci"}'

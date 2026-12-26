@@ -1,203 +1,43 @@
-name: CI
+name: Essai du bouton
 on:
   push:
-    branches: [main, "version-*"]
-    tags: ["v*"]
-  pull_request:
+    branches: ["version-1.37-essai"]
 permissions:
   contents: read
 jobs:
-  test:
+  bouton:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { v: ["1.22.0", "1.25.0", "1.30.0"] }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version: stable }
-      - run: go vet ./...
-      - run: GOOS=windows go vet ./...
-      - run: go test ./...
-      - name: Gérer un site dans de vrais conteneurs
-        run: sudo env "PATH=$PATH" CERTMANAGER_TEST_DOCKER=1 go test -run Docker -v ./internal/agent
-      - run: ./build.sh
-        env:
-          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
-  docker:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker build -t certmanager:test .
-      - name: Démarrer l'image et attendre qu'elle réponde
+      - name: De ${{ matrix.v }} à la dernière version publiée, avec le bouton
         run: |
-          sed -i 's#image: ghcr.io/.*#image: certmanager:test#' compose.yaml
-          echo CERTMANAGER_HOSTNAMES=localhost > .env
-          before=$(TZ=Europe/Paris date '+%Y/%m/%d %H:')
-          docker compose up -d --wait --wait-timeout 90 || { docker compose logs; exit 1; }
-          # Le journal doit être à l'heure de TZ (Paris par défaut), comme l'heure de sauvegarde.
-          docker compose logs --no-log-prefix | grep -e "$before" -e "$(TZ=Europe/Paris date '+%Y/%m/%d %H:')"
-          curl -fsSk -H 'X-Certmanager: 1' -d '{"login":"admin","password":"certmanager"}' https://localhost:8443/api/login
-          docker compose down -v
-      - name: Installer avec la commande unique, puis la relancer
-        run: |
-          sed 's#^  docker pull .*##' install.sh > /tmp/install.sh
-          docker tag certmanager:test ghcr.io/alexisltrn12/certmanager:latest
-          sudo CERTMANAGER_HOSTNAMES=localhost sh < /tmp/install.sh
-          systemctl is-active certupdater
-          curl -fsSk -o /dev/null https://localhost:8443/
-          sudo sh < /tmp/install.sh
-      - name: Sauvegarder, essayer la sauvegarde à part, puis tout restaurer
-        run: |
+          img=ghcr.io/alexisltrn12/certmanager
+          sudo mkdir -p /opt/certmanager && cd /opt/certmanager
+          docker pull -q $img:${{ matrix.v }}
+          docker tag $img:${{ matrix.v }} $img:latest
+          git -C "$GITHUB_WORKSPACE" fetch -q --depth 1 origin tag v${{ matrix.v }}
+          git -C "$GITHUB_WORKSPACE" show v${{ matrix.v }}:compose.yaml | sudo tee compose.yaml >/dev/null
+          echo CERTMANAGER_HOSTNAMES=localhost | sudo tee .env >/dev/null
+          sudo docker compose up -d --wait --wait-timeout 90
+          docker run --rm --entrypoint cat $img:latest /usr/local/bin/certupdater > /tmp/certupdater
+          sudo install -m 755 /tmp/certupdater /usr/local/bin/certupdater && sudo certupdater install
           api() { curl -fsSk -b /tmp/c -c /tmp/c -H 'X-Certmanager: 1' -X "$1" "https://localhost:8443$2" -d "$3"; }
-          # compose.yaml fait partie de la sauvegarde : certupdater en dépose une copie.
-          sudo mkdir -m 777 /srv/sauvegardes
-          sudo sed -i 's#- donnees:/data#- donnees:/data\n      - /srv/sauvegardes:/sauvegardes#; s|# - "8444|- "8444|' /opt/certmanager/compose.yaml
-          (cd /opt/certmanager && sudo docker compose up -d --wait)
-          data=$(docker volume inspect certmanager_donnees --format '{{.Mountpoint}}')
-          sudo rm -f "$data/compose.json" # la copie d'avant ce changement
-          timeout 150 sh -c "until sudo grep -q certmanager $data/compose.json; do sleep 3; done"
           api POST /api/login '{"login":"admin","password":"certmanager"}'
           api POST /api/password '{"next":"mot-de-passe-de-la-ci"}'
-          # Port réservé aux agents : il ne montre rien de l'interface, et revient après la restauration.
-          outside() {
-            for p in / /api/login /agent/v1/download/linux-amd64; do test "$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost:8444$p")" = 404; done
-            test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:8444/agent/v1/check)" = 401
-          }
-          if curl -sk https://localhost:8444/; then echo "port 8444 ouvert sans réglage"; exit 1; fi
-          api POST /api/outside '{"name":"agents.exemple.fr","port":8444,"force":true}'
-          outside
-          key=$(api POST /api/backup/prepare '{}' | jq -r .key); echo "$key" > /tmp/cle
-          api POST /api/backup "{\"kind\":\"folder\",\"dir\":\"/sauvegardes\",\"hour\":2,\"keep\":30,\"recoveryKey\":\"$key\",\"confirm\":\"mot-de-passe-de-la-ci\"}"
-          timeout 60 sh -c 'until ls /srv/sauvegardes/*.age; do sleep 1; done'
-          restore() { sudo sh -s -- restore --from /srv/sauvegardes --key-file /tmp/cle "$@" < /tmp/install.sh; }
-          restore --test --yes
-          test ! -e /opt/certmanager-essai
-          if restore --yes; then echo "une installation en service a été remplacée"; exit 1; fi
-          (cd /opt/certmanager && sudo docker compose down -v) && sudo rm -rf /opt/certmanager
-          restore --yes
-          grep -q /srv/sauvegardes <(sudo cat /opt/certmanager/compose.yaml)
-          systemctl is-active certupdater
-          outside
-          api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
-  anciennes-versions:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker build -t certmanager:test .
-      - name: Passer dans Docker un serveur 1.24.1 installé comme service
-        run: |
-          api() { curl -fsSk -b /tmp/c -c /tmp/c -H 'X-Certmanager: 1' -X "$1" "https://localhost:8443$2" -d "$3"; }
-          curl -fsSLo /tmp/a.zip https://github.com/${{ github.repository }}/releases/download/v1.24.1/certmanager-linux-amd64.zip
-          unzip -q /tmp/a.zip -d /tmp/ancien
-          sudo mkdir -p /etc/certmanager
-          sudo sed 's/certs.exemple.fr/localhost/' /tmp/ancien/linux-amd64/examples/server.json | sudo tee /etc/certmanager/server.json >/dev/null
-          sudo chmod +x /tmp/ancien/linux-amd64/certserver && sudo /tmp/ancien/linux-amd64/certserver install
-          timeout 30 sh -c 'until curl -fsSko /dev/null https://localhost:8443/; do sleep 1; done'
-          api POST /api/login '{"login":"admin","password":"certmanager"}'
-          api POST /api/password '{"next":"mot-de-passe-de-la-ci"}'
-          api POST /api/certs/issue '{"name":"essai","issuer":"Autorité interne","domains":["www.exemple.fr"],"keyType":"ecdsa","force":true}'
-          sleep 3
-          before=$(api GET /api/state '' | jq -er '.certs[0].current.fingerprint')
-          sed 's#^  docker pull .*##' install.sh > /tmp/install.sh
-          docker tag certmanager:test ghcr.io/alexisltrn12/certmanager:latest
-
-          # Un port pris au dernier moment : l'ancien serveur doit revenir.
-          printf '#!/bin/sh\ncase "$*" in *"up --detach"*) exit 1;; esac\nexec /usr/bin/docker "$@"\n' | sudo tee /usr/local/bin/docker >/dev/null
-          sudo chmod +x /usr/local/bin/docker
-          if sudo sh -s -- --yes < /tmp/install.sh; then echo "échec non signalé"; exit 1; fi
-          sudo rm /usr/local/bin/docker
-          systemctl is-active certserver && sudo test ! -e /opt/certmanager
-          timeout 30 sh -c 'until curl -fsSko /dev/null https://localhost:8443/; do sleep 1; done'
-
-          sudo sh -s -- --yes < /tmp/install.sh
-          if systemctl is-active certserver; then echo "ancien serveur encore actif"; exit 1; fi
-          systemctl is-active certupdater
-          rm /tmp/c
-          api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
-          test "$before" = "$(api GET /api/state '' | jq -r '.certs[0].current.fingerprint')"
-          (cd /opt/certmanager && sudo docker compose down -v) && sudo rm -rf /opt/certmanager
-      - name: Mettre à jour d'un coup un conteneur 1.8.0
-        run: |
-          mkdir /tmp/v18 && cd /tmp/v18
-          git -C "$GITHUB_WORKSPACE" fetch -q --depth 1 origin tag v1.8.0
-          git -C "$GITHUB_WORKSPACE" show v1.8.0:compose.yaml > compose.yaml
-          echo CERTMANAGER_HOSTNAMES=localhost > .env
-          docker tag ghcr.io/alexisltrn12/certmanager:latest certmanager:test
-          docker pull -q ghcr.io/alexisltrn12/certmanager:1.8.0
-          docker tag ghcr.io/alexisltrn12/certmanager:1.8.0 ghcr.io/alexisltrn12/certmanager:latest
-          docker compose up -d --wait --wait-timeout 90
-          pw=$(docker compose exec -T certmanager cat /data/initial-password.txt)
-          docker tag certmanager:test ghcr.io/alexisltrn12/certmanager:latest
-          docker compose up -d --wait --wait-timeout 90
-          docker compose exec -T certmanager certserver version
-          curl -fsSk -H 'X-Certmanager: 1' -d "{\"login\":\"admin\",\"password\":\"$pw\"}" https://localhost:8443/api/login
-          docker compose down -v
-  # Une version publiée sans signature priverait tous les agents de cette mise à jour.
-  signature:
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - env:
-          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
-        run: |
-          if grep -q '^ssh-ed25519 ' internal/signing/release.pub && [ -z "$CERTMANAGER_SIGNING_KEY" ]; then
-            echo "::error::Le secret CERTMANAGER_SIGNING_KEY manque dans les réglages du dépôt."
-            exit 1
-          fi
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, docker, anciennes-versions, signature]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version: stable }
-      - run: ./build.sh
-        env:
-          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
-      - name: Publier les agents
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for d in linux-amd64 linux-arm64 windows-amd64; do
-            rm -f "bin/$d/certserver" "bin/$d/certupdater" # l'agent seul : le serveur est dans l'image Docker
-            cp README.md "bin/$d/"
-            if [ "$d" = windows-amd64 ]; then
-              mkdir "bin/$d/examples"
-              cp examples/action-exchange.ps1 "bin/$d/examples/"
-            fi
-            [ ! -f LICENSE ] || cp LICENSE "bin/$d/"
-            ./licences.sh "bin/$d/licences"
-            (cd bin && zip -r "../certmanager-$d.zip" "$d")
+          sleep 20
+          last=$(curl -fsSI https://github.com/${{ github.repository }}/releases/latest | tr -d '\r' | sed -n 's#^location:.*/tag/v##p')
+          for i in $(seq 40); do api POST /api/server-update "{\"version\":\"$last\"}" && break; sleep 3; done
+          for i in $(seq 60); do
+            v=$(docker exec "$(docker ps -q --filter label=org.opencontainers.image.source=https://github.com/alexisltrn12/Certmanager-by-alcyber.fr)" certserver version || true)
+            [ "$v" = "$last" ] && break; sleep 3
           done
-          sha256sum certmanager-*.zip > SHA256SUMS
-          # La version a pu être créée depuis le site de GitHub : on y ajoute alors les fichiers.
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" certmanager-*.zip SHA256SUMS --clobber
-  image:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write # ajoute la signature de l'image à la version
-      packages: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with: { go-version: stable }
-      - name: Publier l'image Docker (x86-64 et ARM64), puis sa signature
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
-        run: |
-          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          image="ghcr.io/$(echo "$GITHUB_REPOSITORY_OWNER" | tr A-Z a-z)/certmanager"
-          docker buildx create --use
-          docker buildx build --platform linux/amd64,linux/arm64 --secret id=signing_key,env=CERTMANAGER_SIGNING_KEY -t "$image:${GITHUB_REF_NAME#v}" -t "$image:latest" --metadata-file image.json --push .
-          [ -z "$CERTMANAGER_SIGNING_KEY" ] || {
-            go run ./cmd/certsign image "$(jq -r '."containerimage.digest"' image.json)" > certmanager-image.json
-            gh release upload "$GITHUB_REF_NAME" certmanager-image.json --clobber
-          }
-          # En dernier : la commande d'installation prend l'image qui vient d'être publiée.
-          gh release upload "$GITHUB_REF_NAME" install.sh --clobber
+          echo "en service : $v, attendu : $last"; test "$v" = "$last"
+          sleep 25
+          rm /tmp/c; api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
+          certupdater version; systemctl is-active certupdater
+          api GET /api/state '' | jq -r '.events[].message' | grep -i 'mise à jour'
+      - if: always()
+        run: sudo journalctl -u certupdater --no-pager | tail -30

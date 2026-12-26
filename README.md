@@ -76,9 +76,7 @@ avant `server.json`. Pour les autres réglages, montez votre propre `server.json
   `docker compose stop`, puis
   `docker compose run --rm --no-deps --user 0 --cap-add DAC_OVERRIDE --entrypoint tar certmanager -C /data -cz . > sauvegarde.tar.gz`,
   puis `docker compose start`. Ce fichier contient aussi la clé maîtresse : protégez-le.
-- **Mot de passe perdu** : `docker compose stop`, puis `docker compose run --rm certmanager reset-password` (ou
-  `reset-totp`), puis `docker compose start`. Le nouveau mot de passe s'affiche avec
-  `docker compose exec certmanager cat /data/initial-password.txt`.
+- **Mot de passe perdu** : voir [Mot de passe ou double authentification perdus](#mot-de-passe-ou-double-authentification-perdus).
 - `docker compose down -v` efface le volume, donc toutes vos clés.
 
 ### Ouvrir l'interface sans alerte du navigateur
@@ -539,18 +537,32 @@ Un compte de l'annuaire change de téléphone dans « Réglages ». S'il a aussi
 réinitialise sa double authentification dans « Comptes de l'annuaire ». Tant qu'un compte n'a pas activé la sienne, celui
 qui connaît son mot de passe peut le faire à sa place : l'activation est notée dans le journal.
 
-Accès perdu au compte administrateur local ? Sur la machine qui héberge Docker, en root. Les données et les certificats sont conservés :
+Accès perdu au compte administrateur local ? Voir la partie suivante.
+
+## Mot de passe ou double authentification perdus
+
+Pour le compte administrateur local, `admin`. Sur la machine qui héberge Docker, en root, copiez ce bloc en entier. Il
+désactive la double authentification, crée un nouveau mot de passe et l'affiche à la dernière ligne :
 
 ```sh
-cd /opt/certmanager               # le dossier de compose.yaml
-docker compose stop
-docker compose run --rm certmanager reset-totp        # désactive la double authentification
-docker compose run --rm certmanager reset-password    # crée un mot de passe pour « admin »
-docker compose start
-docker compose exec certmanager cat /data/initial-password.txt    # l'affiche
+cd /opt/certmanager && docker compose stop && {
+  docker compose run --rm -T certmanager reset-totp </dev/null
+  docker compose run --rm -T certmanager reset-password </dev/null
+  docker compose up -d --wait
+  docker compose exec -T certmanager cat /data/initial-password.txt </dev/null
+}
 ```
 
-Si vous n'avez perdu que l'un des deux, ne lancez que la commande `run` qui correspond.
+`/opt/certmanager` est le dossier de `compose.yaml` : changez-le si le vôtre est ailleurs. Certmanager s'arrête quelques
+secondes. Les données et les certificats sont conservés, et vos sites continuent de fonctionner.
+
+- « la double authentification n'est pas active » : sans gravité, elle était déjà désactivée. La suite continue.
+- Seul le mot de passe est perdu : retirez la ligne `reset-totp`.
+- Seule la double authentification est perdue : retirez la ligne `reset-password` et celle qui contient `cat`.
+- L'interface ne répond plus après une ancienne commande : `cd /opt/certmanager && docker compose up -d --wait`.
+
+Connectez-vous ensuite avec `admin`, changez ce mot de passe et réactivez la double authentification dans « Réglages ».
+Pour un compte de l'annuaire, le mot de passe se change dans l'annuaire.
 
 ## API en lecture pour vos applications et votre supervision
 
@@ -1028,7 +1040,7 @@ bloquent alors tout le monde pendant un quart d'heure, et le journal n'indique p
 
 N'y mettez que des proxys : une adresse déclarée ici peut se faire passer pour n'importe quel visiteur. Fermez aussi le
 port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtre de Nginx.
-- Mot de passe ou double authentification perdus : voir « Double authentification (TOTP) ».
+- [Mot de passe ou double authentification perdus](#mot-de-passe-ou-double-authentification-perdus).
 
 ## Ce qui a été testé
 
@@ -1065,8 +1077,9 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Accès pour une IA (MCP) | environnement de test seulement |
 | API en lecture | environnement de test seulement (curl et la sonde `check-certmanager.sh`) ; pas encore essayée dans Zabbix, PRTG ni Centreon |
 | Envoi du journal vers un SIEM | environnement de test seulement (rsyslog), pas encore essayé avec un SIEM du commerce |
-| Sauvegarde et restauration | environnement de test seulement (OpenSSH en SFTP, partage Samba, Docker), avec perte complète du serveur ; pas encore essayé avec un NAS du commerce ni avec un partage de Windows Server |
-| Restauration en une commande, essai isolé | environnement de test seulement (Docker 29, x86-64) : sauvegardes 1.22, 1.23 et 1.24, partage Samba, connexion coupée au milieu |
+| Sauvegarde vers un partage Windows, restauration en une commande sur une autre machine | utilisées en conditions réelles (compte de domaine, conteneur Proxmox avec Docker) |
+| Sauvegarde en SFTP ou vers un partage Samba | environnement de test seulement (OpenSSH, Samba, Docker), avec perte complète du serveur ; pas encore essayé avec un NAS du commerce |
+| Essai isolé d'une sauvegarde (`--test`) | environnement de test seulement (Docker 29, x86-64) : sauvegardes 1.22, 1.23 et 1.24, connexion coupée au milieu |
 | Adresse de l'interface, renvoi de `http://` vers `https://` | environnement de test seulement (Chrome, agents 1.18 et 1.19 sous Linux) ; ports 443 et 80 pas encore essayés avec Docker |
 | Contrôle avant installation | environnement de test seulement (Nginx sous Ubuntu) ; pas encore testé sous Windows |
 | Révocation | environnement de test seulement (Pebble, l'autorité d'essai de Let's Encrypt) |

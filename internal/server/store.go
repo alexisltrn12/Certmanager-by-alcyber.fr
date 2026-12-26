@@ -47,7 +47,8 @@ type Certificate struct {
 	Org         string    `json:"org"`
 	Country     string    `json:"country"`
 	AutoRenew   bool      `json:"autoRenew"`
-	RenewDays   int       `json:"renewDays"` // 0 : un tiers de la durée de vie
+	Replace     bool      `json:"replace,omitempty"` // révoqué, son remplaçant est attendu même sans renouvellement automatique
+	RenewDays   int       `json:"renewDays"`         // 0 : un tiers de la durée de vie
 	Versions    []Version `json:"versions"`
 	PendingKey  string    `json:"pendingKey"`
 	PendingCSR  string    `json:"pendingCsr"`
@@ -63,6 +64,12 @@ func (c *Certificate) Current() *Version {
 		return nil
 	}
 	return &c.Versions[len(c.Versions)-1]
+}
+
+// automatic dit si le serveur redemande lui-même ce certificat, à la date prévue ou après un échec.
+func (c *Certificate) automatic() bool {
+	v := c.Current()
+	return c.Source == "issuer" && (c.AutoRenew || v == nil || c.Replace && v.revoked())
 }
 
 // renewEvery est l'écart minimal entre deux renouvellements (repris dans app.js) : Let's Encrypt refuse

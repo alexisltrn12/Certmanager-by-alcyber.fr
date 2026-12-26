@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -628,6 +629,7 @@ type certView struct {
 	AutoRenew bool         `json:"autoRenew"`
 	RenewDays int          `json:"renewDays"`
 	RenewAt   *time.Time   `json:"renewAt"`
+	Replacing bool         `json:"replacing"` // révoqué, son remplaçant sera redemandé jusqu'à l'obtenir
 	Current   *versionView `json:"current"`
 	CSR       string       `json:"csr"`
 	LastError string       `json:"lastError"`
@@ -688,6 +690,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		if v := c.Current(); v != nil {
 			cv.Current = &versionView{v.ID, v.CreatedAt, v.Fingerprint, v.Thumbprint, v.NotBefore, v.NotAfter, v.IssuerCN, v.LeafPEM + v.ChainPEM, v.revoked()}
 			cv.CanRevoke = me.role >= roleAdmin && s.canRevoke(c)
+			cv.Replacing = v.revoked() && c.automatic()
 			if c.Source == "issuer" && c.AutoRenew && !v.revoked() {
 				t := c.RenewAt()
 				cv.RenewAt = &t
@@ -1132,7 +1135,7 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 				}
 			}
 			if x.Kind == in.Kind && (in.Kind == "rdp" || in.Kind == "iis" && x.Params["site"] == params["site"] &&
-				x.Params["port"] == params["port"] && x.Params["host"] == params["host"]) {
+				cmp.Or(x.Params["port"], "443") == cmp.Or(params["port"], "443") && x.Params["host"] == params["host"]) {
 				return bad("ce service reçoit déjà un certificat sur ce serveur")
 			}
 		}

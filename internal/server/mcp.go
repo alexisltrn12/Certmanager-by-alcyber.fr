@@ -354,7 +354,7 @@ func (c mcpCall) getCert(_ context.Context, in certIn) (any, error) {
 	if v := x.Current(); v != nil {
 		out["sha256_fingerprint"], out["valid_from"], out["obtained_at"] = v.Fingerprint, v.NotBefore, v.CreatedAt
 	}
-	if x.LastError != "" {
+	if x.LastError != "" && x.automatic() {
 		out["next_attempt_at"] = x.NextTry
 	}
 	return out, nil

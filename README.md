@@ -353,7 +353,7 @@ Sans source, vous pouvez importer un PFX ou un PEM, ou créer une CSR à faire s
 - Commencez par la source d'essai de Let's Encrypt : la vraie limite le nombre de demandes.
 
 Le renouvellement se fait au dernier tiers de la validité, sauf réglage contraire. Après un échec : nouvel essai après
-1 h, 2 h, 4 h… puis toutes les 24 h.
+1 h, 2 h, 4 h… puis toutes les 24 h. Si le renouvellement automatique est décoché, relancez la demande vous-même.
 
 **Certificats plus courts de Let's Encrypt** : ils passent de 90 à 64 jours le 10 février 2027, puis à 45 jours le 16 février
 2028 ([annonce](https://letsencrypt.org/2025/12/02/from-90-to-45)). Vous n'avez rien à faire : Certmanager suit la durée réelle
@@ -720,6 +720,7 @@ valable. Toutes ses versions encore valables sont annulées, et un remplaçant a
 puis installé par les agents. Seul un administrateur peut le faire, avec son mot de passe. **Une révocation ne s'annule pas.**
 
 - Si une machine a été piratée, sécurisez-la d'abord : sinon, la nouvelle clé pourrait être volée aussi.
+- Si la demande du remplaçant échoue, elle est refaite jusqu'à réussir, même sans renouvellement automatique.
 - Cela vaut pour les sources ACME, comme Let's Encrypt. Pour un certificat importé, signé par AD CS ou par l'autorité interne,
   adressez-vous à l'autorité qui l'a délivré ; l'autorité interne de Certmanager ne publie pas de liste de révocation.
 - Tous les navigateurs ne vérifient pas les révocations : remplacez aussi le certificat partout où il a été copié.
@@ -730,7 +731,8 @@ puis installé par les agents. Seul un administrateur peut le faire, avec son mo
 Un certificat supprimé va dans « Réglages », puis « Corbeille des certificats », avec sa clé privée. Tant qu'il y est, il
 n'est plus renouvelé et n'envoie plus d'alerte d'expiration. Vous pouvez le restaurer, le supprimer définitivement ou
 vider toute la corbeille : rien ne s'efface tout seul. Un certificat encore installé sur un serveur ne peut pas être
-supprimé : retirez d'abord ses déploiements.
+supprimé : retirez d'abord ses déploiements. Une source ne peut pas être supprimée tant qu'un certificat de la corbeille
+en dépend : il ne pourrait plus être renouvelé une fois restauré.
 
 Si son nom a été repris entre-temps, le certificat revient sous un nom proche, comme `www.exemple.fr (2)`. Revenir à une
 version antérieure à la 1.11 vide la corbeille.

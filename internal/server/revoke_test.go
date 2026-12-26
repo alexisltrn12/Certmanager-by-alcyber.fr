@@ -145,3 +145,66 @@ func x509Of(v *Version) (*x509.Certificate, error) {
 	}
 	return list[0], nil
 }
+
+// Sans renouvellement automatique, rien ne repart seul : un nouvel essai n'est annoncé que pour le remplaçant d'un certificat révoqué.
+func TestRetryWithoutAutoRenew(t *testing.T) {
+	s, c := newTest(t)
+	dir := t.TempDir()
+	ca, err := s.newLocalCA(IssuerConfig{Name: "acme", Days: 90, CACert: filepath.Join(dir, "ca.crt"), CAKey: filepath.Join(dir, "ca.key")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := &fakeAuthority{Issuer: ca}
+	down := &fakeAuthority{Issuer: &commandIssuer{IssuerConfig{Command: []string{"/bin/false"}}}}
+	s.setIssuer("acme", up)
+	_, out := c.call("POST", "/api/certs/issue", map[string]any{"name": "Site", "domains": []string{"www.exemple.fr"}, "issuer": "acme", "keyType": "ecdsa"})
+	s.wg.Wait()
+	id := out["id"].(string)
+	get := func() *Certificate { return s.store.View().Certificates[id] }
+	last := func() string { e := s.store.View().Events; return e[len(e)-1].Message }
+	c.call("POST", "/api/certs/"+id+"/settings", map[string]any{"autoRenew": false})
+
+	s.setIssuer("acme", down)
+	c.call("POST", "/api/certs/"+id+"/renew", nil)
+	s.wg.Wait()
+	if x := get(); x.LastError == "" || !x.NextTry.IsZero() || strings.Contains(last(), "Prochain essai") || !strings.Contains(last(), "relancez") {
+		t.Errorf("essai annoncé à tort : %q %v", last(), x.NextTry)
+	}
+
+	if code, out := c.call("POST", "/api/certs/"+id+"/revoke", map[string]any{"reason": "stolen", "replace": true, "confirm": testPw}); code != 200 {
+		t.Fatal(out)
+	}
+	s.wg.Wait()
+	if x := get(); x.AutoRenew || x.NextTry.IsZero() || !strings.Contains(last(), "Prochain essai") || cv(t, c, id)["replacing"] != true {
+		t.Errorf("remplaçant abandonné : %q %+v", last(), x)
+	}
+	s.setIssuer("acme", up)
+	s.tick(get().NextTry.Add(time.Second))
+	s.wg.Wait()
+	if x := get(); x.Current().revoked() || x.Replace || x.AutoRenew || cv(t, c, id)["replacing"] != false {
+		t.Errorf("remplaçant non obtenu : %+v", x)
+	}
+	n := len(get().Versions)
+	s.tick(get().RenewAt().Add(time.Hour))
+	s.wg.Wait()
+	if len(get().Versions) != n {
+		t.Error("renouvelé sans renouvellement automatique")
+	}
+}
+
+func TestExpiryWording(t *testing.T) {
+	s, _ := newTest(t)
+	s.cfg.Alerts.Days = []int{7, 3, 2, 1}
+	now := time.Now()
+	s.store.Update(func(d *DB) error {
+		d.Certificates["a"] = &Certificate{ID: "a", Name: "Site", Source: "import", Versions: []Version{{ID: "v", NotBefore: now.AddDate(0, 0, -80), NotAfter: now}}}
+		return nil
+	})
+	for h, want := range map[time.Duration]string{71: "(2 jours restants)", 47: "(1 jour restant)", 5: "(moins de 1 jour restant)"} {
+		s.store.Update(func(d *DB) error { d.Certificates["a"].AlertedDays = 0; return nil })
+		s.checkExpiry(s.store.View().Certificates["a"], now.Add(-h*time.Hour))
+		if e := s.store.View().Events; !strings.HasSuffix(e[len(e)-1].Message, want) {
+			t.Error(e[len(e)-1].Message, want)
+		}
+	}
+}

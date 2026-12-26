@@ -401,6 +401,11 @@ func (s *Server) sourceDelete(_ http.ResponseWriter, r *http.Request) (any, erro
 				return bad("le certificat %s utilise encore cette source", c.Name)
 			}
 		}
+		for _, t := range d.Trash { // restauré, il ne pourrait plus être renouvelé
+			if t.Cert.Source == "issuer" && t.Cert.Issuer == in.Name {
+				return bad("le certificat %s, dans la corbeille, utilise encore cette source : supprimez-le d'abord définitivement", t.Cert.Name)
+			}
+		}
 		n := len(d.Issuers) + len(d.Authorities)
 		d.Issuers = slices.DeleteFunc(d.Issuers, func(m ManagedIssuer) bool { return m.Name == in.Name })
 		d.Authorities = slices.DeleteFunc(d.Authorities, func(a LocalAuthority) bool { return a.Name == in.Name })

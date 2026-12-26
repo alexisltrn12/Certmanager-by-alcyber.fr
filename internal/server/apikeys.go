@@ -132,7 +132,7 @@ func (s *Server) keyCreate(_ http.ResponseWriter, r *http.Request) (any, error) 
 }
 
 func (s *Server) keyDelete(_ http.ResponseWriter, r *http.Request) (any, error) {
-	id, who := r.PathValue("id"), s.who(r)
+	id := r.PathValue("id")
 	names, err := s.dropKeys(func(k APIKey) bool { return k.ID == id })
 	if err != nil {
 		return nil, err
@@ -140,7 +140,7 @@ func (s *Server) keyDelete(_ http.ResponseWriter, r *http.Request) (any, error) 
 	if len(names) == 0 {
 		return nil, errNotFound
 	}
-	s.event("warn", "Clé API %q supprimée par %s", names[0], who)
+	s.eventBy(r, "warn", "Clé API %q supprimée par %s", names[0], s.who(r))
 	return nil, nil
 }
 

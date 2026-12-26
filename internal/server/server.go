@@ -331,7 +331,7 @@ func (s *Server) tick(now time.Time) {
 	for id, c := range db.Certificates {
 		v := c.Current()
 		// Un certificat révoqué sans demander de remplaçant n'est plus renouvelé.
-		if c.Source == "issuer" && (c.AutoRenew || v == nil) && !now.Before(c.NextTry) && (v == nil || v.revoked() || now.After(c.RenewAt())) {
+		if c.automatic() && !now.Before(c.NextTry) && (v == nil || v.revoked() || now.After(c.RenewAt())) {
 			s.startIssue(id)
 		}
 		s.checkExpiry(c, now)
@@ -372,10 +372,16 @@ func (s *Server) checkExpiry(c *Certificate, now time.Time) {
 		}
 		return nil
 	})
-	if left <= 0 {
-		s.event("error", "Le certificat %s a expiré le %s", c.Name, v.NotAfter.Format("02/01/2006"))
-	} else {
-		s.event("error", "Le certificat %s expire le %s (%d jours restants)", c.Name, v.NotAfter.Format("02/01/2006"), int(left.Hours()/24))
+	day, n := v.NotAfter.Format("02/01/2006"), int(left.Hours()/24)
+	switch {
+	case left <= 0:
+		s.event("error", "Le certificat %s a expiré le %s", c.Name, day)
+	case n < 1:
+		s.event("error", "Le certificat %s expire le %s (moins de %d jour restant)", c.Name, day, 1)
+	case n == 1:
+		s.event("error", "Le certificat %s expire le %s (%d jour restant)", c.Name, day, n)
+	default:
+		s.event("error", "Le certificat %s expire le %s (%d jours restants)", c.Name, day, n)
 	}
 }
 
@@ -399,17 +405,25 @@ func (s *Server) startIssue(id string) bool {
 			return
 		}
 		var next time.Time
+		found, again := false, true
 		s.store.Update(func(d *DB) error {
 			if x := d.Certificates[id]; x != nil {
 				x.LastError = err.Error()
 				x.Failures++
 				// 1 h, 2 h, 4 h… jusqu'à 24 h : respecte les quotas des autorités.
 				x.NextTry = time.Now().UTC().Add(min(time.Hour<<min(x.Failures-1, 5), 24*time.Hour))
-				next = x.NextTry
+				next, found = x.NextTry, true
+				if !x.automatic() {
+					x.NextTry, again = time.Time{}, false
+				}
 			}
 			return nil
 		})
-		if next.IsZero() { // supprimé pendant la demande
+		if !found { // supprimé pendant la demande
+			return
+		}
+		if !again {
+			s.event("error", "Échec de l'émission de %s : %v. Aucun autre essai n'est prévu : relancez la demande", c.Name, err)
 			return
 		}
 		s.event("error", "Échec de l'émission de %s : %v. Prochain essai le %s", c.Name, err, next.Local().Format("02/01 à 15:04"))
@@ -478,7 +492,7 @@ func (s *Server) addVersion(r *http.Request, id string, certs []*x509.Certificat
 		if len(must) > 0 {
 			c.Domains = must
 		}
-		c.LastError, c.Failures, c.NextTry, c.AlertedDays = "", 0, time.Time{}, 0
+		c.LastError, c.Failures, c.NextTry, c.AlertedDays, c.Replace = "", 0, time.Time{}, 0, false
 		c.PendingKey, c.PendingCSR = "", ""
 		for _, dep := range d.Deployments {
 			if dep.CertID == id {

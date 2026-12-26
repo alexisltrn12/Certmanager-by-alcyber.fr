@@ -134,7 +134,7 @@ func (s *Server) revoke(r *http.Request, id string, reason acme.CRLReasonCode, r
 				x.Versions[i].RevokedAt = time.Now().UTC()
 			}
 		}
-		x.AutoRenew = x.AutoRenew && replace
+		x.AutoRenew, x.Replace = x.AutoRenew && replace, replace
 		x.LastError, x.Failures, x.NextTry = "", 0, time.Time{}
 		return nil
 	})

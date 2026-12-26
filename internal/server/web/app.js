@@ -223,7 +223,7 @@ function track(c, cls) {
 let certFilter = "", certSearch = "";
 const certStates = [["good", T`En ordre`], ["soon", T`À surveiller`], ["bad", T`Urgent`], ["wait", T`En attente`]];
 const stateOf = (c) => { const [cls] = certState(c); return cls === "muted" ? "wait" : cls; };
-const manualCerts = () => S.certs.filter((c) => c.current && (c.current.revoked ? !c.autoRenew : !c.renewAt && isSoon(c))).length;
+const manualCerts = () => S.certs.filter((c) => c.current && (c.current.revoked ? !c.replacing : !c.renewAt && isSoon(c))).length;
 const failedCerts = () => S.certs.filter((c) => c.lastError).length;
 const failedDeploys = () => S.deployments.filter((d) => d.status === "failed").length;
 
@@ -406,7 +406,7 @@ function dlgCert(id) {
   const d = openDialog(c.name, h("div", { class: "stack" },
     v && h("div", { class: "life" }, h("p", null, h("b", { class: certState(c)[0] }, certState(c)[1]), h("span", { class: "muted" }, T`Expire le ${fmtDate(v.notAfter)}`)), track(c, certState(c)[0])),
     c.lastError && h("p", { class: "notice" }, capital(fromServer(c.lastError))),
-    v?.revoked && h("p", { class: "notice" }, c.autoRenew ? T`Ce certificat est révoqué. Son remplaçant est demandé puis installé automatiquement.` : T`Ce certificat est révoqué : les navigateurs finiront par le refuser. Renouvelez-le, ou retirez-le de vos serveurs.`),
+    v?.revoked && h("p", { class: "notice" }, c.replacing ? T`Ce certificat est révoqué. Son remplaçant est demandé puis installé automatiquement.` : T`Ce certificat est révoqué : les navigateurs finiront par le refuser. Renouvelez-le, ou retirez-le de vos serveurs.`),
     h("dl", null,
       h("dt", null, T`Domaines`), h("dd", null, c.domains.join(", ")),
       h("dt", null, T`Source`), c.source === "issuer" && isLE(c.issuer) ? h("dd", { class: "le-row" }, leLogo(), leName(c.issuer)) : h("dd", null, sourceText(c)),
@@ -665,9 +665,11 @@ let foundFilter = "all";
 const foundDays = (c) => (new Date(c.notAfter) - new Date(S.now)) / DAY;
 const foundFilters = { all: [T`Tous`, () => true], out: [T`Non gérés par Certmanager`, (c) => !c.certId && !c.own],
   soon: [T`Expirés ou à moins de 30 jours`, (c) => foundDays(c) <= 30] };
+// Mêmes couleurs que dans « Certificats » : un certificat renouvelé à temps est en ordre, même s'il dure peu.
 function foundState(c) {
-  const d = foundDays(c), n = Math.floor(d);
-  return d <= 0 ? ["bad", T`Expiré`] : [d <= 7 ? "bad" : d <= 30 ? "soon" : "good", n < 1 ? T`Moins d'un jour` : plural(n, T`jour`, T`jours`)];
+  const d = foundDays(c), n = Math.floor(d), mine = !c.outdated && S.certs.find((x) => x.id === c.certId);
+  const fine = c.own || mine?.renewAt && !mine.lastError, soon = Math.min(30, (new Date(c.notAfter) - new Date(c.notBefore)) / DAY / 2);
+  return d <= 0 ? ["bad", T`Expiré`] : [fine ? "good" : d <= 7 ? "bad" : d <= soon ? "soon" : "good", n < 1 ? T`Moins d'un jour` : plural(n, T`jour`, T`jours`)];
 }
 const foundName = (c) => (c.name === T`Sans nom` ? T`Sans nom` : c.name); // nom donné par le serveur
 const foundOrigin = (c) => (c.selfSigned ? T`Autosigné` : c.issuerCn);
@@ -964,12 +966,24 @@ function dlgSource() {
 // ---- Autorité interne, pour les certificats des noms internes ----
 // Une autorité interne ne signe que certains domaines : inutile de la proposer pour les autres noms.
 const canSign = (i, names) => !i.ca?.domains?.length || names.every((n) => /^[\d.]+$|:/.test(n) || i.ca.domains.some((d) => ("." + n.replace(/^\*\./, "")).endsWith("." + d)));
-const certDaysField = (days) => field(T`Durée des certificats, en jours`, "days", { type: "number", min: 1, max: 36500, required: true, value: String(days) },
+const daysUntil = (end) => Math.max(0, Math.floor((new Date(end) - new Date(S.now)) / DAY));
+// Un certificat ne dépasse jamais la fin de son autorité : left donne les jours qu'il lui reste.
+function shortNote(left) {
+  const note = h("p", { class: "notice", role: "status", hidden: true });
+  note.check = (days) => {
+    note.hidden = !(left() > 0 && days > left());
+    note.textContent = note.hidden ? "" : T`L'autorité finit avant : ces certificats dureront au plus ${plural(left(), T`jour`, T`jours`)}.`;
+  };
+  return note;
+}
+const certDaysField = (days, note) => field(T`Durée des certificats, en jours`, "days", { type: "number", min: 1, max: 36500, required: true, value: String(days), oninput: (e) => note.check(e.target.value) },
   T`90 convient si un agent les installe, 365 si vous le faites à la main. Au-delà de 825 jours, Safari et les appareils Apple les refusent.`);
 function dlgCertDays({ name, ca }) {
+  const note = shortNote(() => daysUntil(ca.until));
+  note.check(ca.days);
   const d = openDialog(T`Durée des certificats`, form([
     h("p", { class: "muted" }, T`Ce choix vaut pour les prochains certificats de ${name}. Pour ceux déjà signés, renouvelez-les. Rien ne change sur vos postes.`),
-    certDaysField(ca.days),
+    certDaysField(ca.days, note), note,
   ], T`Enregistrer`, async (f) => {
     await api("POST", "/api/sources/authority/days", { name, days: Number(f.get("days")) });
     await refresh(); d.close(); toast(T`Durée enregistrée`);
@@ -977,12 +991,14 @@ function dlgCertDays({ name, ca }) {
 }
 function dlgNewAuthority() {
   const warn = warning();
+  let years = 10;
+  const note = shortNote(() => daysUntil(new Date(S.now).setFullYear(new Date(S.now).getFullYear() + years)));
   const d = openDialog(T`Créer une autorité interne`, form([
     h("p", { class: "muted" }, T`Certmanager signera lui-même les certificats de vos noms internes. Vos postes les accepteront une fois le certificat de l'autorité installé dessus. Elle n'a aucun lien avec vos agents.`),
     area(T`Domaines internes`, "domains", { required: true, placeholder: "exemple.lan\nexemple.local" }, T`Un par ligne, sous-domaines compris. Elle ne pourra rien signer d'autre, sauf des adresses IP privées : si sa clé est volée, le reste d'Internet n'est pas concerné. Cette liste ne se change plus ensuite.`),
     field(T`Nom de l'autorité`, "name", { required: true, maxlength: 50, value: T`Autorité interne` }, T`Il sera visible sur vos postes.`),
-    h("div", { class: "two" }, field(T`Durée de l'autorité, en années`, "years", { type: "number", min: 1, max: 100, required: true, value: "10" }, T`De 1 à 100. À la fin, il faudra installer la suivante sur tous vos postes.`),
-      certDaysField(90)), warn,
+    h("div", { class: "two" }, field(T`Durée de l'autorité, en années`, "years", { type: "number", min: 1, max: 100, required: true, value: String(years), oninput: (e) => { years = Number(e.target.value); note.check(e.target.form.days.value); } }, T`De 1 à 100. À la fin, il faudra installer la suivante sur tous vos postes.`),
+      certDaysField(90, note)), note, warn,
   ], T`Créer l'autorité`, async (f, el) => {
     const name = f.get("name").trim();
     if (!warn.force) { // une faute de frappe obligerait à tout refaire, jusque sur les postes
@@ -995,7 +1011,8 @@ function dlgNewAuthority() {
   }));
 }
 function dlgAuthority({ name, ca }) {
-  const file = name.normalize("NFD").replace(/[^a-zA-Z0-9]+/g, " ").trim().replace(/ +/g, "-").toLowerCase().replace(/^$/, "autorite") + ".crt";
+  const left = daysUntil(ca.until);
+  const file = name.normalize("NFD").replace(/\p{M}/gu, "").replace(/[^a-zA-Z0-9]+/g, " ").trim().replace(/ +/g, "-").toLowerCase().replace(/^$/, "autorite") + ".crt";
   openDialog(name, h("div", { class: "stack" }, h("div", { class: "stack" },
     h("p", null, T`Installez ce certificat une seule fois sur chaque poste. Il n'est pas secret : la clé de l'autorité, elle, reste chiffrée sur ce serveur.`),
     h("div", { class: "actions" }, h("button", { class: "btn main", onclick: () => download(file, ca.pem) }, T`Télécharger le certificat`)),
@@ -1003,7 +1020,7 @@ function dlgAuthority({ name, ca }) {
       h("dt", null, T`Nom sur les postes`), h("dd", null, ca.cn),
       h("dt", null, T`Domaines`), h("dd", null, ca.domains?.length ? ca.domains.join(", ") : T`Sans limite`),
       h("dt", null, T`Valable`), h("dd", null, T`jusqu'au ${fmtDate(ca.until)}`),
-      h("dt", null, T`Certificats signés`), h("dd", null, plural(ca.days, T`jour`, T`jours`)),
+      h("dt", null, T`Certificats signés`), h("dd", null, ca.days > left ? T`${plural(left, T`jour`, T`jours`)} au plus, jusqu'à la fin de l'autorité` : plural(ca.days, T`jour`, T`jours`)),
       h("dt", null, T`Empreinte SHA-256`), h("dd", null, ca.fingerprint),
       h("dt", null, T`Empreinte Windows`), h("dd", null, ca.thumbprint))),
     h("div", { class: "stack section" }, h("h3", null, T`L'installer sur vos postes`),

@@ -530,7 +530,7 @@ func (c mcpCall) retry(ctx context.Context, in retryIn) (any, error) {
 type renewalIn struct {
 	Certificate string `json:"certificate" jsonschema:"nom exact ou id du certificat"`
 	AutoRenew   bool   `json:"auto_renew" jsonschema:"renouveler automatiquement"`
-	Days        *int   `json:"renew_days_before_expiry,omitempty" jsonschema:"délai avant l'expiration, de 0 à 365 jours ; 0 pour le dernier tiers de la validité, conseillé ; jamais avant la moitié de la validité ; absent pour ne pas le changer"`
+	Days        *int   `json:"renew_days_before_expiry,omitempty" jsonschema:"délai avant l'expiration, de 0 à 365 jours ; 0 pour le dernier tiers de la validité, conseillé ; un délai trop long pour la durée du certificat est remplacé par le dernier tiers ; absent pour ne pas le changer"`
 }
 
 func (c mcpCall) setRenewal(ctx context.Context, in renewalIn) (any, error) {

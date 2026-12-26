@@ -21,9 +21,12 @@ func TestRenewAt(t *testing.T) {
 		{64, 0, 43},  // Let's Encrypt à partir de février 2027
 		{45, 0, 30},  // puis de février 2028
 		{64, 30, 34}, // réglage pensé pour 90 jours, encore possible
-		{45, 30, 22}, // au plus tôt à la moitié de la validité
-		{64, 60, 32},
-		{6, 30, 3},
+		{45, 30, 15}, // le délai choisi est respecté
+		{64, 60, 4},
+		{90, 88, 2},
+		{90, 89, 60}, // trop long : dernier tiers
+		{64, 88, 43},
+		{6, 30, 4},
 	} {
 		x := cert(c.life, c.days)
 		at := x.RenewAt()

@@ -65,6 +65,10 @@ func (c *Certificate) Current() *Version {
 	return &c.Versions[len(c.Versions)-1]
 }
 
+// renewEvery est l'écart minimal entre deux renouvellements (repris dans app.js) : Let's Encrypt refuse
+// plus de cinq certificats identiques par semaine, soit un toutes les 34 heures.
+const renewEvery = 36 * time.Hour
+
 // RenewAt est la date à partir de laquelle le certificat doit être renouvelé.
 func (c *Certificate) RenewAt() time.Time {
 	v := c.Current()
@@ -73,9 +77,9 @@ func (c *Certificate) RenewAt() time.Time {
 	}
 	life := v.NotAfter.Sub(v.NotBefore)
 	margin := life / 3
-	if c.RenewDays > 0 {
-		// Un délai choisi pour 90 jours ferait renouveler sans cesse un certificat plus court.
-		margin = min(time.Duration(c.RenewDays)*24*time.Hour, life/2)
+	// Le délai choisi est respecté tel quel, sauf s'il ferait renouveler en boucle.
+	if chosen := time.Duration(c.RenewDays) * 24 * time.Hour; chosen > 0 && life-chosen >= renewEvery {
+		margin = chosen
 	}
 	return v.NotAfter.Add(-margin)
 }

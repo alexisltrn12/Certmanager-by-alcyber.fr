@@ -393,6 +393,16 @@ function dlgCert(id) {
     try { await fn(); } catch (x) { toast(x.message); }
     e.target.disabled = false;
   } }, label);
+  // Prévient d'un délai trop long pour ce certificat, ou qui le ferait renouveler très souvent. Même règle que RenewAt, côté serveur.
+  const pace = h("p", { class: "notice", role: "status", hidden: true });
+  const showPace = (days) => {
+    const life = (new Date(v.notAfter) - new Date(v.notBefore)) / DAY, every = life - days;
+    pace.hidden = !(days > 0) || every >= life / 2;
+    pace.textContent = pace.hidden ? "" : every < 1.5
+      ? T`Délai trop long pour ce certificat, valable ${Math.round(life)} jours : il sera renouvelé au dernier tiers de sa validité.`
+      : T`Avec ce délai, ce certificat sera renouvelé tous les ${Math.round(every)} jours environ.`;
+  };
+  if (v) showPace(c.renewDays);
   const d = openDialog(c.name, h("div", { class: "stack" },
     v && h("div", { class: "life" }, h("p", null, h("b", { class: certState(c)[0] }, certState(c)[1]), h("span", { class: "muted" }, T`Expire le ${fmtDate(v.notAfter)}`)), track(c, certState(c)[0])),
     c.lastError && h("p", { class: "notice" }, capital(fromServer(c.lastError))),
@@ -410,9 +420,9 @@ function dlgCert(id) {
         await api("POST", `/api/certs/${id}/complete`, { pem: f.get("pem") });
         d.close(); toast(T`Certificat enregistré`); await refresh();
       })),
-    canOperate() && c.source === "issuer" && v && h("div", { class: "section" }, form(h("div", { class: "two" },
+    canOperate() && c.source === "issuer" && v && h("div", { class: "section" }, form([h("div", { class: "two" },
       h("label", { class: "check" }, h("input", { type: "checkbox", name: "auto", checked: c.autoRenew }), T`Renouveler automatiquement`),
-      field(T`Jours avant l'expiration`, "days", { type: "number", min: 0, max: 365, value: String(c.renewDays) }, T`0 : au dernier tiers de la validité, conseillé. Jamais avant la moitié.`)),
+      field(T`Jours avant l'expiration`, "days", { type: "number", min: 0, max: 365, value: String(c.renewDays), oninput: (e) => showPace(e.target.value) }, T`0 : au dernier tiers de la validité, conseillé.`)), pace],
     T`Enregistrer les réglages`, async (f) => {
       await api("POST", `/api/certs/${id}/settings`, { autoRenew: f.has("auto"), renewDays: Number(f.get("days")) });
       await refresh(); d.close(); toast(T`Réglages enregistrés`);

@@ -358,8 +358,10 @@ Le renouvellement se fait au dernier tiers de la validité, sauf réglage contra
 **Certificats plus courts de Let's Encrypt** : ils passent de 90 à 64 jours le 10 février 2027, puis à 45 jours le 16 février
 2028 ([annonce](https://letsencrypt.org/2025/12/02/from-90-to-45)). Vous n'avez rien à faire : Certmanager suit la durée réelle
 de chaque certificat, et les renouvelle donc environ 21 jours, puis 15 jours avant la fin. Si vous avez choisi un délai vous-même,
-par exemple 30 jours, il n'est jamais appliqué avant la moitié de la validité. Remettez `0` pour revenir au dernier tiers. Les
-rappels d'expiration suivent la même limite : 22 jours avant la fin, au plus tôt, pour un certificat de 45 jours.
+il est respecté : avec 30 jours, un certificat de 45 jours est renouvelé tous les 15 jours. Remettez `0` pour revenir au dernier
+tiers. Un délai qui ferait renouveler plus d'une fois toutes les 36 heures n'est pas appliqué : le dernier tiers le remplace.
+Les rappels d'expiration ne partent jamais avant la moitié de la validité : 22 jours avant la fin, au plus tôt, pour un
+certificat de 45 jours.
 
 ## Notifications par e-mail
 

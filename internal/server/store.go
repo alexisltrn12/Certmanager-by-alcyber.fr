@@ -74,8 +74,8 @@ func (c *Certificate) RenewAt() time.Time {
 	life := v.NotAfter.Sub(v.NotBefore)
 	margin := life / 3
 	if c.RenewDays > 0 {
-		// Un délai plus long que la durée de vie ferait renouveler en boucle.
-		margin = min(time.Duration(c.RenewDays)*24*time.Hour, life*9/10)
+		// Un délai choisi pour 90 jours ferait renouveler sans cesse un certificat plus court.
+		margin = min(time.Duration(c.RenewDays)*24*time.Hour, life/2)
 	}
 	return v.NotAfter.Add(-margin)
 }

@@ -77,6 +77,59 @@ jobs:
           systemctl is-active certupdater
           outside
           api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
+  anciennes-versions:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t certmanager:test .
+      - name: Passer dans Docker un serveur 1.24.1 installé comme service
+        run: |
+          api() { curl -fsSk -b /tmp/c -c /tmp/c -H 'X-Certmanager: 1' -X "$1" "https://localhost:8443$2" -d "$3"; }
+          curl -fsSLo /tmp/a.zip https://github.com/${{ github.repository }}/releases/download/v1.24.1/certmanager-linux-amd64.zip
+          unzip -q /tmp/a.zip -d /tmp/ancien
+          sudo mkdir -p /etc/certmanager
+          sudo sed 's/certs.exemple.fr/localhost/' /tmp/ancien/linux-amd64/examples/server.json | sudo tee /etc/certmanager/server.json >/dev/null
+          sudo chmod +x /tmp/ancien/linux-amd64/certserver && sudo /tmp/ancien/linux-amd64/certserver install
+          timeout 30 sh -c 'until curl -fsSko /dev/null https://localhost:8443/; do sleep 1; done'
+          api POST /api/login '{"login":"admin","password":"certmanager"}'
+          api POST /api/password '{"next":"mot-de-passe-de-la-ci"}'
+          api POST /api/certs/issue '{"name":"essai","issuer":"Autorité interne","domains":["www.exemple.fr"],"keyType":"ecdsa","force":true}'
+          sleep 3
+          before=$(api GET /api/state '' | jq -er '.certs[0].current.fingerprint')
+          sed 's#^  docker pull .*##' install.sh > /tmp/install.sh
+          docker tag certmanager:test ghcr.io/alexisltrn12/certmanager:latest
+
+          # Un port pris au dernier moment : l'ancien serveur doit revenir.
+          printf '#!/bin/sh\ncase "$*" in *"up --detach"*) exit 1;; esac\nexec /usr/bin/docker "$@"\n' | sudo tee /usr/local/bin/docker >/dev/null
+          sudo chmod +x /usr/local/bin/docker
+          if sudo sh -s -- --yes < /tmp/install.sh; then echo "échec non signalé"; exit 1; fi
+          sudo rm /usr/local/bin/docker
+          systemctl is-active certserver && sudo test ! -e /opt/certmanager
+          timeout 30 sh -c 'until curl -fsSko /dev/null https://localhost:8443/; do sleep 1; done'
+
+          sudo sh -s -- --yes < /tmp/install.sh
+          if systemctl is-active certserver; then echo "ancien serveur encore actif"; exit 1; fi
+          systemctl is-active certupdater
+          rm /tmp/c
+          api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
+          test "$before" = "$(api GET /api/state '' | jq -r '.certs[0].current.fingerprint')"
+          (cd /opt/certmanager && sudo docker compose down -v) && sudo rm -rf /opt/certmanager
+      - name: Mettre à jour d'un coup un conteneur 1.8.0
+        run: |
+          mkdir /tmp/v18 && cd /tmp/v18
+          git -C "$GITHUB_WORKSPACE" fetch -q --depth 1 origin tag v1.8.0
+          git -C "$GITHUB_WORKSPACE" show v1.8.0:compose.yaml > compose.yaml
+          echo CERTMANAGER_HOSTNAMES=localhost > .env
+          docker tag ghcr.io/alexisltrn12/certmanager:latest certmanager:test
+          docker pull -q ghcr.io/alexisltrn12/certmanager:1.8.0
+          docker tag ghcr.io/alexisltrn12/certmanager:1.8.0 ghcr.io/alexisltrn12/certmanager:latest
+          docker compose up -d --wait --wait-timeout 90
+          pw=$(docker compose exec -T certmanager cat /data/initial-password.txt)
+          docker tag certmanager:test ghcr.io/alexisltrn12/certmanager:latest
+          docker compose up -d --wait --wait-timeout 90
+          docker compose exec -T certmanager certserver version
+          curl -fsSk -H 'X-Certmanager: 1' -d "{\"login\":\"admin\",\"password\":\"$pw\"}" https://localhost:8443/api/login
+          docker compose down -v
   # Une version publiée sans signature priverait tous les agents de cette mise à jour.
   signature:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -92,7 +145,7 @@ jobs:
           fi
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, docker, signature]
+    needs: [test, docker, anciennes-versions, signature]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -361,7 +361,8 @@ func (s *Server) checkExpiry(c *Certificate, now time.Time) {
 		return
 	}
 	left := v.NotAfter.Sub(now)
-	hit := reached(left, left, s.alertDays())
+	// Pas de rappel avant la moitié de la validité : 30 jours, c'est trop tôt pour un certificat de 45 jours.
+	hit := reached(left, v.NotAfter.Sub(v.NotBefore)/2, s.alertDays())
 	if hit == 0 || hit == c.AlertedDays {
 		return
 	}

@@ -318,7 +318,7 @@ loadCatalog({
   "Certificat enregistré": "Certificado guardado",
   "Renouveler automatiquement": "Renovar automaticamente",
   "Jours avant l'expiration": "Dias antes da expiração",
-  "0 : au dernier tiers de la validité.": "0: no último terço da validade.",
+  "0 : au dernier tiers de la validité, conseillé. Jamais avant la moitié.": "0: no último terço da validade, recomendado. Nunca antes da metade.",
   "Enregistrer les réglages": "Guardar as definições",
   "Réglages enregistrés": "Definições guardadas",
   "Installé sur": "Instalado em",

@@ -18,7 +18,12 @@ func TestRenewAt(t *testing.T) {
 	for _, c := range []struct{ life, days, want int }{
 		{90, 0, 60},  // dernier tiers
 		{47, 10, 37}, // réglage manuel
-		{6, 30, 0},   // délai plus long que la validité : jamais immédiatement
+		{64, 0, 43},  // Let's Encrypt à partir de février 2027
+		{45, 0, 30},  // puis de février 2028
+		{64, 30, 34}, // réglage pensé pour 90 jours, encore possible
+		{45, 30, 22}, // au plus tôt à la moitié de la validité
+		{64, 60, 32},
+		{6, 30, 3},
 	} {
 		x := cert(c.life, c.days)
 		at := x.RenewAt()
@@ -27,6 +32,24 @@ func TestRenewAt(t *testing.T) {
 		}
 		if !at.After(time.Now()) {
 			t.Errorf("%+v : renouvellement en boucle", c)
+		}
+	}
+}
+
+// Un certificat court, sans renouvellement automatique, ne doit pas alerter pendant les deux tiers de sa vie.
+func TestExpiryReminders(t *testing.T) {
+	s, _ := newTest(t)
+	s.cfg.Alerts.Days = []int{30, 14, 7, 3, 1}
+	for _, c := range []struct{ life, left, want int }{
+		{90, 31, 0}, {90, 29, 30}, {64, 29, 30}, {45, 29, 0}, {45, 22, 30}, {45, 13, 14}, {45, 6, 7}, {45, -1, -1},
+	} {
+		now := time.Now()
+		x := &Certificate{ID: "c", Name: "c", Source: "import", Versions: []Version{{ID: "v",
+			NotBefore: now.AddDate(0, 0, c.left-c.life), NotAfter: now.AddDate(0, 0, c.left)}}}
+		s.store.Update(func(d *DB) error { d.Certificates["c"] = x; return nil })
+		s.checkExpiry(s.store.View().Certificates["c"], now)
+		if got := s.store.View().Certificates["c"].AlertedDays; got != c.want {
+			t.Errorf("%+v : rappel %d", c, got)
 		}
 	}
 }

@@ -58,6 +58,23 @@ func main() {
 			log.Fatal("Erreur : ", err)
 		}
 		return
+	case "migrate": // utilisé par install.sh : passe à Docker un serveur installé sans lui (1.24 et avant)
+		data := fs.String("data", "", "")
+		docker := fs.String("docker", "", "")
+		fs.Parse(os.Args[2:])
+		var err error
+		if *docker == "" { // contrôle seul : donne le dossier de données
+			var dir string
+			if dir, err = server.NativeDataDir(*cfgPath); err == nil {
+				fmt.Println(dir)
+			}
+		} else {
+			err = server.MigrateNative(os.Stdout, *cfgPath, *data, *docker, os.Getenv("TZ"))
+		}
+		if err != nil {
+			log.Fatal("Erreur : ", err)
+		}
+		return
 	case "fetch": // utilisé par install.sh : la copie se fait dans un conteneur qui a le réseau, mais pas la clé
 		from := fs.String("from", "", "")
 		to := fs.String("to", "", "")

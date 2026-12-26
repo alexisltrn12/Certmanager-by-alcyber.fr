@@ -6,6 +6,8 @@
 # Elle sait aussi restaurer une sauvegarde sur une machine neuve, ou seulement l'essayer, à part et sans réseau :
 #   … | sh -s -- restore
 #   … | sh -s -- restore --test
+#
+# Un serveur installé sans Docker (jusqu'à la 1.24) est reconnu : elle propose de le passer dans Docker, avec ses données.
 set -eu
 umask 022
 
@@ -13,6 +15,7 @@ IMAGE=ghcr.io/alexisltrn12/certmanager:latest
 SOURCE=https://github.com/alexisltrn12/Certmanager-by-alcyber.fr
 DIR=/opt/certmanager
 UPDATER=/usr/local/bin/certupdater
+NATIVE_CONF=/etc/certmanager/server.json
 TRIAL_DIR=/opt/certmanager-essai
 TRIAL=certmanager-essai
 
@@ -265,9 +268,78 @@ restore() {
   if [ -n "$trial" ]; then restore_trial; else restore_real; fi
 }
 
+# ---- Serveur installé sans Docker, possible jusqu'à la 1.24 ----
+
+native_installed() {
+  [ -f "$NATIVE_CONF" ] && command -v systemctl >/dev/null 2>&1 &&
+    { systemctl is-active --quiet certserver || systemctl is-enabled --quiet certserver; } 2>/dev/null
+}
+
+# Sans réseau : ces programmes ne font que lire l'ancienne installation et écrire la nouvelle.
+native_tool() { docker run --rm --pull never --network none --user 0 --read-only --tmpfs /tmp --cap-drop ALL --cap-add CHOWN \
+  --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges -v "$NATIVE_CONF:/ancien/server.json:ro" "$@"; }
+
+# Appelée si quelque chose échoue après l'arrêt de l'ancien serveur, connexion coupée comprise.
+native_back() {
+  trap '' HUP INT TERM
+  trap - EXIT
+  say ""
+  say "Retour à l'ancien serveur…"
+  (cd "$DIR" && [ -f compose.yaml ] && { docker compose logs --no-log-prefix --tail 5; docker compose down; }) 2>&1 || true
+  cd /
+  rm -rf "$DIR" "$tmp"
+  systemctl enable --now certserver || say "ATTENTION : l'ancien serveur ne redémarre pas. Voir : journalctl -u certserver"
+  printf '\nErreur : le passage à Docker a échoué. Vos données n'"'"'ont pas changé et l'"'"'ancien serveur est relancé.\n' >&2
+  exit 1
+}
+
+migrate_native() {
+  [ -z "$(ls -A "$DIR" 2>/dev/null)" ] ||
+    stop "$DIR n'est pas vide, et un serveur Certmanager est aussi installé sans Docker : rien n'a été touché. Mettez d'abord ce dossier de côté : mv $DIR $DIR.ancien"
+  ! systemctl cat certserver 2>/dev/null | grep -qE '^(EnvironmentFile=|Environment=.*CERTMANAGER_)' ||
+    stop "le service certserver reçoit des variables d'environnement, à reprendre à la main. Rien n'a été touché. Voir $SOURCE#serveur-installé-sans-docker"
+  if [ -z "$yes" ]; then
+    terminal || stop "Certmanager est installé ici sans Docker, ce qui n'existe plus depuis la 1.25. Pour le passer dans Docker, relancez la commande en ajoutant : -s -- --yes"
+    say "Certmanager est installé ici sans Docker, ce qui n'existe plus depuis la version 1.25."
+    say "Cette commande peut le passer dans Docker, dans la dernière version, avec ses données et ses réglages."
+    say "Certmanager s'arrête environ une minute ; vos sites continuent de fonctionner. En cas d'échec, l'ancien serveur est relancé."
+    ask "Continuer ? [O/n] "
+    case $answer in ''|[OoYy]*) ;; *) stop "rien n'a changé." ;; esac
+  fi
+  pull
+  data=$(native_tool "$IMAGE" migrate --config /ancien/server.json) ||
+    stop "le passage à Docker ne peut pas se faire tout seul. Rien n'a été touché. Voir $SOURCE#serveur-installé-sans-docker"
+  [ -f "$data/master.key" ] || stop "$data/master.key est introuvable. Rien n'a été touché."
+  parent=${DIR%/*}
+  mkdir -p "$parent"
+  [ "$(df -Pk "$parent" | awk 'NR == 2 { print $4 }')" -gt "$(($(du -sk "$data" | cut -f1) * 2 + 102400))" ] ||
+    stop "il n'y a pas assez de place dans $parent pour copier les données. Rien n'a été touché."
+  zone=$(readlink -f /etc/localtime 2>/dev/null | sed -n 's|.*/zoneinfo/||p') || zone=
+
+  say "Arrêt de l'ancien serveur et copie de ses données…"
+  trap native_back EXIT
+  systemctl disable --now certserver
+  mkdir -p "$DIR"
+  chmod 700 "$DIR"
+  native_tool -e "TZ=$zone" -v "$data:/ancien/data:ro" -v "$DIR:/nouveau" "$IMAGE" migrate --config /ancien/server.json --data /ancien/data --docker /nouveau
+  cd "$DIR"
+  say "Démarrage…"
+  docker compose --progress quiet up --detach --wait --wait-timeout 180
+  trap 'rm -rf "$tmp"' EXIT
+  enable_updates "$IMAGE" || true
+  say ""
+  say "CERTMANAGER EST PASSÉ DANS DOCKER, dans $DIR, et il fonctionne."
+  say ""
+  say "  - Adresse, identifiants et réglages n'ont pas changé. Vos machines se reconnectent seules."
+  say "  - L'ancien dossier $data n'a pas été modifié. Il contient vos clés : quand tout va bien, effacez-le avec"
+  say "      rm -rf $data /usr/local/bin/certserver /etc/systemd/system/certserver.service"
+}
+
 main() {
+  yes=
   case ${1:-} in
     '') ;;
+    --yes) yes=1 ;;
     restore) shift; restore "$@"; return ;;
     *) restore_usage; exit 2 ;;
   esac
@@ -281,6 +353,8 @@ main() {
     enable_updates "$(docker inspect --format '{{.Image}}' "$running")" || stop "il faut Certmanager 1.22.0 ou plus récent. Voir $SOURCE#à-la-main"
     return
   fi
+
+  if native_installed; then migrate_native; return; fi
 
   if ! grep -qs '^CERTMANAGER_HOSTNAMES=.' "$DIR/.env"; then choose_hostname; else names=; fi
   pull

@@ -40,8 +40,18 @@ type bindMount struct{ source, target string }
 // RestoreDocker écrit dans Dir les données et les fichiers Compose, prêts à démarrer.
 func RestoreDocker(w io.Writer, r io.Reader, key string, o DockerRestore) error {
 	c, err := unpackBackup(r, key, o.Dir, "data", func(c *backupContent, tmp string) error {
-		if err := c.checkDocker(); err != nil {
+		native, err := c.fromNative(o.Trial)
+		if err != nil {
 			return err
+		}
+		if native != nil && !o.Trial {
+			if err := native.open(w, filepath.Join(tmp, "data")); err != nil {
+				return err
+			}
+			if err := native.write(tmp); err != nil {
+				return err
+			}
+			return giveToContainer(tmp, "data", "server.json")
 		}
 		mounts, err := c.placeConfig(tmp)
 		if err != nil {
@@ -52,20 +62,10 @@ func RestoreDocker(w io.Writer, r io.Reader, key string, o DockerRestore) error 
 		} else {
 			err = c.writeCompose(tmp, o.Compose, mounts)
 		}
-		if err != nil || os.Geteuid() != 0 {
+		if err != nil {
 			return err
 		}
-		for _, p := range []string{"data", "config"} { // lus par le compte du conteneur
-			if err := filepath.WalkDir(filepath.Join(tmp, p), func(p string, _ os.DirEntry, err error) error {
-				if err != nil {
-					return err
-				}
-				return os.Lchown(p, dockerUser, dockerUser)
-			}); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return err
-			}
-		}
-		return nil
+		return giveToContainer(tmp, "data", "config") // lus par le compte du conteneur
 	})
 	if err != nil {
 		return err
@@ -87,15 +87,39 @@ func (c *backupContent) serverJSON() (conf struct {
 	return conf, err
 }
 
-func (c *backupContent) checkDocker() error {
+// fromNative adapte à Docker la sauvegarde d'un serveur installé sans lui, possible jusqu'à la 1.24. nil si elle vient de Docker.
+func (c *backupContent) fromNative(trial bool) (*nativePlan, error) {
 	conf, err := c.serverJSON()
 	if err != nil {
-		return errDamaged(fmt.Errorf("server.json : %w", err))
+		return nil, errDamaged(fmt.Errorf("server.json : %w", err))
 	}
-	if path.Clean(conf.DataDir) != dockerData {
-		return errors.New("cette sauvegarde vient d'un Certmanager installé sans Docker : seules les versions 1.24 et antérieures savent la restaurer. Rien n'a été restauré")
+	if path.Clean(conf.DataDir) == dockerData {
+		return nil, nil
 	}
-	return nil
+	p, err := planNative(c.small["config/server.json"])
+	if err != nil {
+		return nil, fmt.Errorf("cette sauvegarde vient d'un Certmanager installé sans Docker : %w. Rien n'a été restauré", err)
+	}
+	list, err := c.variables()
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range list {
+		p.setVar(v[0], v[1])
+	}
+	if trial { // seul le port de l'interface sert
+		var m map[string]any
+		if err := json.Unmarshal(p.conf, &m); err != nil {
+			return nil, err
+		}
+		m["listen"] = ":8443"
+		delete(m, "web_listen")
+		if p.conf, err = json.Marshal(m); err != nil {
+			return nil, err
+		}
+	}
+	c.small["config/server.json"] = p.conf
+	return p, nil
 }
 
 // placeConfig écrit server.json et les autres fichiers de réglage, et dit où le conteneur les attend.

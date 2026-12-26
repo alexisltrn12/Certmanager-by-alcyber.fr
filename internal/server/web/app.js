@@ -192,6 +192,8 @@ const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 // ---- Certificats ----
 const daysLeft = (c) => (new Date(c.current.notAfter) - new Date(S.now)) / DAY;
+// À surveiller dès 30 jours, mais jamais avant la moitié de la validité : un certificat de 45 jours le serait presque toujours.
+const isSoon = (c) => daysLeft(c) <= Math.min(30, (new Date(c.current.notAfter) - new Date(c.current.notBefore)) / DAY / 2);
 function certState(c) {
   if (!c.current) return c.busy ? ["muted", T`Demande en cours`] : c.csr ? ["muted", T`Attend la réponse`] : ["bad", T`Échec`];
   if (c.current.revoked) return ["bad", T`Révoqué`];
@@ -199,7 +201,7 @@ function certState(c) {
   if (d <= 0) return ["bad", T`Expiré`];
   const n = Math.floor(d), txt = n < 1 ? T`Moins d'un jour` : plural(n, T`jour`, T`jours`);
   if (c.renewAt && !c.lastError) return ["good", txt];
-  return [d <= 7 ? "bad" : d <= 30 || c.lastError ? "soon" : "good", txt];
+  return [d <= 7 ? "bad" : isSoon(c) || c.lastError ? "soon" : "good", txt];
 }
 function sourceText(c) {
   if (c.source === "issuer") return c.issuer;
@@ -219,7 +221,7 @@ function track(c, cls) {
 let certFilter = "", certSearch = "";
 const certStates = [["good", T`En ordre`], ["soon", T`À surveiller`], ["bad", T`Urgent`], ["wait", T`En attente`]];
 const stateOf = (c) => { const [cls] = certState(c); return cls === "muted" ? "wait" : cls; };
-const manualCerts = () => S.certs.filter((c) => c.current && (c.current.revoked ? !c.autoRenew : !c.renewAt && daysLeft(c) <= 30)).length;
+const manualCerts = () => S.certs.filter((c) => c.current && (c.current.revoked ? !c.autoRenew : !c.renewAt && isSoon(c))).length;
 const failedCerts = () => S.certs.filter((c) => c.lastError).length;
 const failedDeploys = () => S.deployments.filter((d) => d.status === "failed").length;
 
@@ -410,7 +412,7 @@ function dlgCert(id) {
       })),
     canOperate() && c.source === "issuer" && v && h("div", { class: "section" }, form(h("div", { class: "two" },
       h("label", { class: "check" }, h("input", { type: "checkbox", name: "auto", checked: c.autoRenew }), T`Renouveler automatiquement`),
-      field(T`Jours avant l'expiration`, "days", { type: "number", min: 0, max: 365, value: String(c.renewDays) }, T`0 : au dernier tiers de la validité.`)),
+      field(T`Jours avant l'expiration`, "days", { type: "number", min: 0, max: 365, value: String(c.renewDays) }, T`0 : au dernier tiers de la validité, conseillé. Jamais avant la moitié.`)),
     T`Enregistrer les réglages`, async (f) => {
       await api("POST", `/api/certs/${id}/settings`, { autoRenew: f.has("auto"), renewDays: Number(f.get("days")) });
       await refresh(); d.close(); toast(T`Réglages enregistrés`);

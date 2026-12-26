@@ -119,7 +119,7 @@ func serverTexts(t *testing.T) map[string]bool {
 		}
 	}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" || f == "mcp.go" || strings.HasPrefix(f, "restore") || f == "../updater/copy.go" || f == "../updater/install.go" { // messages de démarrage, en console, ou réponses aux IA
+		if strings.HasSuffix(f, "_test.go") || f == "config.go" || f == "database.go" || f == "mcp.go" || f == "native.go" || strings.HasPrefix(f, "restore") || f == "../updater/copy.go" || f == "../updater/install.go" { // messages de démarrage, en console, ou réponses aux IA
 			continue
 		}
 		tree, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)

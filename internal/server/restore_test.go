@@ -82,11 +82,31 @@ func TestRestoreDockerCompose(t *testing.T) {
 	if y := read(composeRestore); !strings.Contains(y, `"certs":`) || !strings.Contains(y, "./config/server.json") || strings.Contains(y, "ancienne") {
 		t.Error(y)
 	}
+}
 
-	// Sans Docker, rien n'est écrit.
-	raw, key = dockerBackup(t, `{"data_dir":"/var/lib/certmanager"}`, nil)
+// Un serveur installé sans Docker (1.24 et avant) se restaure dans Docker.
+func TestRestoreNative(t *testing.T) {
+	conf := `{"hostnames":["certs.exemple.fr"],"listen":":9443","http01_listen":":80","data_dir":"/var/lib/certmanager"}`
+	raw, key := dockerBackup(t, conf, nil)
+	_, read := restoreInto(t, raw, key, false)
+	y := read("compose.yaml")
+	if !strings.Contains(y, `"9443:9443"`) || !strings.Contains(y, `"80:80"`) || !strings.Contains(y, "https://127.0.0.1:9443/") || !strings.Contains(read("server.json"), `"data_dir": "/data"`) {
+		t.Error(y, read("server.json"))
+	}
+	if !strings.Contains(y, "create_host_path: true") { // le dossier de sauvegarde de ce test
+		t.Error("dossier de sauvegarde oublié", y)
+	}
+	if !strings.Contains(read(".env"), "CERTMANAGER_HOSTNAMES=certs.exemple.fr\n") {
+		t.Error(read(".env"))
+	}
+	if _, read = restoreInto(t, raw, key, true); !strings.Contains(read("config/server.json"), `"listen":":8443"`) {
+		t.Error(read("config/server.json"))
+	}
+
+	// Ce qui dépend de la machine n'est pas deviné : rien n'est écrit.
+	raw, key = dockerBackup(t, `{"data_dir":"/var/lib/certmanager","tls_cert":"/etc/ssl/a.crt"}`, nil)
 	dir := filepath.Join(t.TempDir(), "x")
-	if err := RestoreDocker(io.Discard, bytes.NewReader(raw), key, DockerRestore{Dir: dir}); err == nil || !strings.Contains(err.Error(), "sans Docker") {
+	if err := RestoreDocker(io.Discard, bytes.NewReader(raw), key, DockerRestore{Dir: dir}); err == nil || !strings.Contains(err.Error(), "tls_cert") {
 		t.Error(err)
 	}
 	if list, _ := os.ReadDir(dir); len(list) != 0 {
@@ -94,7 +114,6 @@ func TestRestoreDockerCompose(t *testing.T) {
 	}
 }
 
-// Des fichiers inattendus ne doivent jamais sortir du dossier ni remplacer autre chose.
 func TestComposeCopy(t *testing.T) {
 	s, _ := newTest(t)
 	put := func(v any) *proto.ComposeCopy {

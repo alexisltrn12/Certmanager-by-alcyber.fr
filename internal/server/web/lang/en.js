@@ -318,7 +318,7 @@ loadCatalog({
   "Certificat enregistré": "Certificate saved",
   "Renouveler automatiquement": "Renew automatically",
   "Jours avant l'expiration": "Days before expiry",
-  "0 : au dernier tiers de la validité.": "0: in the last third of the validity period.",
+  "0 : au dernier tiers de la validité, conseillé. Jamais avant la moitié.": "0: in the last third of the validity period, recommended. Never before the halfway point.",
   "Enregistrer les réglages": "Save settings",
   "Réglages enregistrés": "Settings saved",
   "Installé sur": "Installed on",

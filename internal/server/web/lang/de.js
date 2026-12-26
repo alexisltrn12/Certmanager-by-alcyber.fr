@@ -318,7 +318,7 @@ loadCatalog({
   "Certificat enregistré": "Zertifikat gespeichert",
   "Renouveler automatiquement": "Automatisch erneuern",
   "Jours avant l'expiration": "Tage vor dem Ablauf",
-  "0 : au dernier tiers de la validité.": "0: im letzten Drittel der Laufzeit.",
+  "0 : au dernier tiers de la validité, conseillé. Jamais avant la moitié.": "0: im letzten Drittel der Laufzeit, empfohlen. Nie vor der Hälfte.",
   "Enregistrer les réglages": "Einstellungen speichern",
   "Réglages enregistrés": "Einstellungen gespeichert",
   "Installé sur": "Installiert auf",

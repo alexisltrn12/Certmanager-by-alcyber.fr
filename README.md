@@ -355,6 +355,12 @@ Sans source, vous pouvez importer un PFX ou un PEM, ou créer une CSR à faire s
 Le renouvellement se fait au dernier tiers de la validité, sauf réglage contraire. Après un échec : nouvel essai après
 1 h, 2 h, 4 h… puis toutes les 24 h.
 
+**Certificats plus courts de Let's Encrypt** : ils passent de 90 à 64 jours le 10 février 2027, puis à 45 jours le 16 février
+2028 ([annonce](https://letsencrypt.org/2025/12/02/from-90-to-45)). Vous n'avez rien à faire : Certmanager suit la durée réelle
+de chaque certificat, et les renouvelle donc environ 21 jours, puis 15 jours avant la fin. Si vous avez choisi un délai vous-même,
+par exemple 30 jours, il n'est jamais appliqué avant la moitié de la validité. Remettez `0` pour revenir au dernier tiers. Les
+rappels d'expiration suivent la même limite : 22 jours avant la fin, au plus tôt, pour un certificat de 45 jours.
+
 ## Notifications par e-mail
 
 « Réglages », puis « Configurer l'e-mail (SMTP) ». Un message de test part d'abord : le réglage n'est enregistré que
@@ -479,6 +485,7 @@ Elle pose les mêmes questions que l'essai, remet tout dans `/opt/certmanager`, 
 à jour. Elle refuse de toucher à une installation existante. Vos fichiers `compose.yaml` et `.env` reviennent tels quels ; un
 fichier de plus, `compose.restauration.yaml`, indique où sont les données et les réglages restaurés. Gardez-le. Pour une
 sauvegarde faite avant la 1.24, sans `compose.yaml`, celui d'origine est repris : si vous aviez changé les ports, remettez-les.
+Celle d'un serveur installé sans Docker (1.17 à 1.24) garde ses ports, avec les [mêmes limites](#serveur-installé-sans-docker) que le passage à Docker.
 
 Pour ne pas répondre aux questions : `--from ADRESSE`, `--key-file FICHIER` et `--yes`.
 
@@ -810,6 +817,39 @@ docker load -i certmanager.tar && docker compose up -d --wait
 
 Les agents prennent ensuite leur mise à jour sur le serveur : ils n'ont pas besoin d'Internet.
 
+### Depuis une très ancienne version
+
+Vous pouvez passer directement de n'importe quelle version à la dernière, depuis la 1.0 : les étapes intermédiaires ne servent à
+rien. Certificats, clés, réglages et machines reliées sont repris, et les anciens agents continuent de fonctionner en attendant
+[leur propre mise à jour](#mettre-à-jour-les-agents). Faites d'abord une sauvegarde ou une copie du dossier de données.
+
+- **Dans Docker** (1.8 ou plus récent) : [à la main](#à-la-main), ou avec le bouton à partir de la 1.22.
+- **Sans Docker** (1.24 ou plus ancien) : voir ci-dessous.
+
+### Serveur installé sans Docker
+
+Depuis la 1.25, le serveur ne fonctionne que dans Docker. Sur une installation plus ancienne, le bouton de mise à jour échoue donc avec
+le message « certserver est absent de l'archive », sans rien casser. Lancez plutôt, sur cette machine, en root :
+
+```sh
+curl -fsSL https://github.com/alexisltrn12/Certmanager-by-alcyber.fr/releases/latest/download/install.sh | sh
+```
+
+La commande reconnaît l'ancien serveur et propose de le passer dans Docker (depuis la 1.37). Elle l'arrête, copie ses données dans
+`/opt/certmanager`, puis démarre la dernière version avec les mêmes ports, les mêmes réglages et la même autorité : les agents se
+reconnectent seuls. L'ancien dossier n'est pas modifié. Si quelque chose échoue, l'ancien serveur est relancé. Pour ne pas répondre à la
+question : `| sh -s -- --yes`.
+
+Elle refuse, sans rien toucher, si `server.json` dépend de fichiers ou de programmes de la machine : `tls_cert`, `dns_hook`, `command`,
+`ca_file`, ou une autorité rangée hors du dossier de données. Elle refuse aussi, si un port inférieur à 1024 est ouvert, un proxy ou un
+serveur d'e-mail déclaré sur `127.0.0.1`, car cette adresse désigne alors le conteneur ; et un service qui reçoit des variables
+d'environnement. Retirez ou remplacez le réglage nommé, par exemple `tls_cert` par
+« [Ouvrir l'interface sans alerte](#ouvrir-linterface-sans-alerte-du-navigateur) », puis relancez la commande.
+
+Si un agent est installé sur cette même machine, son adresse peut changer : une alerte demande alors de confirmer « C'est normal ».
+Si l'ancienne machine est perdue, sa sauvegarde automatique (1.17 ou plus récent) se
+[restaure](#sauvegarde-automatique-et-restauration) dans Docker de la même façon.
+
 ### Mettre à jour les agents
 
 Le serveur contient les agents de sa propre version. Mettez-le donc à jour d'abord, puis, dans « Serveurs », cliquez sur
@@ -999,6 +1039,9 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Nginx ou Apache dans Docker | environnement de test seulement (Docker 29 et Compose, x86-64 ; images nginx, nginx-unprivileged, httpd et php), retour arrière et arrêt brutal compris ; pas encore testé avec SELinux, `userns-remap` ni en IPv6 |
 | Gérer un site déjà en service | environnement de test seulement (Nginx sous Debian avec systemd, Apache sous Ubuntu), retour arrière et arrêt brutal compris ; pas encore testé sous Red Hat ni en IPv6 |
 | Serveur dans Docker | environnement de test seulement (x86-64) |
+| Mise à jour directe depuis une ancienne version | environnement de test seulement : données et agents de 19 versions, de la 1.0 à la 1.33 |
+| Passage à Docker d'un serveur installé sans lui | environnement de test seulement (x86-64) : 1.0, 1.8 et 1.24 |
+| Certificats Let's Encrypt de 64 et 45 jours | calcul des dates vérifié ; pas encore essayé avec de vrais certificats de cette durée |
 | Reprise des données de la 1.7 dans la base | environnement de test seulement, sous Linux |
 | Alertes par e-mail | environnement de test seulement (STARTTLS, TLS) |
 | Alertes sur les certificats non gérés, modèles des e-mails, choix des notifications | environnement de test seulement |

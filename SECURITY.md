@@ -18,8 +18,8 @@ En revanche, la toute première installation du serveur télécharge `install.sh
 sans ancre de confiance autre que GitHub lui-même. Pour une installation au niveau de sécurité maximal, vérifiez
 avant de lancer la commande :
 
-1. Téléchargez `install.sh` et `SHA256SUMS` depuis la page de la version, puis comparez :
-   `grep install.sh SHA256SUMS | sha256sum -c -` doit afficher « install.sh: OK ».
+1. Téléchargez `install.sh` depuis la page de la version et lisez-le avant de le lancer. Son empreinte n'est pas dans
+   `SHA256SUMS`, qui ne couvre que les archives des agents.
 2. L'empreinte de l'image publiée est signée dans `certmanager-image.json`, joint à la version. Après le premier
    démarrage, comparez-la à l'image réellement tirée :
    `docker inspect --format '{{index .RepoDigests 0}}' ghcr.io/alexisltrn12/certmanager:latest`.

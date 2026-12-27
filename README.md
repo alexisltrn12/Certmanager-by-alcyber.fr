@@ -35,12 +35,16 @@ La commande demande le nom ou l'adresse IP du serveur, puis fait tout : elle ins
 propose de l'installer. Vous pouvez [la lire](install.sh) avant de la lancer. La relancer ne change ni vos réglages, ni
 vos données. Pour qu'elle ne pose pas de question, donnez le nom d'avance : `| CERTMANAGER_HOSTNAMES=certs.exemple.fr sh`.
 
-Ouvrez ensuite `https://votre-serveur:8443` et connectez-vous avec l'identifiant `admin` et le mot de passe `certmanager`.
-Certmanager vous demande aussitôt d'en choisir un autre, avec la [durée de son autorité interne](#remplacement-de-lautorité-interne) ;
-rien n'est accessible avant.
+Le mot de passe de départ est tiré au hasard (depuis la 2.0). Pour le lire, toujours en root :
 
-> **Faites-le dès l'installation, avant d'ouvrir l'accès à d'autres réseaux.** Ce mot de passe de départ est public :
-> tant qu'il n'est pas changé, la première personne qui atteint la page peut prendre la main sur le serveur.
+```sh
+cd /opt/certmanager && docker compose exec certmanager cat /data/initial-password.txt
+```
+
+Ouvrez ensuite `https://votre-serveur:8443` et connectez-vous avec l'identifiant `admin` et ce mot de passe. Certmanager vous
+demande aussitôt d'en choisir un autre, avec la [durée de son autorité interne](#remplacement-de-lautorité-interne), puis
+d'activer la [double authentification](#double-authentification-totp) : gardez votre téléphone à portée de main. Rien n'est
+accessible avant.
 
 Le navigateur signale une autorité
 inconnue : c'est normal, le serveur a créé la sienne. Pour l'éviter, donnez un vrai nom à l'interface, comme expliqué
@@ -55,8 +59,8 @@ echo "CERTMANAGER_HOSTNAMES=certs.exemple.fr" > .env     # le nom ou l'IP que le
 docker compose up -d
 ```
 
-Ouvrez `https://votre-serveur:8443`, connectez-vous avec `admin` et `certmanager`, puis choisissez tout de suite votre mot
-de passe, comme expliqué au début de la partie 1. Pour le bouton de mise à jour, voir « [Activer le bouton](#activer-le-bouton) ».
+Lisez le mot de passe de départ avec `docker compose exec certmanager cat /data/initial-password.txt`, ouvrez
+`https://votre-serveur:8443` et connectez-vous avec `admin`, puis suivez les étapes du début de la partie 1. Pour le bouton de mise à jour, voir « [Activer le bouton](#activer-le-bouton) ».
 
 | Variable | Usage |
 |---|---|
@@ -85,7 +89,7 @@ Certmanager peut utiliser l'un de ses propres certificats. Aucun Nginx n'est né
 
 1. Dans votre DNS, faites mener un nom, comme `certmanager.exemple.fr`, à ce serveur.
 2. Ajoutez une [source de certificats](#sources-de-certificats), par exemple Let's Encrypt avec votre compte Cloudflare, OVHcloud, Gandi ou IONOS.
-3. Dans « Réglages », « Adresse de l'interface », indiquez ce nom et choisissez le certificat. Gardez le port 8443.
+3. Dans « Réglages », onglet « Général », « Adresse de l'interface », indiquez ce nom et choisissez le certificat. Gardez le port 8443.
 
 L'adresse devient `https://certmanager.exemple.fr:8443`, et chaque renouvellement est pris en compte sans redémarrage. Les
 agents gardent leur adresse et le certificat interne, même s'ils utilisent le même nom.
@@ -123,7 +127,7 @@ Le port 8443 sert à la fois aux agents et à votre page de connexion : ne l'ouv
 port, le 8444, ne répond qu'aux agents. Il est fermé tant que vous ne l'avez pas réglé, et la machine extérieure n'a pas
 besoin d'une adresse IP fixe.
 
-1. Dans « Réglages », « Machines extérieures », indiquez le nom public du serveur, comme `agents.exemple.fr`, et le port ouvert
+1. Dans « Réglages », onglet « Général », « Machines extérieures », indiquez le nom public du serveur, comme `agents.exemple.fr`, et le port ouvert
    sur votre pare-feu (8444 en général).
 2. Dans `compose.yaml`, sous `ports`, retirez le `#` devant `"8444:8444"` ou ajoutez la ligne affichée dans l'interface, puis
    lancez `docker compose up -d --wait`. Le premier nombre est le port ouvert sur la machine, le second reste 8444 : pour le port
@@ -141,7 +145,7 @@ Ce qu'un inconnu trouve sur ce port :
 
 - aucune page, ni connexion, ni accès pour une IA : seulement les adresses des agents ;
 - le programme de l'agent n'est donné qu'avec une commande d'ajout encore valable, ou à un agent déjà relié ;
-- 20 demandes d'ajout refusées par quart d'heure et par adresse, 50 connexions en même temps par adresse et 500 en tout. Un agent
+- 20 demandes d'ajout refusées par quart d'heure et par adresse, 50 connexions en même temps par adresse et 2000 en tout. Un agent
   déjà relié n'est pas bloqué par les demandes refusées d'un autre ;
 - le certificat présenté ne contient que le nom public, pas vos noms ni vos adresses internes. Il vient de l'autorité interne, dont
   le nom contient « Certmanager » : on peut donc reconnaître le programme.
@@ -181,7 +185,11 @@ récent) que le service et le dossier de destination existent. S'il manque quelq
 sur la machine, et vous pouvez installer quand même. Pour un site Nginx ou Apache
 déjà en HTTPS, « [Gérer ce site](#gérer-un-site-déjà-en-service) » fait tout cela pour vous.
 
-Le champ « Contrôle » (par exemple `127.0.0.1:443`) fait vérifier le certificat réellement servi. En cas d'échec,
+Depuis la 2.0, seul un administrateur choisit librement les chemins des fichiers. L'agent (2.0.0) n'écrit que des
+certificats et des clés, et refuse d'écraser un fichier qui contient autre chose, comme une configuration ou un script.
+
+Le champ « Contrôle » (par exemple `127.0.0.1:443`) fait vérifier le certificat réellement servi. Depuis l'agent 2.0.0,
+l'adresse doit être celle de la machine elle-même. En cas d'échec,
 l'agent remet l'ancien et vous alerte, puis réessaie toutes les heures. Ce retour arrière couvre les fichiers et IIS,
 pas le Bureau à distance ni les actions locales du magasin Windows.
 
@@ -279,7 +287,7 @@ Ne sont pas gérés : Caddy, Traefik, HAProxy, Podman, Docker sans root, Docker 
 
 ## Let's Encrypt avec votre fournisseur DNS
 
-1. Dans « Réglages », cliquez sur « Ajouter une source » et choisissez là où se règle le DNS de vos domaines. Ce n'est pas
+1. Dans « Réglages », onglet « Certificats », cliquez sur « Ajouter une source » et choisissez là où se règle le DNS de vos domaines. Ce n'est pas
    toujours là où le nom a été acheté.
 2. Créez la clé chez ce fournisseur, puis collez-la. Elle est contrôlée puis chiffrée.
 3. Dans « Certificats », demandez votre certificat, `*.exemple.fr` compris.
@@ -316,7 +324,7 @@ Derrière un proxy sortant, seules les adresses clairement internes sont reconnu
 Pour les noms que Let's Encrypt ne peut pas vérifier, comme `srv-dc1.exemple.lan` ou `imprimante.local`, Certmanager signe
 lui-même les certificats, puis les installe et les renouvelle comme les autres (depuis la 1.33).
 
-1. « Réglages », « Sources de certificats », puis « Créer une autorité interne ». Indiquez vos domaines internes, la durée
+1. « Réglages », onglet « Certificats », « Sources de certificats », puis « Créer une autorité interne ». Indiquez vos domaines internes, la durée
    de l'autorité (1 à 100 ans, 10 par défaut) et celle de ses certificats, en jours.
 2. Téléchargez son certificat et installez-le une fois sur vos postes. La fenêtre donne la marche à suivre, par GPO, sur un
    seul Windows ou sous Linux. « Installer sur les postes » la rouvre.
@@ -369,7 +377,7 @@ certificat de 45 jours.
 
 ## Notifications par e-mail
 
-« Réglages », puis « Configurer l'e-mail (SMTP) ». Un message de test part d'abord : le réglage n'est enregistré que
+« Réglages », onglet « Alertes », puis « Configurer l'e-mail (SMTP) ». Un message de test part d'abord : le réglage n'est enregistré que
 s'il est accepté. Le mot de passe est chiffré.
 
 « Choisir les notifications » règle ce qui vous est envoyé, sujet par sujet : renouvellements et installations en échec,
@@ -391,7 +399,7 @@ Un réglage fait dans l'interface remplace celui de `alerts` dans `server.json`,
 
 ## Envoyer le journal vers un SIEM
 
-« Réglages », puis « Relier un SIEM ». Chaque nouvel événement du journal part en syslog : connexions, exports de clés,
+« Réglages », onglet « Alertes », puis « Relier un SIEM ». Chaque nouvel événement du journal part en syslog : connexions, exports de clés,
 changements de réglages, renouvellements, installations, pannes. Un événement d'essai part d'abord : le réglage n'est
 enregistré que si l'envoi réussit. L'historique n'est pas envoyé.
 
@@ -427,7 +435,7 @@ Revenir à une version antérieure à la 1.16 efface ce réglage.
 
 ## Sauvegarde automatique et restauration
 
-« Réglages », puis « Régler la sauvegarde ». Tant que ce n'est pas fait, un rappel s'affiche sur la page « Certificats ». Si vous
+« Réglages », onglet « Sauvegarde et mises à jour », puis « Régler la sauvegarde ». Tant que ce n'est pas fait, un rappel s'affiche sur la page « Certificats ». Si vous
 sauvegardez déjà cette machine autrement, cliquez sur « J'ai déjà une sauvegarde » : il disparaît. Chaque jour, une copie chiffrée part sur une autre machine, sans arrêter
 Certmanager. Elle contient tout ce qu'il faut pour le remonter : base, `master.key`, autorités internes (dont celle que les
 agents reconnaissent), `server.json`, variables d'environnement et `audit.log`.
@@ -508,6 +516,7 @@ Les droits de chacun viennent de son groupe dans l'annuaire :
 |---|---|---|---|
 | Voir les certificats, les serveurs et le journal, prendre un certificat sans sa clé | oui | oui | oui |
 | Demander, importer, renouveler, installer sur un serveur déjà relié | | oui | oui |
+| Indiquer le chemin des fichiers à écrire (Nginx, Apache, HAProxy, fichiers) | | | oui |
 | Exporter une clé privée, supprimer ou restaurer un certificat | | | oui |
 | Gérer un site déjà en service, le remettre comme avant | | | oui |
 | Relier, retirer ou mettre à jour un serveur, changer les réglages | | | oui |
@@ -515,7 +524,7 @@ Les droits de chacun viennent de son groupe dans l'annuaire :
 
 1. Dans l'annuaire, créez un groupe par rôle utile et un compte de lecture ordinaire. Seul celui des administrateurs est
    obligatoire.
-2. Dans « Réglages », cliquez sur « Relier un annuaire ». Utilisez LDAPS (636) ou STARTTLS (389), avec le nom inscrit
+2. Dans « Réglages », onglet « Sécurité », cliquez sur « Relier un annuaire ». Utilisez LDAPS (636) ou STARTTLS (389), avec le nom inscrit
    dans le certificat du contrôleur de domaine. S'il vient d'une autorité interne, collez le certificat de celle-ci.
 3. Les membres de ces groupes se connectent avec leur identifiant habituel. Avec Active Directory, les groupes imbriqués
    sont suivis, mais pas le groupe principal des comptes (« Utilisateurs du domaine »). Dans plusieurs groupes à la fois,
@@ -534,12 +543,13 @@ connexion, ils doivent activer la double authentification. Ajoutez ensuite les d
 
 ## Double authentification (TOTP)
 
-Elle est exigée pour les comptes de l'annuaire, et facultative pour le compte administrateur local, où elle s'active dans
-« Réglages ». Scannez le QR code avec une application (Google Authenticator, Aegis, Bitwarden…) et saisissez le code
+Elle est exigée pour tous les comptes. Depuis la 2.0, cela vaut aussi pour le compte administrateur local. Elle s'active à la
+connexion : scannez le QR code avec une application (Google Authenticator, Aegis, Bitwarden…) et saisissez le code
 affiché. Dix codes de secours vous sont alors donnés, une seule fois : chacun remplace un code de l'application, une fois.
 L'heure du serveur doit être juste.
 
-Un compte de l'annuaire change de téléphone dans « Réglages ». S'il a aussi perdu ses codes de secours, un administrateur
+Pour changer de téléphone, ouvrez « Réglages », onglet « Sécurité » : « Changer de téléphone » pour un compte de l'annuaire,
+« Désactiver » pour le compte local, qui en active alors une nouvelle aussitôt. Si un compte de l'annuaire a aussi perdu ses codes de secours, un administrateur
 réinitialise sa double authentification dans « Comptes de l'annuaire ». Tant qu'un compte n'a pas activé la sienne, celui
 qui connaît son mot de passe peut le faire à sa place : l'activation est notée dans le journal.
 
@@ -567,7 +577,8 @@ secondes. Les données et les certificats sont conservés, et vos sites continue
 - Seule la double authentification est perdue : retirez la ligne `reset-password` et celle qui contient `cat`.
 - L'interface ne répond plus après une ancienne commande : `cd /opt/certmanager && docker compose up -d --wait`.
 
-Connectez-vous ensuite avec `admin`, changez ce mot de passe et réactivez la double authentification dans « Réglages ».
+Connectez-vous ensuite avec `admin`, activez de nouveau la double authentification quand la page le demande, puis changez ce
+mot de passe dans « Réglages », onglet « Sécurité ».
 Pour un compte de l'annuaire, le mot de passe se change dans l'annuaire.
 
 ## API en lecture pour vos applications et votre supervision
@@ -575,7 +586,7 @@ Pour un compte de l'annuaire, le mot de passe se change dans l'annuaire.
 Une application interne ou un outil de supervision (Zabbix, Centreon, PRTG…) peut lire l'état de Certmanager en JSON. Rien
 ne peut être modifié par cette API. Elle est fermée tant qu'aucune clé n'existe.
 
-1. Dans « Réglages », « API pour vos applications et votre supervision », cliquez sur « Créer une clé pour une application ».
+1. Dans « Réglages », onglet « Sécurité », « API pour vos applications et votre supervision », cliquez sur « Créer une clé pour une application ».
    Votre mot de passe est redemandé, et la clé ne s'affiche qu'une fois.
 2. Envoyez-la dans l'en-tête `Authorization` de chaque demande :
 
@@ -687,7 +698,7 @@ Une IA qui prend en charge [MCP](https://modelcontextprotocol.io), comme Claude 
 « Quels certificats expirent ce mois-ci ? » ou « Pourquoi l'installation sur SRV-WEB a-t-elle échoué ? ». Cet accès est
 fermé tant qu'aucune clé API n'existe.
 
-1. Dans « Réglages », « Accès pour une IA (MCP) », cliquez sur « Créer une clé API ». Choisissez ses droits et sa durée
+1. Dans « Réglages », onglet « Sécurité », « Accès pour une IA (MCP) », cliquez sur « Créer une clé API ». Choisissez ses droits et sa durée
    (30 jours, 90 jours, 1 an, ou sans expiration : elle reste alors valable jusqu'à sa suppression). Votre mot de passe est redemandé. La clé ne s'affiche qu'une fois.
 2. Sur l'ordinateur où se trouve l'IA, lancez la commande affichée. Pour Claude Code :
 
@@ -727,7 +738,7 @@ Ouvrez le certificat, puis « Exporter » : PFX, ZIP (certificat, chaîne et cl�
 certificat sans clé. Votre mot de passe est redemandé dès que la clé privée est incluse, et l'export est noté dans le
 journal avec le nom du compte. Hors PFX, la clé n'est pas chiffrée dans le fichier : effacez-le après usage.
 
-Un mot de passe PFX par défaut se définit dans « Réglages », ou en cochant la case à l'export. Chaque export PFX propose
+Un mot de passe PFX par défaut se définit dans « Réglages », onglet « Certificats », ou en cochant la case à l'export. Chaque export PFX propose
 ensuite ce mot de passe ou un autre. Il est chiffré et n'est plus affiché. Il ne change ni les fichiers déjà exportés,
 ni les fichiers PKCS#12 écrits par les agents (`p12_password`).
 
@@ -746,7 +757,7 @@ puis installé par les agents. Seul un administrateur peut le faire, avec son mo
 
 ## Corbeille des certificats
 
-Un certificat supprimé va dans « Réglages », puis « Corbeille des certificats », avec sa clé privée. Tant qu'il y est, il
+Un certificat supprimé va dans « Réglages », onglet « Certificats », puis « Corbeille des certificats », avec sa clé privée. Tant qu'il y est, il
 n'est plus renouvelé et n'envoie plus d'alerte d'expiration. Vous pouvez le restaurer, le supprimer définitivement ou
 vider toute la corbeille : rien ne s'efface tout seul. Un certificat encore installé sur un serveur ne peut pas être
 supprimé : retirez d'abord ses déploiements. Une source ne peut pas être supprimée tant qu'un certificat de la corbeille
@@ -758,14 +769,14 @@ version antérieure à la 1.11 vide la corbeille.
 ## Langue de l'interface
 
 Français, anglais, espagnol, italien, portugais ou allemand. L'interface suit la langue du navigateur ; changez-la sur la
-page de connexion ou dans « Réglages », puis « Apparence ». Le choix est gardé dans le navigateur.
+page de connexion ou dans « Réglages », onglet « Général », puis « Apparence ». Le choix est gardé dans le navigateur.
 
 Le journal et les erreurs du serveur sont traduits à l'affichage. Restent en français : le contenu des alertes (e-mail et webhook),
 `audit.log`, la ligne de commande et cette documentation.
 
 ## Thème clair ou sombre
 
-Le bouton « Changer de thème » du menu passe de l'un à l'autre. Dans « Réglages », puis « Apparence », vous pouvez aussi
+Le bouton « Changer de thème » du menu passe de l'un à l'autre. Dans « Réglages », onglet « Général », puis « Apparence », vous pouvez aussi
 suivre l'appareil (par défaut). Le choix est gardé dans le navigateur : chaque personne a le sien, et il s'applique aussi
 à la page de connexion.
 
@@ -783,7 +794,7 @@ Si vous avez installé Certmanager avec la commande unique, c'est déjà fait. S
 déjà en service : elle ne fait alors rien d'autre. Vous pouvez aussi suivre les étapes ci-dessous.
 
 Il faut Certmanager 1.22.0 ou plus récent et, une seule fois, installer `certupdater`, un petit programme placé à côté. Il faut
-systemd sur la machine. « Réglages », partie « Mise à jour de Certmanager », affiche la commande à lancer sur la
+systemd sur la machine. « Réglages », onglet « Sauvegarde et mises à jour », affiche la commande à lancer sur la
 machine qui héberge Docker, en root : elle prend `certupdater` dans l'image, puis l'installe. `compose.yaml` doit utiliser l'image
 `ghcr.io/alexisltrn12/certmanager:latest`, et n'est jamais modifié.
 
@@ -950,7 +961,7 @@ s'en servir. Elle se remplace sans relier les machines à nouveau (serveur et ag
   l'ancienne protège encore. Il change quand tous la connaissent, ou au bout de 30 jours. La nouvelle dure autant que l'ancienne.
 - **Machines éteintes, agents anciens** : après le changement, le serveur présente aussi la nouvelle autorité signée par
   l'ancienne. Ces machines restent donc reliées jusqu'à la fin de l'ancienne. Mettez-les à jour d'ici là : leur liste est
-  dans « Réglages », partie « Autorité interne des agents », et une alerte part 60 jours avant.
+  dans « Réglages », onglet « Certificats », partie « Autorité interne des agents », et une alerte part 60 jours avant.
 - **Après la fin de l'ancienne** : « Relier à nouveau » donne une commande à lancer sur la machine. Son nom, ses sites et ses
   réglages sont gardés.
 - **À la main** : « Remplacer maintenant », puis « Remplacement normal ». Vous pouvez y choisir une autre durée.
@@ -1014,7 +1025,7 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
   Revenez à l'instantané ou à la sauvegarde d'avant la mise à jour.
 - Le serveur détient toutes vos clés : limitez l'accès au port 8443 à votre réseau interne. Pour les machines extérieures,
   ouvrez le [port réservé aux agents](#relier-une-machine-hors-de-votre-réseau).
-- Une personne qui n'utilise plus l'interface est déconnectée après 30 minutes. La durée se change dans « Réglages »,
+- Une personne qui n'utilise plus l'interface est déconnectée après 30 minutes. La durée se change dans « Réglages », onglet « Général »,
   « Déconnexion automatique », et vaut pour tous les comptes. Dans tous les cas, une session dure 8 heures au plus.
 - Les connexions sont limitées à 5 essais ratés par quart d'heure et par adresse (par réseau /64 en IPv6), et à 5 par
   compte d'annuaire. Un code d'enrôlement sert une fois.

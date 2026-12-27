@@ -44,6 +44,8 @@ func TestFirstLogin(t *testing.T) {
 	if code, out := c.call("POST", "/api/password", map[string]any{"next": testPw}); code != 200 {
 		t.Fatal(out)
 	}
+	// Après le mot de passe vient l'activation de la double authentification ; on la considère faite ici.
+	s.passEnroll()
 	if code, out := c.call("GET", "/api/state", nil); code != 200 || out["agentFiles"] == nil {
 		t.Error("accès refusé après le changement")
 	}

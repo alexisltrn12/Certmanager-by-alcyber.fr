@@ -170,6 +170,7 @@ func TestTrial(t *testing.T) {
 	if code, out := cl.call("POST", "/api/login", map[string]any{"password": testPw}); code != 200 {
 		t.Fatal(out)
 	}
+	s.passEnroll()
 	if cl.cookie.Name == "__Host-cm" {
 		t.Error("l'essai fermerait la session du vrai serveur")
 	}

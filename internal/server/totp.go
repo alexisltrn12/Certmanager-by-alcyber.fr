@@ -300,9 +300,9 @@ func (s *Server) totpDisable(_ http.ResponseWriter, r *http.Request) (any, error
 	}); err != nil {
 		return nil, err
 	}
-	if !me.local() {
-		s.keepOnly(r, true)
-	}
+	// La double authentification est obligatoire : après l'avoir retirée, la session doit en activer
+	// une nouvelle tout de suite (c'est ainsi qu'on change de téléphone), pour l'annuaire comme pour le compte local.
+	s.keepOnly(r, true)
 	s.eventBy(r, "warn", "Double authentification désactivée pour %s depuis %s", s.who(r), clientIP(r))
 	return nil, nil
 }

@@ -218,6 +218,7 @@ func TestBackupRestore(t *testing.T) {
 	if code, out := c2.call("POST", "/api/login", map[string]any{"password": testPw}); code != 200 {
 		t.Fatal(out)
 	}
+	s2.passEnroll()
 	db := s2.store.View()
 	if len(db.Certificates) != 1 || len(db.badKeys(s2.store)) != 0 || db.Agents["a1"].SecretHash != hashToken(secret) || db.Backup == nil {
 		t.Error("données incomplètes")

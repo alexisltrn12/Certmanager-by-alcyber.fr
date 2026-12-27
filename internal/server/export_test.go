@@ -39,7 +39,21 @@ func newTest(t *testing.T) (*Server, *testClient) {
 	if code, out := c.call("POST", "/api/login", map[string]any{"password": testPw}); code != 200 {
 		t.Fatal(out)
 	}
+	// La double authentification est désormais exigée de tous, administrateur local compris. Pour les
+	// tests qui ne la visent pas, on considère la session déjà passée par l'activation.
+	s.passEnroll()
 	return s, c
+}
+
+// passEnroll marque toutes les sessions ouvertes comme ayant déjà activé la double authentification.
+func (s *Server) passEnroll() {
+	s.auth.mu.Lock()
+	defer s.auth.mu.Unlock()
+	for k, x := range s.auth.sessions {
+		x.enroll = false
+		x.exp = x.seen.Add(sessionTTL)
+		s.auth.sessions[k] = x
+	}
 }
 
 func (c *testClient) call(method, path string, in any) (int, map[string]any) {

@@ -35,6 +35,7 @@ func TestIdle(t *testing.T) {
 		if code, out := c.call("POST", "/api/login", map[string]any{"password": testPw}); code != 200 {
 			t.Fatal(out)
 		}
+		s.passEnroll()
 	}
 	// L'actualisation automatique de la page ne prolonge rien.
 	quiet(s, 20*time.Minute)

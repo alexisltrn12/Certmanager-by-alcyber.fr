@@ -372,6 +372,7 @@ func TestServerCAYearsAtFirstLogin(t *testing.T) {
 	if code, out := c.call("POST", "/api/password", map[string]any{"next": testPw, "caYears": 50}); code != 200 {
 		t.Fatal(out)
 	}
+	s.passEnroll() // la double authentification activée, la session a tous ses droits
 	ca := s.tls.authority().cert
 	lasts(t, ca, 50)
 	if due := caDue(ca); !due.Equal(ca.NotAfter.Add(-365 * 24 * time.Hour)) {

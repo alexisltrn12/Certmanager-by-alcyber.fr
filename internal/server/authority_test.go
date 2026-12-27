@@ -96,6 +96,7 @@ func TestAuthority(t *testing.T) {
 	defer s.Close()
 	c.h = s.routes()
 	c.call("POST", "/api/login", map[string]any{"password": testPw})
+	s.passEnroll()
 	old := leaf()
 	if err := s.issue(context.Background(), s.store.View().Certificates[id]); err != nil {
 		t.Fatal(err)
@@ -190,6 +191,7 @@ func TestAuthorityFromFile(t *testing.T) {
 	defer s.Close()
 	c := &testClient{t: t, h: http.Handler(s.routes())}
 	c.call("POST", "/api/login", map[string]any{"password": testPw})
+	s.passEnroll()
 	_, out := c.call("GET", "/api/state", nil)
 	i := out["issuers"].([]any)[0].(map[string]any)
 	if i["editable"] != nil || onePEM(i["ca"].(map[string]any)["pem"].(string)) == nil {

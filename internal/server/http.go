@@ -491,7 +491,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	x := session{role: roleAdmin}
+	x := session{role: roleAdmin, login: adminLogin}
 	var err error
 	// Un identifiant vide désigne aussi le compte local, comme avant la 1.12.
 	if login := strings.TrimSpace(in.Login); login != "" && !strings.EqualFold(login, adminLogin) {
@@ -521,7 +521,9 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 			return nil, err
 		}
 	} else {
-		x.enroll = !x.local()
+		// La double authentification est exigée de tous les comptes, y compris l'administrateur local :
+		// sans code encore enregistré, la session doit d'abord l'activer.
+		x.enroll = true
 	}
 	x.seen = time.Now()
 	x.exp = x.seen.Add(sessionTTL)
@@ -565,7 +567,9 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) (any, er
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	if x, _ := s.session(r); x.role < roleAdmin || x.enroll {
+	// À la première connexion, le mot de passe se change avant d'activer la double authentification,
+	// donc l'enrôlement en attente ne bloque pas ce changement-là.
+	if x, _ := s.session(r); x.role < roleAdmin || (x.enroll && !s.mustChange(r)) {
 		return nil, errRole
 	}
 	if len([]rune(in.Next)) < 12 {

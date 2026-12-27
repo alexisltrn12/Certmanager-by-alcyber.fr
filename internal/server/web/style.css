@@ -279,6 +279,7 @@ pre { margin: 0; padding: 1rem; border-radius: 12px; background: var(--well); bo
 .gate .brand { font-size: 1.85rem; margin-bottom: .75rem; }
 .gate .logo { height: 2.9rem; }
 .gate select.lang { width: auto; }
+.gate > a { color: var(--action); }
 
 #toast { position: fixed; z-index: 5; right: 1.5rem; bottom: 1.5rem; background: var(--ink); color: var(--ground); padding: .85rem 1.25rem; border-radius: 12px; box-shadow: var(--float); max-width: min(26rem, calc(100vw - 2rem)); }
 #toast:empty { display: none; }
@@ -306,9 +307,9 @@ pre { margin: 0; padding: 1rem; border-radius: 12px; background: var(--well); bo
   /* Pages en bas, sous le pouce ; logo, thème et déconnexion en haut. */
   .side { inset: auto 0 0 0; width: auto; padding: .4rem .5rem calc(.4rem + env(safe-area-inset-bottom)); overflow: visible; }
   .account { position: fixed; inset: 0 0 auto 0; margin: 0; height: 3.5rem; padding: 0 .75rem; border: 0; display: flex; align-items: center; justify-content: flex-end; background: var(--side); }
-  .account p, .account button span { display: none; }
+  .account p, .account button span, .side .account a.item span { display: none; }
   .side .unknown { display: none; }
-  .side .account button { justify-content: center; width: 2.75rem; padding: 0; }
+  .side .account button, .side .account a.item { justify-content: center; width: 2.75rem; min-height: 2.75rem; padding: 0; }
   .side .brand { position: fixed; z-index: 1; top: .5rem; left: .65rem; }
   nav { display: flex; justify-content: space-around; }
   .side a.item { position: relative; justify-content: center; gap: .5rem; padding: .5rem .6rem; min-width: 2.75rem; min-height: 3rem; }

@@ -42,6 +42,7 @@ const ICONS = {
   file: "M6 3h8l5 5v13H6zM14 3v5h5M9.5 14h5M9.5 17h5",
   phone: "M7 2.5h10v19H7zM11 18.5h2",
   key: "M8 11.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 0 0 0-9M11.3 12.7L20 4M16 8l3 3",
+  book: "M12 6.5C10 5 7.5 4.5 3.5 4.5v14c4 0 6.5.5 8.5 2c2-1.5 4.5-2 8.5-2v-14c-4 0-6.5.5-8.5 2zM12 6.5v14",
   look: "M12 3a9 9 0 1 0 0 18c2 0 2-1.5 1.5-2.5c-.6-1.5.3-2.5 2-2.5H18a3 3 0 0 0 3-3c0-5.5-4-10-9-10M7.5 12h.1M9.5 7.8h.1M14.5 7.8h.1",
   sun: "M12 8a4 4 0 1 0 0 8a4 4 0 0 0 0-8M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
   moon: "M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z",
@@ -1947,6 +1948,7 @@ function updateResult() {
 }
 
 // ---- Cadre ----
+const DOCS = "https://certmanager.fr/documentation/";
 const pages = { certificats: [T`Certificats`, pageCerts], serveurs: [T`Serveurs`, pageAgents], discovery: ["SSL Discovery", pageDiscovery], deploiements: [T`Déploiements`, pageDeploy], journal: [T`Journal`, pageLog], reglages: [T`Réglages`, pageSettings] };
 const pageIcons = { certificats: "cert", serveurs: "server", discovery: "radar", deploiements: "deploy", journal: "log", reglages: "settings" };
 let shown = "";
@@ -1961,6 +1963,7 @@ function render() {
     h("div", { class: "account" },
       h("p", null, h("b", null, S.login || T`Administrateur local`), S.login && [ROLES[S.role], h("br")], `Certmanager ${S.agentFiles.version}`),
       serverUpdateButton(),
+      h("a", { class: "item", id: "docs", href: DOCS, target: "_blank", rel: "noreferrer", title: T`Documentation`, "aria-label": T`Documentation` }, icon("book"), h("span", null, T`Documentation`)),
       h("button", { id: "theme", title: T`Changer de thème`, "aria-label": T`Changer de thème`, onclick: () => {
         theme.set(document.documentElement.dataset.theme === "dark" ? "light" : "dark"); render();
       } }, icon("moon", "to-dark"), icon("sun", "to-light"), h("span", null, T`Changer de thème`)),
@@ -2016,7 +2019,8 @@ async function renderLogin(note) {
     if (r.totp) renderCode(body); else await refresh();
   }), h("select", { class: "lang", "aria-label": T`Langue`, onchange: (e) => {
     if (!setLang(e.target.value)) toast(T`Ce navigateur ne garde pas les réglages : la langue ne peut pas être changée`);
-  } }, Object.entries(LANGS).map(([v, t]) => h("option", { value: v, lang: v, selected: v === LANG }, t))));
+  } }, Object.entries(LANGS).map(([v, t]) => h("option", { value: v, lang: v, selected: v === LANG }, t))),
+  h("a", { href: DOCS, target: "_blank", rel: "noreferrer" }, T`Documentation`));
   $app.querySelector("input").focus();
 }
 // Première connexion : le mot de passe de départ doit être remplacé avant d'aller plus loin.

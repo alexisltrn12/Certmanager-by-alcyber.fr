@@ -944,7 +944,8 @@ loadCatalog({
   "heure": "Stunde",
   "heures": "Stunden",
   "{0} minutes": "{0} Minuten",
-  "À vérifier": "Zu prüfen"
+  "À vérifier": "Zu prüfen",
+  "Documentation": "Dokumentation (auf Französisch)"
  },
  "server": {
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "die Laufzeit der Zertifizierungsstelle muss zwischen 1 und 100 Jahren liegen",

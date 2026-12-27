@@ -944,7 +944,8 @@ loadCatalog({
   "heure": "hora",
   "heures": "horas",
   "{0} minutes": "{0} minutos",
-  "À vérifier": "Por comprobar"
+  "À vérifier": "Por comprobar",
+  "Documentation": "Documentación (en francés)"
  },
  "server": {
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "la duración de la autoridad debe estar entre 1 y 100 años",

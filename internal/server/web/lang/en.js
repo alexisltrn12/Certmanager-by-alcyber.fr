@@ -944,7 +944,8 @@ loadCatalog({
   "heure": "hour",
   "heures": "hours",
   "{0} minutes": "{0} minutes",
-  "À vérifier": "To check"
+  "À vérifier": "To check",
+  "Documentation": "Documentation (in French)"
  },
  "server": {
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "the lifetime of the authority must be between 1 and 100 years",

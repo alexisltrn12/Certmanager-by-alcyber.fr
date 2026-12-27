@@ -948,6 +948,7 @@ loadCatalog({
   "Documentation": "Dokumentation (auf Französisch)"
  },
  "server": {
+  "seul un administrateur peut indiquer un chemin de fichier : un opérateur installe par un site géré": "nur ein Administrator kann einen Dateipfad angeben: ein Operator installiert über eine verwaltete Website",
   "le contrôle est limité à la machine elle-même (127.0.0.1, ::1 ou localhost) : {0} n'est pas une adresse locale": "die Prüfung ist auf den eigenen Rechner beschränkt (127.0.0.1, ::1 oder localhost): {0} ist keine lokale Adresse",
   "{0} existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser": "{0} existiert bereits und ist weder ein Zertifikat noch ein Schlüssel: der Agent überschreibt sie nicht",
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "die Laufzeit der Zertifizierungsstelle muss zwischen 1 und 100 Jahren liegen",

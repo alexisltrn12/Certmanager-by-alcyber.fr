@@ -1095,6 +1095,15 @@ func (s *Server) deployCreate(_ http.ResponseWriter, r *http.Request) (any, erro
 	if x, _ := s.session(r); x.role < roleAdmin && (params["owner"] != "" || params["group"] != "") {
 		return nil, httpError{403, "seul un administrateur peut choisir le propriétaire ou le groupe des fichiers"}
 	}
+	// Choisir librement où l'agent écrit est réservé aux administrateurs : un opérateur passe par un site géré
+	// ou le magasin Windows, où l'agent décide lui-même des chemins.
+	if x, _ := s.session(r); x.role < roleAdmin {
+		for _, k := range []string{"cert_path", "key_path", "chain_path", "combined_path", "p12_path"} {
+			if params[k] != "" {
+				return nil, httpError{403, "seul un administrateur peut indiquer un chemin de fichier : un opérateur installe par un site géré"}
+			}
+		}
+	}
 	has := func(ks ...string) bool {
 		return slices.ContainsFunc(ks, func(k string) bool { return params[k] != "" })
 	}

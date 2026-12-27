@@ -845,9 +845,7 @@ loadCatalog({
   "Le port 8444 ne s'est pas ouvert. La raison est dans « Journal ».": "La porta 8444 non si è aperta. Il motivo è in «Registro».",
   "Adresse donnée à ces machines : {0}": "Indirizzo dato a queste macchine: {0}",
   "Ce qu'il faut régler chez vous": "Cosa configurare da parte Sua",
-  "1. Dans compose.yaml, ajoutez cette ligne sous « ports ».": "1. In compose.yaml, aggiunga questa riga sotto «ports».",
   "2. Dans votre DNS public, faites mener {0} à votre adresse IP publique. Avec Cloudflare, laissez le nuage gris (« DNS only »).": "2. Nel Suo DNS pubblico, faccia puntare {0} al Suo indirizzo IP pubblico. Con Cloudflare, lasci la nuvola grigia («DNS only»).",
-  "3. Sur votre box ou votre pare-feu, redirigez le port {0} vers ce serveur, port 8444. Ne redirigez jamais le port 8443 : il affiche la page de connexion.": "3. Sul Suo router o firewall, inoltri la porta {0} a questo server, porta 8444. Non inoltri mai la porta 8443: mostra la pagina di accesso.",
   "4. Vérifiez depuis un téléphone, sans Wi-Fi ni VPN : après l'alerte du navigateur, l'adresse doit seulement répondre « 404 page not found ».": "4. Verifichi da un telefono, senza Wi-Fi né VPN: dopo l'avviso del browser, l'indirizzo deve rispondere soltanto «404 page not found».",
   "5. Dans « Serveurs », cliquez sur « Ajouter un serveur », puis choisissez « Hors de votre réseau ».": "5. In «Server», faccia clic su «Aggiungi un server», poi scelga «Fuori dalla Sua rete».",
   "Faire passer une machine déjà reliée par cette adresse": "Spostare su questo indirizzo una macchina già collegata",
@@ -924,7 +922,29 @@ loadCatalog({
   "compose.yaml n'est pas sauvegardé : gardez-en une copie. Si le bouton de mise à jour est activé, il s'ajoutera de lui-même en quelques minutes.": "compose.yaml non è incluso nel backup: conservane una copia. Se il pulsante di aggiornamento è attivo, verrà aggiunto da solo entro pochi minuti.",
   "Restaurer, ou essayer une sauvegarde pour de vrai": "Ripristinare, o provare davvero un backup",
   "Pour un essai, sur n'importe quelle machine Linux avec Docker, en root. La copie démarre à part, sans réseau, et tout est effacé à la fin :": "Per una prova, su qualsiasi macchina Linux con Docker, come root. La copia si avvia a parte, senza rete, e alla fine tutto viene cancellato:",
-  "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Per sostituire un server perso, sulla nuova macchina:"
+  "Pour remplacer un serveur perdu, sur la nouvelle machine :": "Per sostituire un server perso, sulla nuova macchina:",
+  "1. C'est fait : le port est ouvert sur cette machine.": "1. Fatto: la porta è aperta su questa macchina.",
+  "1. Dans compose.yaml, ajoutez cette ligne sous « ports ». Si elle y est déjà avec un # devant, retirez le #.": "1. In compose.yaml, aggiunga questa riga sotto «ports». Se c'è già con un # davanti, tolga il #.",
+  "1. Rien à changer dans compose.yaml : Certmanager utilise directement le réseau de cette machine.": "1. Niente da cambiare in compose.yaml: Certmanager usa direttamente la rete di questa macchina.",
+  "3. Sur votre box ou votre pare-feu, redirigez le port {0} vers ce serveur, port {1}. Ne redirigez jamais le port 8443 : il affiche la page de connexion.": "3. Sul Suo router o firewall, inoltri la porta {0} a questo server, porta {1}. Non inoltri mai la porta 8443: mostra la pagina di accesso.",
+  "Certmanager n'a pas pu vérifier si le port est ouvert sur cette machine. Suivez les étapes ci-dessous. Cet avertissement disparaît dès qu'une machine se connecte par ce port.": "Certmanager non ha potuto verificare se la porta è aperta su questa macchina. Segua i passaggi qui sotto. Questo avviso scompare appena una macchina si collega da questa porta.",
+  "Dans tous les cas, il faut se reconnecter 8 heures après la connexion.": "In ogni caso, bisogna accedere di nuovo 8 ore dopo l'accesso.",
+  "Durée sans activité": "Tempo senza attività",
+  "Déconnexion automatique": "Disconnessione automatica",
+  "Pas de limite": "Nessun limite",
+  "Le port est encore fermé sur cette machine.": "La porta è ancora chiusa su questa macchina.",
+  "Le premier nombre est le port ouvert sur cette machine. Le second reste toujours 8444. Si compose.yaml contient « network_mode: host », n'ajoutez rien.": "Il primo numero è la porta aperta su questa macchina. Il secondo resta sempre 8444. Se compose.yaml contiene «network_mode: host», non aggiunga nulla.",
+  "Reste à ouvrir": "Ancora da aprire",
+  "Réglage enregistré": "Impostazione salvata",
+  "Sans souris ni clavier dans Certmanager. Ce choix vaut pour tous les comptes. Vos agents et vos clés API ne sont pas concernés.": "Senza mouse né tastiera in Certmanager. Questa scelta vale per tutti gli account. I Suoi agenti e le Sue chiavi API non sono interessati.",
+  "Tant que compose.yaml n'est pas modifié, aucune machine extérieure ne peut se connecter. Suivez l'étape 1 ci-dessous.": "Finché compose.yaml non viene modificato, nessuna macchina esterna può collegarsi. Segua il passaggio 1 qui sotto.",
+  "Une page laissée ouverte reste connectée jusqu'à 8 heures.": "Una pagina lasciata aperta resta connessa fino a 8 ore.",
+  "Une personne qui n'utilise plus Certmanager est déconnectée après {0}.": "Chi non usa più Certmanager viene disconnesso dopo {0}.",
+  "Vous avez été déconnecté après {0} minutes sans activité.": "È stato disconnesso dopo {0} minuti senza attività.",
+  "heure": "ora",
+  "heures": "ore",
+  "{0} minutes": "{0} minuti",
+  "À vérifier": "Da verificare"
  },
  "server": {
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "la durata dell'autorità deve essere compresa tra 1 e 100 anni",
@@ -1448,6 +1468,10 @@ loadCatalog({
   "version inattendue : {0}": "versione inattesa: {0}",
   "l'ancienne version et ses données sont de nouveau en service : {0}": "la versione precedente e i suoi dati sono di nuovo in servizio: {0}",
   "la version {0} n'est pas encore prête : réessayez dans quelques minutes": "la versione {0} non è ancora pronta: riprovate tra qualche minuto",
-  "ce serveur est un essai de restauration : on peut seulement le consulter": "questo server è una prova di ripristino: si può solo consultare"
+  "ce serveur est un essai de restauration : on peut seulement le consulter": "questo server è una prova di ripristino: si può solo consultare",
+  "Déconnexion après {0} minutes sans activité, réglée par {1}": "Disconnessione dopo {0} minuti senza attività, impostata da {1}",
+  "Déconnexion en cas d'inactivité désactivée par {0}": "Disconnessione per inattività disattivata da {0}",
+  "Le port des agents est toujours fermé sur la machine de Certmanager. Dans compose.yaml, sous « ports », il manque la ligne {0}": "La porta degli agenti è ancora chiusa sulla macchina di Certmanager. In compose.yaml, sotto «ports», manca la riga {0}",
+  "la durée sans activité doit être comprise entre {0} et {1} minutes": "il tempo senza attività deve essere compreso tra {0} e {1} minuti"
  }
 });

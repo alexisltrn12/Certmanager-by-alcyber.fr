@@ -125,11 +125,17 @@ besoin d'une adresse IP fixe.
 
 1. Dans « Réglages », « Machines extérieures », indiquez le nom public du serveur, comme `agents.exemple.fr`, et le port ouvert
    sur votre pare-feu (8444 en général).
-2. Dans `compose.yaml`, retirez le `#` devant `"8444:8444"`, ou ajoutez cette ligne sous `ports`, puis lancez `docker compose up -d --wait`.
+2. Dans `compose.yaml`, sous `ports`, retirez le `#` devant `"8444:8444"` ou ajoutez la ligne affichée dans l'interface, puis
+   lancez `docker compose up -d --wait`. Le premier nombre est le port ouvert sur la machine, le second reste 8444 : pour le port
+   8445, écrivez `"8445:8444"`. Avec `network_mode: host`, il n'y a rien à ajouter.
 3. Dans votre DNS public, faites mener ce nom à votre adresse IP publique. Avec Cloudflare, laissez le nuage **gris** (« DNS only »).
-4. Sur votre box ou votre pare-feu, redirigez ce port vers le serveur, port 8444. **Jamais vers le 8443.**
+4. Sur votre box ou votre pare-feu, redirigez ce port vers le serveur, sur le port ouvert à l'étape 2. **Jamais vers le 8443.**
 5. Vérifiez depuis un téléphone, sans Wi-Fi ni VPN : `https://agents.exemple.fr:8444` doit seulement répondre `404 page not found`.
 6. Dans « Serveurs », « Ajouter un serveur », choisissez « Hors de votre réseau » et collez la commande sur la machine.
+
+Depuis la 1.39, « Réglages » indique si ce port est vraiment ouvert sur la machine. S'il y reste fermé un quart d'heure, une ligne
+du journal et une notification donnent la ligne à ajouter. Pour le savoir, le serveur s'appelle lui-même par ses noms
+(`CERTMANAGER_HOSTNAMES`), à leur adresse privée seulement ; si un pare-feu l'en empêche, il affiche « À vérifier ».
 
 Ce qu'un inconnu trouve sur ce port :
 
@@ -1008,6 +1014,8 @@ Une action reçoit `CERT_NAME`, `CERT_DOMAINS`, `CERT_FINGERPRINT` et `CERT_THUM
   Revenez à l'instantané ou à la sauvegarde d'avant la mise à jour.
 - Le serveur détient toutes vos clés : limitez l'accès au port 8443 à votre réseau interne. Pour les machines extérieures,
   ouvrez le [port réservé aux agents](#relier-une-machine-hors-de-votre-réseau).
+- Une personne qui n'utilise plus l'interface est déconnectée après 30 minutes. La durée se change dans « Réglages »,
+  « Déconnexion automatique », et vaut pour tous les comptes. Dans tous les cas, une session dure 8 heures au plus.
 - Les connexions sont limitées à 5 essais ratés par quart d'heure et par adresse (par réseau /64 en IPv6), et à 5 par
   compte d'annuaire. Un code d'enrôlement sert une fois.
 - Derrière un proxy, suivez la partie suivante : sinon, tous les visiteurs partagent la même limite.
@@ -1087,6 +1095,7 @@ port 8443 aux machines qui n'en ont pas besoin, sinon elles contournent le filtr
 | Remplacement de l'autorité interne | environnement de test seulement (Linux, agents 1.20 et 1.21, vol compris) ; pas encore testé sous Windows |
 | Blocage d'une machine clonée | environnement de test seulement (Linux, deux machines avec le même agent, instantané restauré) ; pas encore testé avec un vrai clone Proxmox ni sous Windows |
 | Port réservé aux agents (8444) | environnement de test seulement (Docker, agents 1.25 et 1.26 sous Linux, un pare-feu simulé) ; pas encore testé à travers une vraie box ni sous Windows |
+| Contrôle du port réservé aux agents, déconnexion automatique | environnement de test seulement (Docker, Chrome) |
 | Export PFX | relu avec OpenSSL et Java, pas encore importé sous Windows |
 
 Vos retours sur ces points sont les bienvenus dans les [Issues](../../issues).

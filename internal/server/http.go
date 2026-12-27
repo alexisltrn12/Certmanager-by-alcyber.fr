@@ -88,6 +88,7 @@ func (s *Server) api() []action {
 		{"GET /api/state", roleNone, s.state},
 		{"POST /api/totp/setup", roleNone, s.totpSetup},
 		{"POST /api/totp/enable", roleNone, s.totpEnable},
+		{"POST /api/activity", roleNone, s.activity},
 
 		// Chacun gère la double authentification de son propre compte.
 		{"POST /api/totp/recovery", roleReader, s.totpRecovery},
@@ -109,6 +110,7 @@ func (s *Server) api() []action {
 		{"POST /api/certs/{id}/revoke", roleAdmin, s.certRevoke},
 		{"POST /api/web", roleAdmin, s.webSave},
 		{"DELETE /api/web", roleAdmin, s.webDelete},
+		{"POST /api/idle", roleAdmin, s.idleSave},
 		{"POST /api/outside", roleAdmin, s.outsideSave},
 		{"DELETE /api/outside", roleAdmin, s.outsideDelete},
 		{"POST /api/trash/{id}/restore", roleAdmin, s.trashRestore},
@@ -213,7 +215,8 @@ func (s *Server) agentRoutes(mux *http.ServeMux) {
 // session.account et login sont vides pour le compte administrateur local.
 type session struct {
 	exp     time.Time
-	account string // identifiant stable du compte dans l'annuaire
+	seen    time.Time // dernière activité, voir idle.go
+	account string    // identifiant stable du compte dans l'annuaire
 	login   string
 	role    role
 	enroll  bool // la double authentification exigée reste à activer : rien d'autre n'est permis
@@ -339,6 +342,7 @@ func (s *Server) allow(min role, h handler) handler {
 		if !ok {
 			return nil, httpError{401, "connectez-vous"}
 		}
+		s.touch(r)
 		if min > roleNone {
 			if s.mustChange(r) {
 				return nil, httpError{403, "changez d'abord le mot de passe de départ"}
@@ -368,10 +372,11 @@ func (s *Server) session(r *http.Request) (session, bool) {
 	if err != nil {
 		return session{}, false
 	}
+	idle := s.store.View().idleMinutes()
 	s.auth.mu.Lock()
 	defer s.auth.mu.Unlock()
 	x, ok := s.auth.sessions[hashToken(c.Value)]
-	return x, ok && time.Now().Before(x.exp)
+	return x, ok && x.open(time.Now(), idle)
 }
 
 // who nomme l'auteur d'une action dans le journal.
@@ -518,14 +523,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	} else {
 		x.enroll = !x.local()
 	}
-	x.exp = time.Now().Add(sessionTTL)
+	x.seen = time.Now()
+	x.exp = x.seen.Add(sessionTTL)
 	if x.enroll {
-		x.exp = time.Now().Add(setupTTL)
+		x.exp = x.seen.Add(setupTTL)
 	}
-	tok := newSecret()
+	tok, idle := newSecret(), s.store.View().idleMinutes()
 	s.auth.mu.Lock()
 	for k, o := range s.auth.sessions {
-		if time.Now().After(o.exp) {
+		if !o.open(x.seen, idle) {
 			delete(s.auth.sessions, k)
 		}
 	}
@@ -729,7 +735,7 @@ func (s *Server) state(_ http.ResponseWriter, r *http.Request) (any, error) {
 		ev = ev[:200]
 	}
 	out := map[string]any{"certs": certs, "agents": agents, "deployments": deps, "issuers": issuers, "events": ev,
-		"login": me.login, "role": me.role.key(), "totp": totpView(db, me.account), "agentFiles": s.agentFiles(), "now": time.Now().UTC(), "trial": s.cfg.Trial}
+		"login": me.login, "role": me.role.key(), "totp": totpView(db, me.account), "agentFiles": s.agentFiles(), "now": time.Now().UTC(), "trial": s.cfg.Trial, "idle": db.idleMinutes()}
 	if me.role >= roleAdmin { // les réglages ne sont pas envoyés aux autres
 		out["trash"], out["pfxDefault"] = db.trashView(), db.PFXPassEnc != ""
 		out["alerts"], out["webhook"], out["alertDays"] = s.alertsConfigured(), s.cfg.Alerts.WebhookURL != "", s.alertDays()

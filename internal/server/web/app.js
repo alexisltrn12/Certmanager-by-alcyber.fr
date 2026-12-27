@@ -78,12 +78,13 @@ function toast(msg) {
   toastTimer = setTimeout(() => (t.textContent = ""), 5000);
 }
 
-async function api(method, path, body) {
+// auto : demande faite par la page elle-même, qui ne prolonge pas la session.
+async function api(method, path, body, auto) {
   let r;
   try {
     r = await fetch(path, {
       method,
-      headers: { "Content-Type": "application/json", "X-Certmanager": "1" },
+      headers: { "Content-Type": "application/json", "X-Certmanager": "1", ...(auto && { "X-Certmanager-Auto": "1" }) },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -91,16 +92,17 @@ async function api(method, path, body) {
   }
   const j = await r.json().catch(() => ({}));
   if (r.status === 401 && path !== "/api/login") {
+    const note = idleOver() && T`Vous avez été déconnecté après ${S.idle} minutes sans activité.`;
     S = null;
-    renderLogin();
+    renderLogin(note);
   }
   if (!r.ok) throw new Error(capital(j.error ? fromServer(j.error) : T`Erreur ${r.status}`));
   return j;
 }
 const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 
-async function refresh() {
-  const x = await api("GET", statePath());
+async function refresh(auto) {
+  const x = await api("GET", statePath(), undefined, auto);
   if (x.mustChange) { S = null; renderFirst(x.chooseCa); return; }
   if (x.mustEnroll) { S = null; await renderEnroll(x.login); return; }
   S = x;
@@ -1325,7 +1327,7 @@ function backupSection() {
   ];
   const x = b.state || {}, has = (t) => t && new Date(t).getFullYear() > 2000;
   clearTimeout(backupTimer);
-  if (b.running) backupTimer = setTimeout(() => { if (S && !document.querySelector("dialog")) refresh().catch(() => {}); }, 2000);
+  if (b.running) backupTimer = setTimeout(() => { if (S && !document.querySelector("dialog")) refresh(true).catch(() => {}); }, 2000);
   const size = (n) => n < 1e6 ? T`${Math.ceil(n / 1e3)} Ko` : T`${(n / 1e6).toLocaleString(LOCALE, { maximumFractionDigits: 1 })} Mo`;
   return [
     h("p", null, T`Chaque jour à ${String(b.hour).padStart(2, "0")}:00 vers ${b.where}, avec ${b.keep} jours gardés.`),
@@ -1592,9 +1594,9 @@ function trashSection() {
   ];
 }
 
-// on : true ou false affiche l'état du réglage, null ne l'affiche pas.
+// on : true ou false affiche l'état du réglage, un texte le remplace, null n'affiche rien.
 const card = (name, title, cls, on, ...body) => h("section", { class: "sheet card " + cls },
-  h("div", { class: "who" }, tile(name), h("h2", null, title), on != null && h("span", { class: "pill " + (on ? "good" : "muted") }, on ? T`Activé` : T`Désactivé`)), body);
+  h("div", { class: "who" }, tile(name), h("h2", null, title), on != null && h("span", { class: "pill " + (on === true ? "good" : on ? "soon" : "muted") }, typeof on === "string" ? on : on ? T`Activé` : T`Désactivé`)), body);
 function pageSettings() {
   const appKeys = S.keys.filter(appKey), aiKeys = S.keys.filter((k) => !appKey(k));
   const pw = form([
@@ -1622,7 +1624,8 @@ function pageSettings() {
     h("div", { class: "head" }, h("h1", null, T`Réglages`)),
     h("div", { class: "settings" }, look,
       card("network", T`Adresse de l'interface`, "wide", !!S.web, webSection()),
-      card("server", T`Machines extérieures`, "wide", !!S.outside?.open, outsideSection()),
+      card("clock", T`Déconnexion automatique`, "wide", S.idle > 0, idleSection()),
+      card("server", T`Machines extérieures`, "wide", outsideOn(), outsideSection()),
       card("cert", T`Sources de certificats`, "wide", null,
         S.issuers.length ? h("ul", { class: "list" }, S.issuers.map((i) => h("li", null, i.letsEncrypt && leLogo(),
           h("div", { class: "grow" }, h("b", null, i.name), h("p", null, i.staging ? T`${typeName(i)}, mode essai` : typeName(i)),
@@ -1731,6 +1734,26 @@ function webSection() {
   ];
 }
 
+// ---- Déconnexion après une période sans activité ----
+const idleText = (n) => (n === 0 ? T`Pas de limite` : n % 60 ? T`${n} minutes` : plural(n / 60, T`heure`, T`heures`));
+function idleSection() {
+  return [
+    h("p", null, S.idle ? T`Une personne qui n'utilise plus Certmanager est déconnectée après ${idleText(S.idle)}.` : T`Une page laissée ouverte reste connectée jusqu'à 8 heures.`),
+    h("p", null, T`Dans tous les cas, il faut se reconnecter 8 heures après la connexion.`),
+    h("div", { class: "actions" }, h("button", { class: S.idle ? "btn" : "btn main", onclick: dlgIdle }, T`Modifier`)),
+  ];
+}
+function dlgIdle() {
+  const list = [...new Set([5, 15, 30, 60, 120, 240, S.idle || 30])].sort((a, b) => a - b);
+  const d = openDialog(T`Déconnexion automatique`, form([
+    select(T`Durée sans activité`, "minutes", [...list, 0].map((n) => [n, idleText(n)]), {}, T`Sans souris ni clavier dans Certmanager. Ce choix vaut pour tous les comptes. Vos agents et vos clés API ne sont pas concernés.`),
+  ], T`Enregistrer`, async (f) => {
+    await api("POST", "/api/idle", { minutes: Number(f.get("minutes")) });
+    await refresh(); d.close(); toast(T`Réglage enregistré`);
+  }));
+  d.querySelector("select").value = String(S.idle);
+}
+
 // ---- Port réservé aux agents, pour les machines extérieures ----
 function dlgOutside() {
   const o = S.outside, warn = warning();
@@ -1748,17 +1771,26 @@ function dlgOutside() {
     await refresh(); d.close(); toast(T`Port des agents réglé`);
   }));
 }
-function outsideSection() {
+const outsideOn = () => {
   const o = S.outside;
+  if (!o?.open) return false;
+  return o.status === "closed" ? T`Reste à ouvrir` : o.status === "unknown" ? T`À vérifier` : true;
+};
+function outsideSection() {
+  const o = S.outside, ready = o?.status === "open" || o?.status === "direct";
   return [
     h("p", null, T`Pour relier des machines situées hors de votre réseau : un port réservé aux agents, qui n'affiche aucune page. Votre page de connexion reste sur votre réseau.`),
     o && !o.open && h("p", { class: "notice error" }, T`Le port 8444 ne s'est pas ouvert. La raison est dans « Journal ».`),
+    o?.open && o.status === "closed" && h("p", { class: "notice error" }, h("b", null, T`Le port est encore fermé sur cette machine.`), " ", T`Tant que compose.yaml n'est pas modifié, aucune machine extérieure ne peut se connecter. Suivez l'étape 1 ci-dessous.`),
+    o?.open && o.status === "unknown" && h("p", { class: "notice" }, T`Certmanager n'a pas pu vérifier si le port est ouvert sur cette machine. Suivez les étapes ci-dessous. Cet avertissement disparaît dès qu'une machine se connecte par ce port.`),
     o && h("p", null, T`Adresse donnée à ces machines : ${o.url}`),
-    o && h("details", { open: !o.machines.length }, h("summary", null, T`Ce qu'il faut régler chez vous`), h("div", { class: "stack" },
-      h("p", null, T`1. Dans compose.yaml, ajoutez cette ligne sous « ports ».`), copyBlock('      - "8444:8444"'),
-      h("p", null, T`Puis, dans le même dossier :`), copyBlock("docker compose up -d --wait"),
+    o && h("details", { open: !o.machines.length || o.status === "closed" }, h("summary", null, T`Ce qu'il faut régler chez vous`), h("div", { class: "stack" },
+      ready ? h("p", null, o.status === "direct" ? T`1. Rien à changer dans compose.yaml : Certmanager utilise directement le réseau de cette machine.` : T`1. C'est fait : le port est ouvert sur cette machine.`)
+        : [h("p", null, T`1. Dans compose.yaml, ajoutez cette ligne sous « ports ». Si elle y est déjà avec un # devant, retirez le #.`), copyBlock(`      - "${o.hostPort}:8444"`),
+          h("p", null, T`Le premier nombre est le port ouvert sur cette machine. Le second reste toujours 8444. Si compose.yaml contient « network_mode: host », n'ajoutez rien.`),
+          h("p", null, T`Puis, dans le même dossier :`), copyBlock("docker compose up -d --wait")],
       h("p", null, T`2. Dans votre DNS public, faites mener ${o.name} à votre adresse IP publique. Avec Cloudflare, laissez le nuage gris (« DNS only »).`),
-      h("p", null, T`3. Sur votre box ou votre pare-feu, redirigez le port ${o.port} vers ce serveur, port 8444. Ne redirigez jamais le port 8443 : il affiche la page de connexion.`),
+      h("p", null, T`3. Sur votre box ou votre pare-feu, redirigez le port ${o.port} vers ce serveur, port ${o.hostPort}. Ne redirigez jamais le port 8443 : il affiche la page de connexion.`),
       h("p", null, T`4. Vérifiez depuis un téléphone, sans Wi-Fi ni VPN : après l'alerte du navigateur, l'adresse doit seulement répondre « 404 page not found ».`),
       h("p", null, T`5. Dans « Serveurs », cliquez sur « Ajouter un serveur », puis choisissez « Hors de votre réseau ».`))),
     o && h("details", null, h("summary", null, T`Faire passer une machine déjà reliée par cette adresse`), h("div", { class: "stack" },
@@ -1969,12 +2001,13 @@ function openGate() {
   document.title = "Certmanager";
   $app.replaceChildren(h("div", { class: "login" }, scene(), h("div", { class: "gate" })));
 }
-async function renderLogin() {
+async function renderLogin(note) {
   openGate();
   const o = await api("GET", "/api/login").catch(() => ({}));
   if (S) return;
   $app.querySelector(".gate").replaceChildren(form([
     h("h1", { class: "brand" }, logo(), "Certmanager"),
+    note && h("p", { class: "notice", role: "status" }, note),
     field(T`Identifiant`, "login", { required: true, autocomplete: "username", autocapitalize: "none", spellcheck: "false" }, o.ldap && T`Celui de l'annuaire, ou « admin » pour le compte administrateur local.`),
     field(T`Mot de passe`, "password", { type: "password", required: true, autocomplete: "current-password" }),
   ], T`Se connecter`, async (f) => { 
@@ -2037,10 +2070,34 @@ function renderCode(body) {
   show();
 }
 window.addEventListener("hashchange", () => { document.querySelectorAll("dialog").forEach((d) => d.close()); render(); if (S && onDiscovery()) refresh().catch((e) => toast(e.message)); });
+// ---- Inactivité ----
+// Le serveur ferme la session ; la page lui signale seulement que la personne est là, même si elle ne fait que lire ou écrire.
+let lastInput = Date.now(), lastSignal = 0, checking = false, pointer = "";
+const idleOver = () => !!S?.idle && Date.now() - lastInput >= S.idle * 60e3;
+async function stillOpen() { // sinon, api affiche la page de connexion
+  if (checking) return false;
+  checking = true;
+  try { await api("POST", "/api/activity", undefined, true); return true; } catch { return false; } finally { checking = false; }
+}
+async function onInput(e) {
+  if (e.type === "pointermove") { // un navigateur en envoie aussi quand la page bouge sous une souris immobile
+    const at = e.screenX + "," + e.screenY;
+    if (at === pointer) return;
+    pointer = at;
+  }
+  if (!idleOver() || await stillOpen()) lastInput = Date.now(); // encore ouverte : un autre onglet a servi entre-temps
+}
+["pointerdown", "pointermove", "keydown", "wheel", "touchmove"].forEach((t) => addEventListener(t, onInput, { capture: true, passive: true }));
+setInterval(() => {
+  if (!S) return;
+  if (idleOver()) stillOpen();
+  else if (lastInput > lastSignal) { lastSignal = Date.now(); api("POST", "/api/activity").catch(() => {}); }
+}, 20000);
+
 // Actualisation discrète : jamais pendant une saisie.
 setInterval(async () => {
   if (!S || document.hidden || document.querySelector("dialog") || $app.contains(document.activeElement) && document.activeElement.matches("input:not([id]), select, button:not([id])")) return;
-  try { const x = await api("GET", statePath()); if (x.mustChange || x.mustEnroll) { await refresh(); return; } S = x; if (document.querySelector("dialog")) return; if (outdated()) location.reload(); else { render(); updateResult(); } } catch { /* prochain essai dans 10 s */ }
+  try { const x = await api("GET", statePath(), undefined, true); if (x.mustChange || x.mustEnroll) { await refresh(); return; } S = x; if (document.querySelector("dialog")) return; if (outdated()) location.reload(); else { render(); updateResult(); } } catch { /* prochain essai dans 10 s */ }
 }, 10000);
 
 refresh().catch((e) => { if (!document.querySelector(".login")) { renderLogin(); toast(e.message); } });

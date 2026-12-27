@@ -54,6 +54,7 @@ type Server struct {
 	tls        *tlsManager
 	web        webTLS
 	outside    outsidePort
+	port       portCheck
 	caOp       sync.Mutex // un seul remplacement de l'autorité à la fois
 	caFiles    sync.Mutex // une sauvegarde ne lit pas ses fichiers pendant leur écriture
 	caNextTry  time.Time
@@ -137,7 +138,7 @@ func (s *Server) Run(ctx context.Context) error {
 	defer cancel()
 	s.ctx = ctx
 	if !s.cfg.Trial {
-		s.wg.Add(7)
+		s.wg.Add(8)
 		go func() { defer s.wg.Done(); s.notifier(ctx) }()
 		go func() { defer s.wg.Done(); s.scheduler(ctx) }()
 		go func() { defer s.wg.Done(); s.watchAccounts(ctx) }()
@@ -145,6 +146,7 @@ func (s *Server) Run(ctx context.Context) error {
 		go func() { defer s.wg.Done(); s.backupRun(ctx) }()
 		go func() { defer s.wg.Done(); s.watchUpdate(ctx) }()
 		go func() { defer s.wg.Done(); s.watchZones(ctx) }()
+		go func() { defer s.wg.Done(); s.watchPort(ctx) }()
 	}
 
 	if s.cfg.CheckUpdates {

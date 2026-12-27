@@ -845,9 +845,7 @@ loadCatalog({
   "Le port 8444 ne s'est pas ouvert. La raison est dans « Journal ».": "Port 8444 did not open. The reason is in \"Log\".",
   "Adresse donnée à ces machines : {0}": "Address given to these machines: {0}",
   "Ce qu'il faut régler chez vous": "What to set up on your side",
-  "1. Dans compose.yaml, ajoutez cette ligne sous « ports ».": "1. In compose.yaml, add this line under \"ports\".",
   "2. Dans votre DNS public, faites mener {0} à votre adresse IP publique. Avec Cloudflare, laissez le nuage gris (« DNS only »).": "2. In your public DNS, point {0} to your public IP address. With Cloudflare, keep the cloud grey (\"DNS only\").",
-  "3. Sur votre box ou votre pare-feu, redirigez le port {0} vers ce serveur, port 8444. Ne redirigez jamais le port 8443 : il affiche la page de connexion.": "3. On your router or firewall, forward port {0} to this server, port 8444. Never forward port 8443: it shows the sign-in page.",
   "4. Vérifiez depuis un téléphone, sans Wi-Fi ni VPN : après l'alerte du navigateur, l'adresse doit seulement répondre « 404 page not found ».": "4. Check from a phone, without Wi-Fi or VPN: after the browser warning, the address must only answer \"404 page not found\".",
   "5. Dans « Serveurs », cliquez sur « Ajouter un serveur », puis choisissez « Hors de votre réseau ».": "5. In \"Servers\", click \"Add a server\", then choose \"Outside your network\".",
   "Faire passer une machine déjà reliée par cette adresse": "Move an already connected machine to this address",
@@ -924,7 +922,29 @@ loadCatalog({
   "compose.yaml n'est pas sauvegardé : gardez-en une copie. Si le bouton de mise à jour est activé, il s'ajoutera de lui-même en quelques minutes.": "compose.yaml is not backed up: keep a copy of it. If the update button is enabled, it will be added automatically within a few minutes.",
   "Restaurer, ou essayer une sauvegarde pour de vrai": "Restore, or try out a backup for real",
   "Pour un essai, sur n'importe quelle machine Linux avec Docker, en root. La copie démarre à part, sans réseau, et tout est effacé à la fin :": "For a trial, on any Linux machine with Docker, as root. The copy starts separately, without a network, and everything is erased at the end:",
-  "Pour remplacer un serveur perdu, sur la nouvelle machine :": "To replace a lost server, on the new machine:"
+  "Pour remplacer un serveur perdu, sur la nouvelle machine :": "To replace a lost server, on the new machine:",
+  "1. C'est fait : le port est ouvert sur cette machine.": "1. Done: the port is open on this machine.",
+  "1. Dans compose.yaml, ajoutez cette ligne sous « ports ». Si elle y est déjà avec un # devant, retirez le #.": "1. In compose.yaml, add this line under \"ports\". If it is already there with a # in front, remove the #.",
+  "1. Rien à changer dans compose.yaml : Certmanager utilise directement le réseau de cette machine.": "1. Nothing to change in compose.yaml: Certmanager uses this machine's network directly.",
+  "3. Sur votre box ou votre pare-feu, redirigez le port {0} vers ce serveur, port {1}. Ne redirigez jamais le port 8443 : il affiche la page de connexion.": "3. On your router or firewall, forward port {0} to this server, port {1}. Never forward port 8443: it shows the sign-in page.",
+  "Certmanager n'a pas pu vérifier si le port est ouvert sur cette machine. Suivez les étapes ci-dessous. Cet avertissement disparaît dès qu'une machine se connecte par ce port.": "Certmanager could not check whether the port is open on this machine. Follow the steps below. This warning disappears as soon as a machine connects through this port.",
+  "Dans tous les cas, il faut se reconnecter 8 heures après la connexion.": "In any case, you must sign in again 8 hours after signing in.",
+  "Durée sans activité": "Time without activity",
+  "Déconnexion automatique": "Automatic sign-out",
+  "Pas de limite": "No limit",
+  "Le port est encore fermé sur cette machine.": "The port is still closed on this machine.",
+  "Le premier nombre est le port ouvert sur cette machine. Le second reste toujours 8444. Si compose.yaml contient « network_mode: host », n'ajoutez rien.": "The first number is the port opened on this machine. The second always stays 8444. If compose.yaml contains \"network_mode: host\", add nothing.",
+  "Reste à ouvrir": "Still to open",
+  "Réglage enregistré": "Setting saved",
+  "Sans souris ni clavier dans Certmanager. Ce choix vaut pour tous les comptes. Vos agents et vos clés API ne sont pas concernés.": "With no mouse or keyboard use in Certmanager. This choice applies to all accounts. Your agents and API keys are not affected.",
+  "Tant que compose.yaml n'est pas modifié, aucune machine extérieure ne peut se connecter. Suivez l'étape 1 ci-dessous.": "Until compose.yaml is changed, no outside machine can connect. Follow step 1 below.",
+  "Une page laissée ouverte reste connectée jusqu'à 8 heures.": "A page left open stays signed in for up to 8 hours.",
+  "Une personne qui n'utilise plus Certmanager est déconnectée après {0}.": "Anyone who stops using Certmanager is signed out after {0}.",
+  "Vous avez été déconnecté après {0} minutes sans activité.": "You were signed out after {0} minutes without activity.",
+  "heure": "hour",
+  "heures": "hours",
+  "{0} minutes": "{0} minutes",
+  "À vérifier": "To check"
  },
  "server": {
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "the lifetime of the authority must be between 1 and 100 years",
@@ -1448,6 +1468,10 @@ loadCatalog({
   "version inattendue : {0}": "unexpected version: {0}",
   "l'ancienne version et ses données sont de nouveau en service : {0}": "the old version and its data are back in service: {0}",
   "la version {0} n'est pas encore prête : réessayez dans quelques minutes": "version {0} is not ready yet: try again in a few minutes",
-  "ce serveur est un essai de restauration : on peut seulement le consulter": "this server is a restore trial: it can only be viewed"
+  "ce serveur est un essai de restauration : on peut seulement le consulter": "this server is a restore trial: it can only be viewed",
+  "Déconnexion après {0} minutes sans activité, réglée par {1}": "Sign-out after {0} minutes without activity, set by {1}",
+  "Déconnexion en cas d'inactivité désactivée par {0}": "Sign-out on inactivity disabled by {0}",
+  "Le port des agents est toujours fermé sur la machine de Certmanager. Dans compose.yaml, sous « ports », il manque la ligne {0}": "The agent port is still closed on the Certmanager machine. In compose.yaml, under \"ports\", this line is missing: {0}",
+  "la durée sans activité doit être comprise entre {0} et {1} minutes": "the time without activity must be between {0} and {1} minutes"
  }
 });

@@ -129,7 +129,10 @@ var eventKinds = map[string]eventKind{
 	"Port des machines extérieures réglé sur %s par %s":                                   {"settings.outside_changed", []string{"", "user"}},
 	"Port des machines extérieures fermé par %s":                                          {"settings.outside_closed", []string{"user"}},
 	"Port des machines extérieures non ouvert : %v":                                       {"settings.outside_failed", []string{"reason"}},
-	"Alerte non envoyée : %v":                                                             {"alert.not_sent", []string{"reason"}},
+	"Le port des agents est toujours fermé sur la machine de Certmanager. Dans compose.yaml, sous « ports », il manque la ligne %s": {"settings.outside_unreachable", []string{"port"}},
+	"Déconnexion après %d minutes sans activité, réglée par %s":                                                                     {"settings.idle_changed", []string{"minutes", "user"}},
+	"Déconnexion en cas d'inactivité désactivée par %s":                                                                             {"settings.idle_disabled", []string{"user"}},
+	"Alerte non envoyée : %v": {"alert.not_sent", []string{"reason"}},
 
 	// Mise à jour du serveur lui-même
 	"Mise à jour de Certmanager en version %s demandée par %s":  {"server.update_requested", []string{"version", "user"}},

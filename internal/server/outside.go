@@ -23,12 +23,13 @@ import (
 // ni gêner le port principal. Il est fermé tant qu'un administrateur ne l'a pas réglé.
 
 const (
-	outsideAddr     = ":8444"
-	outsideConns    = 500      // connexions simultanées
-	outsidePerIP    = 50       // et par adresse : plusieurs machines peuvent partager la même box
-	outsideBody     = 64 << 10 // demande d'une machine qui n'a pas encore d'accès
-	outsideFailures = 20       // demandes refusées, par adresse et par failWindow
-	outsideTracked  = 10000    // adresses suivies en même temps
+	outsideAddr       = ":8444"
+	outsidePortNumber = 8444
+	outsideConns      = 500      // connexions simultanées
+	outsidePerIP      = 50       // et par adresse : plusieurs machines peuvent partager la même box
+	outsideBody       = 64 << 10 // demande d'une machine qui n'a pas encore d'accès
+	outsideFailures   = 20       // demandes refusées, par adresse et par failWindow
+	outsideTracked    = 10000    // adresses suivies en même temps
 )
 
 // OutsideSettings est l'adresse publique par laquelle les machines extérieures joignent ce port.
@@ -126,7 +127,8 @@ func (s *Server) openOutside() (opened bool, err error) {
 	p.addr = ln.Addr()
 	p.srv = &http.Server{Handler: s.outsideRoutes(), ReadHeaderTimeout: 10 * time.Second, ReadTimeout: 30 * time.Second,
 		WriteTimeout: 60 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10,
-		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+		TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			s.port.arrived(h, "agents")
 			o := s.store.View().Outside
 			if o == nil {
 				return nil, net.ErrClosed
@@ -254,7 +256,9 @@ type outsideView struct {
 	Name     string   `json:"name"`
 	Port     int      `json:"port"`
 	URL      string   `json:"url"`
-	Open     bool     `json:"open"`
+	Open     bool     `json:"open"`     // le serveur écoute
+	Status   string   `json:"status"`   // vu de la machine : open | direct | closed | unknown
+	HostPort int      `json:"hostPort"` // port de la machine, vers lequel la box redirige
 	Machines []string `json:"machines"` // reliées par cette adresse
 }
 
@@ -263,7 +267,8 @@ func (s *Server) outsideViewOf(db *DB) *outsideView {
 	if o == nil {
 		return nil
 	}
-	return &outsideView{o.Name, o.Port, o.url(), s.outsideOpen(), db.outsideAgents()}
+	status, host := s.portView(o)
+	return &outsideView{o.Name, o.Port, o.url(), s.outsideOpen(), status, host, db.outsideAgents()}
 }
 
 func (db *DB) outsideAgents() []string {
@@ -335,6 +340,9 @@ func (s *Server) outsideSave(_ http.ResponseWriter, r *http.Request) (any, error
 		return nil, err
 	}
 	s.eventBy(r, "warn", "Port des machines extérieures réglé sur %s par %s", o.url(), s.who(r))
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second) // la page affiche aussitôt ce qu'il reste à faire
+	defer cancel()
+	s.checkPort(ctx, time.Now())
 	return map[string]any{"url": o.url()}, nil
 }
 

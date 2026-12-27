@@ -84,6 +84,7 @@ func (s *Server) agentName(name string) bool {
 // nom que celui qu'ils utilisent, on les reconnaît à ce qu'ils n'annoncent aucun protocole (ALPN), alors que tous les
 // navigateurs le font. Au moindre doute, c'est le certificat interne qui part.
 func (s *Server) certFor(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	s.port.arrived(h, "main")
 	db := s.store.View()
 	if w := db.Web; w != nil && strings.EqualFold(h.ServerName, w.Name) && (len(h.SupportedProtos) > 0 || !s.agentName(w.Name)) {
 		if c := db.Certificates[w.CertID]; c != nil {

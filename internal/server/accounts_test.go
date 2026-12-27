@@ -23,7 +23,7 @@ func as(s *Server, account, login string, r role) {
 
 // Ce que chaque rôle peut faire, écrit une seconde fois : un droit élargi par erreur fait échouer ce test.
 func TestRoles(t *testing.T) {
-	all := []string{"POST /api/logout", "POST /api/password", "GET /api/state", "POST /api/totp/setup", "POST /api/totp/enable"}
+	all := []string{"POST /api/logout", "POST /api/password", "GET /api/state", "POST /api/totp/setup", "POST /api/totp/enable", "POST /api/activity"}
 	reader := []string{"POST /api/totp/recovery", "POST /api/totp/disable"}
 	operator := []string{"POST /api/certs/import", "POST /api/certs/issue", "POST /api/certs/csr", "POST /api/certs/{id}/complete",
 		"POST /api/certs/{id}/renew", "POST /api/certs/{id}/settings", "POST /api/deployments", "POST /api/deployments/{id}/redeploy",

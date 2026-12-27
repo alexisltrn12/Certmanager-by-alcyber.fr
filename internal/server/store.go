@@ -178,6 +178,7 @@ type DB struct {
 	BackupQuiet  bool                    `json:"backupQuiet,omitempty"`  // rappel masqué : sauvegarde faite autrement
 	Web          *WebSettings            `json:"web,omitempty"`
 	Outside      *OutsideSettings        `json:"outside,omitempty"`
+	Idle         *int                    `json:"idle,omitempty"` // minutes sans activité avant la déconnexion, 0 pour jamais
 	ServerCA     *ServerCAState          `json:"serverCa,omitempty"`
 	PFXPassEnc   string                  `json:"pfxPassEnc,omitempty"` // mot de passe PFX par défaut
 }

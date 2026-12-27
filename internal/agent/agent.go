@@ -537,6 +537,15 @@ func (c *Config) apply(ctx context.Context, d proto.Deployment, b *proto.Bundle)
 
 // verifyTLS se connecte au service et compare le certificat réellement servi.
 func verifyTLS(ctx context.Context, addr, want, name string) error {
+	// « Contrôle » ne vérifie que le service sur la machine de l'agent : une autre adresse est refusée,
+	// car elle permettrait de se servir de l'agent pour sonder le réseau interne.
+	host := addr
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		host = h
+	}
+	if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
+		return fmt.Errorf("le contrôle est limité à la machine elle-même (127.0.0.1, ::1 ou localhost) : %s n'est pas une adresse locale", addr)
+	}
 	return verifyWithin(ctx, addr, want, name, 12)
 }
 

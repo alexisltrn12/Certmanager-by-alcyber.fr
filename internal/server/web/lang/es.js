@@ -948,6 +948,7 @@ loadCatalog({
   "Documentation": "Documentación (en francés)"
  },
  "server": {
+  "le contrôle est limité à la machine elle-même (127.0.0.1, ::1 ou localhost) : {0} n'est pas une adresse locale": "el control se limita a la propia máquina (127.0.0.1, ::1 o localhost): {0} no es una dirección local",
   "{0} existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser": "{0} ya existe y no es un certificado ni una clave: el agente se niega a sobrescribirlo",
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "la duración de la autoridad debe estar entre 1 y 100 años",
   "la durée des certificats doit être comprise entre 1 et 36500 jours": "la duración de los certificados debe estar entre 1 y 36500 días",

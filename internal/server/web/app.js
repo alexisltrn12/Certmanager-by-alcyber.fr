@@ -105,7 +105,7 @@ const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
 async function refresh(auto) {
   const x = await api("GET", statePath(), undefined, auto);
   if (x.mustChange) { S = null; renderFirst(x.chooseCa); return; }
-  if (x.mustEnroll) { S = null; await renderEnroll(x.login); return; }
+  if (x.mustEnroll) { S = null; await renderEnroll(x.login || "admin"); return; }
   S = x;
   if (outdated() && !document.querySelector("dialog")) location.reload(); else { render(); updateResult(); }
 }
@@ -224,6 +224,30 @@ function track(c, cls) {
 
 // Filtre et recherche de la page Certificats, gardés pendant l'actualisation.
 let certFilter = "", certSearch = "";
+let agentSearch = "", deploySearch = "", logSearch = "";
+// searchBox : barre de recherche identique partout (Certificats, Serveurs, Déploiements, Journal).
+const searchBox = (id, placeholder, get, set) => h("div", { class: "tools" }, h("div", { class: "search" }, icon("search"),
+  h("input", { type: "search", id, value: get(), autocomplete: "off", placeholder, "aria-label": placeholder,
+    oninput: (e) => set(e.target.value) })));
+// moreMenu : menu discret « … » pour les actions secondaires (par exemple Retirer).
+const moreMenu = (...actions) => {
+  const items = actions.filter(Boolean);
+  if (!items.length) return null;
+  const pop = h("div", { class: "pop" }, items);
+  const d = h("details", { class: "menu" },
+    h("summary", { class: "btn", "aria-label": T`Plus d'actions`, title: T`Plus d'actions` }, "…"), pop);
+  // La carte a overflow:hidden : le menu est placé en position fixe pour ne pas être rogné.
+  const place = () => { const r = d.firstChild.getBoundingClientRect(); pop.style.left = Math.max(8, r.right - pop.offsetWidth) + "px"; pop.style.top = (r.bottom + 4) + "px"; };
+  const follow = () => { if (d.open) place(); };
+  d.addEventListener("toggle", () => {
+    if (d.open) { place(); addEventListener("scroll", follow, true); addEventListener("resize", follow); }
+    else { removeEventListener("scroll", follow, true); removeEventListener("resize", follow); }
+  });
+  pop.addEventListener("click", () => { d.open = false; });
+  return d;
+};
+// tag : range une carte de réglages dans un onglet (ignoré si la carte est absente).
+const tag = (name, el) => { if (el) el.dataset.tab = name; return el; };
 const certStates = [["good", T`En ordre`], ["soon", T`À surveiller`], ["bad", T`Urgent`], ["wait", T`En attente`]];
 const stateOf = (c) => { const [cls] = certState(c); return cls === "muted" ? "wait" : cls; };
 const manualCerts = () => S.certs.filter((c) => c.current && (c.current.revoked ? !c.replacing : !c.renewAt && isSoon(c))).length;
@@ -387,6 +411,30 @@ function dlgImport(cert) {
   }));
 }
 
+// renewTimeline : les étapes du renouvellement dans la fiche (demandé, reçu, installé et vérifié).
+// Un déploiement passe à « ok » seulement après l'écriture, le rechargement du service et le contrôle du certificat servi ;
+// le détail par serveur reste dans « Installé sur ».
+function renewTimeline(c, v, deps) {
+  if (c.source !== "issuer") return null; // renouvellement automatique : sources reliées à une autorité
+  const issued = !!v, failed = !!c.lastError && !issued;
+  let inst;
+  if (deps.length === 0) inst = ["wait", T`pas encore sur un serveur`];
+  else if (deps.some((x) => x.status === "failed")) inst = ["bad", T`un déploiement a échoué`];
+  else if (deps.every((x) => x.status === "ok")) inst = ["done", T`vérifié, ${plural(deps.length, T`serveur`, T`serveurs`)}`];
+  else inst = ["now", T`en cours`];
+  const steps = [
+    [T`Demandé`, issued ? "done" : failed ? "bad" : c.busy ? "now" : "wait", ""],
+    [T`Reçu`, issued ? "done" : failed ? "bad" : c.busy ? "now" : "wait", issued && v.createdAt ? fmtDate(v.createdAt) : ""],
+    [T`Installé et vérifié`, issued ? inst[0] : "wait", issued ? inst[1] : ""],
+  ];
+  const mark = (state) => state === "done" ? icon("check") : state === "bad" ? icon("alert") : state === "now" ? icon("clock") : "";
+  return h("div", { class: "stack section" }, h("h3", null, T`Suivi du renouvellement`),
+    h("ol", { class: "steps", "aria-label": T`Suivi du renouvellement` },
+      steps.map(([label, state, sub]) => h("li", { class: "step " + state },
+        h("span", { class: "mark", "aria-hidden": "true" }, mark(state)),
+        h("span", { class: "grow" }, h("b", null, label), sub && h("small", null, sub))))),
+    c.busy && h("p", { class: "muted" }, T`Renouvellement en cours…`));
+}
 function dlgCert(id) {
   const c = S.certs.find((x) => x.id === id);
   if (!c) return;
@@ -410,6 +458,7 @@ function dlgCert(id) {
     v && h("div", { class: "life" }, h("p", null, h("b", { class: certState(c)[0] }, certState(c)[1]), h("span", { class: "muted" }, T`Expire le ${fmtDate(v.notAfter)}`)), track(c, certState(c)[0])),
     c.lastError && h("p", { class: "notice" }, capital(fromServer(c.lastError))),
     v?.revoked && h("p", { class: "notice" }, c.replacing ? T`Ce certificat est révoqué. Son remplaçant est demandé puis installé automatiquement.` : T`Ce certificat est révoqué : les navigateurs finiront par le refuser. Renouvelez-le, ou retirez-le de vos serveurs.`),
+    renewTimeline(c, v, deps),
     h("dl", null,
       h("dt", null, T`Domaines`), h("dd", null, c.domains.join(", ")),
       h("dt", null, T`Source`), c.source === "issuer" && isLE(c.issuer) ? h("dd", { class: "le-row" }, leLogo(), leName(c.issuer)) : h("dd", null, sourceText(c)),
@@ -580,7 +629,7 @@ function agentCard(a) {
     addressNote(a),
     updateNote(a),
     a.sites > 0 && h("p", null, h("a", { href: "#discovery" }, plural(a.sites, T`site web peut être géré par Certmanager`, T`sites web peuvent être gérés par Certmanager`))),
-    isAdmin() && h("div", { class: "foot" }, a.suspended ? h("button", { class: "btn main", onclick: dlgRelink }, T`Relier à nouveau`) : updateButton(a), h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`)));
+    isAdmin() && h("div", { class: "foot" }, a.suspended ? h("button", { class: "btn main", onclick: dlgRelink }, T`Relier à nouveau`) : updateButton(a), moreMenu(h("button", { class: "btn danger", onclick: () => confirmDialog(T`Retirer le serveur`, T`L'accès de ${a.name} sera révoqué et ses déploiements effacés. Les certificats déjà installés restent en place sur la machine.`, T`Retirer`, async () => { await api("DELETE", `/api/agents/${a.id}`); toast(T`Serveur retiré`); await refresh(); }) }, T`Retirer`))));
 }
 function pageAgents() {
   const rows = [...S.agents].sort((a, b) => a.name.localeCompare(b.name));
@@ -588,11 +637,21 @@ function pageAgents() {
   const add = isAdmin() && h("div", { class: "actions" }, due.length > 1 && h("button", { class: "btn", onclick: () => updateAgents(due.map((a) => a.id)) }, T`Mettre à jour ${due.length} agents`),
     h("button", { class: "btn", onclick: dlgAgents }, T`Télécharger l'agent`),
     h("button", { class: "btn main", onclick: dlgEnroll }, icon("plus"), T`Ajouter un serveur`));
+  const items = rows.map((a) => [a, agentCard(a)]);
+  const none = h("p", { class: "none" }, T`Aucun serveur ne correspond à votre recherche.`);
+  const sift = () => {
+    const q = agentSearch.trim().toLowerCase();
+    for (const [a, el] of items) el.hidden = ![a.name, a.os, a.address, a.version].some((x) => x && String(x).toLowerCase().includes(q));
+    none.hidden = items.some(([, el]) => !el.hidden);
+  };
+  sift();
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Serveurs`), h("p", null, T`Les machines Windows et Linux où l'agent installe vos certificats.`)), rows.length > 0 && add),
     rows.length === 0
       ? h("div", { class: "sheet empty" }, h("h2", null, T`Aucun serveur relié`), isAdmin() && h("p", null, T`« Ajouter un serveur » donne une commande à coller sur la machine : elle télécharge l'agent, l'installe et relie la machine.`), add)
-      : h("div", { class: "cards" }, rows.map(agentCard)),
+      : h("div", null,
+          rows.length > 1 && searchBox("agent-search", T`Rechercher un serveur`, () => agentSearch, (v) => { agentSearch = v; sift(); }),
+          h("div", { class: "cards" }, items.map(([, el]) => el)), none),
   ];
 }
 const platforms = [["linux-amd64", "Linux", T`Processeur Intel ou AMD, le cas le plus courant`], ["linux-arm64", "Linux ARM", T`Raspberry Pi, serveurs ARM`], ["windows-amd64", "Windows", T`Windows et Windows Server, 64 bits`]];
@@ -847,18 +906,31 @@ function deployItem(d, withCert = true) {
       } }, T`Ancien certificat Certbot`),
       withCert && p.site_id && d.appliedId && !d.oldGone && !p.undo && isAdmin() && h("button", { class: "btn", type: "button", onclick: () => confirmDialog(T`Remettre comme avant`, T`Le site ${p.site_name} reprendra son ancien certificat, et Certmanager ne le gérera plus. Vérifiez que l'ancien certificat est encore renouvelé.`, T`Remettre comme avant`, async () => { await api("POST", `/api/deployments/${d.id}/undo`); toast(T`Retour en arrière au prochain passage de l'agent (moins d'une minute)`); await refresh(); }) }, T`Remettre comme avant`),
       !p.undo && (!p.site_id || d.appliedId || isAdmin()) && h("button", { class: "btn", type: "button", onclick: async () => { try { await api("POST", `/api/deployments/${d.id}/redeploy`); toast(T`Réinstallation au prochain passage de l'agent`); await refresh(); } catch (x) { toast(x.message); } } }, T`Réinstaller`),
-      withCert && h("button", { class: "btn danger", type: "button", onclick: () => confirmDialog(T`Retirer le déploiement`, T`L'agent n'installera plus les prochaines versions. Le certificat en place n'est pas supprimé.`, T`Retirer`, async () => { await api("DELETE", `/api/deployments/${d.id}`); toast(T`Déploiement retiré`); await refresh(); }) }, T`Retirer`)));
+      withCert && moreMenu(h("button", { class: "btn danger", type: "button", onclick: () => confirmDialog(T`Retirer le déploiement`, T`L'agent n'installera plus les prochaines versions. Le certificat en place n'est pas supprimé.`, T`Retirer`, async () => { await api("DELETE", `/api/deployments/${d.id}`); toast(T`Déploiement retiré`); await refresh(); }) }, T`Retirer`))));
 }
 function pageDeploy() {
   const order = { failed: 0, pending: 1, ok: 2 };
   const rows = [...S.deployments].sort((a, b) => order[a.status] - order[b.status] || a.id.localeCompare(b.id));
   const ready = S.agents.length && S.certs.some((c) => c.current && !c.current.revoked);
   const add = canOperate() && h("button", { class: "btn main", disabled: !ready, onclick: () => dlgDeploy() }, icon("plus"), T`Installer un certificat`);
+  const items = rows.map((d) => {
+    const a = S.agents.find((x) => x.id === d.agentId), c = S.certs.find((x) => x.id === d.certId), p = d.params || {};
+    const key = [c?.name, a?.name, kinds[d.kind] && kinds[d.kind][0], p.site, p.site_name, p.cert_path, p.combined_path, p.p12_path, d.message].filter(Boolean).join(" ").toLowerCase();
+    return [key, deployItem(d)];
+  });
+  const none = h("li", { class: "none" }, T`Aucun déploiement ne correspond à votre recherche.`);
+  const sift = () => {
+    const q = deploySearch.trim().toLowerCase();
+    for (const [key, el] of items) el.hidden = !key.includes(q);
+    none.hidden = items.some(([, el]) => !el.hidden);
+  };
+  sift();
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Déploiements`), h("p", null, T`Quel certificat va sur quel serveur. Chaque nouvelle version est installée automatiquement.`)), rows.length > 0 && add),
+    rows.length > 1 && searchBox("deploy-search", T`Rechercher un déploiement`, () => deploySearch, (v) => { deploySearch = v; sift(); }),
     h("div", { class: "sheet" }, rows.length === 0
       ? h("div", { class: "empty" }, h("h2", null, T`Rien n'est encore installé`), h("p", null, ready ? T`Choisissez un certificat et un serveur : l'agent s'occupe du reste.` : T`Il faut d'abord un certificat et un serveur relié.`), add)
-      : h("ul", { class: "list" }, rows.map((d) => deployItem(d)))),
+      : h("ul", { class: "list" }, items.map(([, el]) => el), none)),
   ];
 }
 
@@ -1554,13 +1626,31 @@ function pageLog() {
     if (!days.has(d)) days.set(d, []);
     days.get(d).push(e);
   }
+  const none = h("div", { class: "sheet" }, h("p", { class: "none" }, T`Aucun événement ne correspond à votre recherche.`));
+  const sections = [...days].map(([d, list]) => {
+    const lines = list.map((e) => [String(e.message || "").toLowerCase(), h("li", null,
+      h("time", { datetime: e.at }, new Date(e.at).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" })), h("span", { class: "dot " + cls[e.level] }), h("span", { class: "grow " + cls[e.level] }, fromServer(e.message)))]);
+    const sec = h("section", { class: "day" }, h("h2", null, dayName(d)), h("ul", { class: "sheet list log" }, lines.map(([, el]) => el)));
+    return [sec, lines];
+  });
+  const sift = () => {
+    const q = logSearch.trim().toLowerCase();
+    let any = false;
+    for (const [sec, lines] of sections) {
+      let shown = 0;
+      for (const [key, el] of lines) { el.hidden = !key.includes(q); if (!el.hidden) shown++; }
+      sec.hidden = shown === 0;
+      any = any || shown > 0;
+    }
+    none.hidden = any || days.size === 0;
+  };
+  sift();
   return [
     h("div", { class: "head" }, h("div", null, h("h1", null, T`Journal`), h("p", null, T`Les 200 derniers événements. L'historique complet est dans audit.log.`))),
-    h("div", { class: "tools" }, chips(T`Afficher`, "log", [["all", T`Tous`], ["warn", T`Avertissements`], ["error", T`Erreurs`]].map(([k, t]) => [k, t, count(k)]), logFilter, (k) => { logFilter = k; })),
+    h("div", { class: "tools" }, chips(T`Afficher`, "log", [["all", T`Tous`], ["warn", T`Avertissements`], ["error", T`Erreurs`]].map(([k, t]) => [k, t, count(k)]), logFilter, (k) => { logFilter = k; }),
+      S.events.length > 0 && searchBox("log-search", T`Rechercher dans le journal`, () => logSearch, (v) => { logSearch = v; sift(); })),
     days.size === 0 && h("div", { class: "sheet" }, h("p", { class: "none" }, T`Aucun événement de ce type.`)),
-    [...days].map(([d, list]) => h("section", { class: "day" }, h("h2", null, dayName(d)),
-      h("ul", { class: "sheet list log" }, list.map((e) => h("li", null,
-        h("time", { datetime: e.at }, new Date(e.at).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" })), h("span", { class: "dot " + cls[e.level] }), h("span", { class: "grow " + cls[e.level] }, fromServer(e.message))))))),
+    sections.map(([sec]) => sec), days.size > 0 && none,
   ];
 }
 const themes = [["light", T`Clair`], ["dark", T`Sombre`], ["auto", T`Comme l'appareil`]];
@@ -1598,6 +1688,7 @@ function trashSection() {
 // on : true ou false affiche l'état du réglage, un texte le remplace, null n'affiche rien.
 const card = (name, title, cls, on, ...body) => h("section", { class: "sheet card " + cls },
   h("div", { class: "who" }, tile(name), h("h2", null, title), on != null && h("span", { class: "pill " + (on === true ? "good" : on ? "soon" : "muted") }, typeof on === "string" ? on : on ? T`Activé` : T`Désactivé`)), body);
+let settingsTab = "general";
 function pageSettings() {
   const appKeys = S.keys.filter(appKey), aiKeys = S.keys.filter((k) => !appKey(k));
   const pw = form([
@@ -1621,9 +1712,8 @@ function pageSettings() {
   ];
   const types = { acme: "ACME", command: T`commande externe`, local_ca: T`autorité interne` };
   const typeName = (i) => (i.type === "managed" ? T`${i.authority || "Let's Encrypt"} avec ${DNS[i.provider][0]}` : i.type === "acme" && i.letsEncrypt ? "Let's Encrypt (ACME)" : types[i.type]);
-  return [
-    h("div", { class: "head" }, h("h1", null, T`Réglages`)),
-    h("div", { class: "settings" }, look,
+  const cards = [
+    look,
       card("network", T`Adresse de l'interface`, "wide", !!S.web, webSection()),
       card("clock", T`Déconnexion automatique`, "wide", S.idle > 0, idleSection()),
       card("server", T`Machines extérieures`, "wide", outsideOn(), outsideSection()),
@@ -1680,7 +1770,20 @@ function pageSettings() {
       card("phone", T`Double authentification (TOTP)`, "", !!S.totp, totpSection()),
       card("network", T`API pour vos applications et votre supervision`, "wide", keysOn(appKeys), appKeysSection(appKeys)),
       card("key", T`Accès pour une IA (MCP)`, "wide", keysOn(aiKeys), keysSection(aiKeys)),
-      card("key", T`Mot de passe administrateur local`, "wide", null, pw)),
+      card("key", T`Mot de passe administrateur local`, "wide", null, pw),
+  ];
+  // Un onglet par carte, dans l'ordre ci-dessus. Les cartes absentes (array falsy) sont ignorées par tag().
+  const tabOf = ["general", "general", "general", "general", "certificats", "sauvegarde", "sauvegarde", "certificats", "certificats", "alertes", "alertes", "securite", "securite", "certificats", "securite", "securite", "securite", "securite"];
+  cards.forEach((el, i) => tag(tabOf[i], el));
+  const order = ["general", "certificats", "securite", "alertes", "sauvegarde"];
+  const labels = { general: T`Général`, certificats: T`Certificats`, securite: T`Sécurité`, alertes: T`Alertes`, sauvegarde: T`Sauvegarde et mises à jour` };
+  const present = order.filter((id) => cards.some((el) => el && el.dataset.tab === id));
+  if (!present.includes(settingsTab)) settingsTab = present[0];
+  return [
+    h("div", { class: "head" }, h("h1", null, T`Réglages`)),
+    h("div", { class: "subtabs", role: "tablist", "aria-label": T`Réglages` },
+      present.map((id) => h("button", { class: "subtab" + (id === settingsTab ? " on" : ""), type: "button", role: "tab", "aria-selected": String(id === settingsTab), onclick: () => { settingsTab = id; render(); } }, labels[id]))),
+    h("div", { class: "settings" }, cards.filter((el) => el && el.dataset.tab === settingsTab)),
   ];
 }
 

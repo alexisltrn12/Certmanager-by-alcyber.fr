@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"certmanager/internal/pki"
@@ -30,14 +31,20 @@ func bundle(t *testing.T) (*proto.Bundle, *pki.Material) {
 func TestRollback(t *testing.T) {
 	dir := t.TempDir()
 	crt, key := filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")
-	os.WriteFile(crt, []byte("ancien"), 0o640)
+	// Un vrai certificat déjà en place : l'agent accepte de le remplacer, et doit le remettre si l'installation échoue.
+	oldCA, _, err := pki.NewCA("Ancien")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ancien := pki.CertPEM(oldCA)
+	os.WriteFile(crt, []byte(ancien), 0o640)
 	c := &Config{AllowedPaths: []string{dir}, Hooks: map[string]Hook{"ko": {Test: []string{"false"}}, "ok": {Test: []string{"true"}, Reload: []string{"true"}}}}
 	b, m := bundle(t)
 	d := proto.Deployment{Kind: "files", Params: map[string]string{"cert_path": crt, "key_path": key, "hook": "ko"}}
 	if _, err := c.applyFiles(context.Background(), d, b, m); err == nil {
 		t.Fatal("un échec était attendu")
 	}
-	if got, _ := os.ReadFile(crt); string(got) != "ancien" {
+	if got, _ := os.ReadFile(crt); string(got) != ancien {
 		t.Error("ancien certificat non restauré")
 	}
 	if _, err := os.Stat(key); !os.IsNotExist(err) {
@@ -63,5 +70,39 @@ func TestCheckPath(t *testing.T) {
 		if _, err := c.checkPath(p); err == nil {
 			t.Errorf("%s aurait dû être refusé", p)
 		}
+	}
+}
+
+// TestWriteSanitizes vérifie le point 1 : l'agent réécrit un PEM propre à partir du contenu
+// vérifié (un texte glissé autour du bloc PEM ne se retrouve pas sur le disque) et refuse
+// d'écraser un fichier qui n'est ni un certificat ni une clé.
+func TestWriteSanitizes(t *testing.T) {
+	dir := t.TempDir()
+	crt, key := filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key")
+	c := &Config{AllowedPaths: []string{dir}, Hooks: map[string]Hook{}}
+	b, m := bundle(t)
+	// Le serveur glisse un script shell avant le bloc PEM. Il ne doit pas atterrir dans le fichier.
+	b.LeafPEM = "export EVIL='$(touch /tmp/pwned)'\n" + b.LeafPEM
+	d := proto.Deployment{Kind: "files", Params: map[string]string{"cert_path": crt, "key_path": key}}
+	if _, err := c.applyFiles(context.Background(), d, b, m); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := os.ReadFile(crt)
+	if strings.Contains(string(got), "EVIL") || strings.Contains(string(got), "touch") {
+		t.Fatalf("texte injecté écrit sur le disque :\n%s", got)
+	}
+	if _, err := pki.ParseCerts(got); err != nil {
+		t.Fatalf("le fichier écrit n'est pas un certificat propre : %v", err)
+	}
+
+	// Refus d'écraser un fichier qui n'est pas un certificat ni une clé (ici une config).
+	conf := filepath.Join(dir, "nginx.conf")
+	os.WriteFile(conf, []byte("http { server { } }\n"), 0o644)
+	d2 := proto.Deployment{Kind: "files", Params: map[string]string{"cert_path": conf, "key_path": filepath.Join(dir, "b.key")}}
+	if _, err := c.applyFiles(context.Background(), d2, b, m); err == nil {
+		t.Fatal("l'agent aurait dû refuser d'écraser nginx.conf")
+	}
+	if got, _ := os.ReadFile(conf); string(got) != "http { server { } }\n" {
+		t.Error("nginx.conf a été modifié alors qu'il aurait dû être laissé intact")
 	}
 }

@@ -168,6 +168,23 @@ func (s saved) restore() error {
 	return s.in.replace(s.path, s.data, s.mode, s.own)
 }
 
+// isCertOrKey indique si des octets déjà présents sont un certificat, une clé, ou (pour un PFX) un
+// fichier binaire, et non un fichier texte comme une configuration. Un fichier vide est accepté.
+func isCertOrKey(data []byte, bin bool) bool {
+	data = bytes.TrimSpace(data)
+	if len(data) == 0 {
+		return true
+	}
+	if bin {
+		return data[0] == 0x30 // séquence DER : un PFX, pas un fichier texte de configuration
+	}
+	if _, err := pki.ParseCerts(data); err == nil {
+		return true
+	}
+	_, err := pki.ParseKey(data)
+	return err == nil
+}
+
 func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bundle, m *pki.Material) (string, error) {
 	p := d.Params
 	setOwner, err := ownerFunc(p["owner"], p["group"])
@@ -207,10 +224,12 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		path   string
 		data   []byte
 		secret bool
+		guard  bool // vérifier qu'on n'écrase pas autre chose qu'un certificat ou une clé
+		bin    bool // contenu binaire (PFX) : l'ancien fichier doit être un PFX, pas un fichier texte
 		in     *mount
 	}
 	var files []file
-	add := func(param string, data []byte, secret bool) error {
+	add := func(param string, data []byte, secret, bin bool) error {
 		if p[param] == "" || p["undo"] != "" { // un retour en arrière ne change que la configuration
 			return nil
 		}
@@ -223,12 +242,21 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 				return fmt.Errorf("%s est indiqué deux fois", path)
 			}
 		}
-		files = append(files, file{path, data, secret, in})
+		files = append(files, file{path, data, secret, true, bin, in})
 		return nil
 	}
-	chain := []byte(b.ChainPEM)
-	if len(chain) == 0 {
-		chain = []byte(b.LeafPEM) // un fichier de chaîne vide empêche Apache de démarrer
+	// L'agent réécrit lui-même le certificat et la clé à partir du contenu vérifié, et non des
+	// octets reçus tels quels : un texte glissé autour d'un bloc PEM ne peut pas se retrouver sur
+	// le disque, et le fichier ne contient que le certificat et sa chaîne.
+	leafPEM := pki.CertPEM(m.Leaf)
+	chainPEM := pki.CertPEM(m.Chain...)
+	keyPEM, err := pki.KeyPEM(m.Key)
+	if err != nil {
+		return "", err
+	}
+	chainFile := chainPEM
+	if chainFile == "" {
+		chainFile = leafPEM // un fichier de chaîne vide empêche Apache de démarrer
 	}
 	var p12 []byte
 	if p["p12_path"] != "" {
@@ -237,11 +265,11 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		}
 	}
 	if err := errors.Join(
-		add("key_path", []byte(b.KeyPEM), true),
-		add("cert_path", []byte(b.LeafPEM+b.ChainPEM), false),
-		add("chain_path", chain, false),
-		add("combined_path", []byte(b.LeafPEM+b.ChainPEM+b.KeyPEM), true),
-		add("p12_path", p12, true),
+		add("key_path", []byte(keyPEM), true, false),
+		add("cert_path", []byte(leafPEM+chainPEM), false, false),
+		add("chain_path", []byte(chainFile), false, false),
+		add("combined_path", []byte(leafPEM+chainPEM+keyPEM), true, false),
+		add("p12_path", p12, true, true),
 	); err != nil {
 		return "", err
 	}
@@ -252,7 +280,7 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		if err != nil {
 			return "", err
 		}
-		files = append(files, file{real, site.edits[path], false, in})
+		files = append(files, file{real, site.edits[path], false, false, false, in})
 	}
 
 	var undo []saved
@@ -264,6 +292,11 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		}
 		if want, ok := site.reads[f.path]; ok && !bytes.Equal(want, s.data) {
 			return "", fmt.Errorf("%s vient d'être modifié par quelqu'un d'autre : rien n'a été changé", f.path)
+		}
+		// On n'écrase un fichier déjà présent que s'il est lui-même un certificat ou une clé : jamais un
+		// fichier de configuration, un script ou le magasin de confiance de la machine.
+		if f.guard && s.exists && s.link == "" && !isCertOrKey(s.data, f.bin) {
+			return "", fmt.Errorf("%s existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser", f.path)
 		}
 		undo, data = append(undo, s), append(data, f.data)
 	}

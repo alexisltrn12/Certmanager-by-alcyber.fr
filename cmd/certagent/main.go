@@ -105,6 +105,10 @@ func run(cmd, dir, srv, token, name, fp string, force, once bool, args []string)
 			}
 			return c.Run(context.Background(), true)
 		}
+		// Remet l'unité systemd à jour (protections ajoutées par une nouvelle version) ; sans effet ailleurs.
+		if err := svc.EnsureUnit(); err != nil {
+			log.Printf("unité systemd non mise à jour : %v", err)
+		}
 		return svc.Run(func(ctx context.Context) error {
 			if err := agent.Resume(dir, svc.Bin()); err != nil {
 				return err

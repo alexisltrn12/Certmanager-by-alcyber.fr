@@ -181,3 +181,6 @@ func rotate(path string) {
 		os.Rename(path, path+".1")
 	}
 }
+
+// EnsureUnit ne concerne que systemd ; sous Windows, le service est reconfiguré par Install.
+func (s Service) EnsureUnit() error { return nil }

@@ -20,6 +20,10 @@ func (s Service) unit(bin string) string {
 	for _, a := range s.Args {
 		fmt.Fprintf(&args, " %q", strings.ReplaceAll(a, "%", "%%"))
 	}
+	// Protections systemd compatibles avec le rôle du service : il écrit des fichiers un peu partout,
+	// lance des actions (docker, systemctl, scripts), entre dans des conteneurs et se met à jour lui-même.
+	// On durcit donc ce qui ne gêne aucun de ces besoins (pas de ProtectSystem ni de ReadWritePaths, qui
+	// casseraient les dossiers ajoutés par « certagent allow », l'accès à Docker et la mise à jour).
 	return fmt.Sprintf(`[Unit]
 Description=%s
 Wants=network-online.target
@@ -30,10 +34,37 @@ ExecStart=%s%s
 Restart=always
 RestartSec=10
 UMask=0077
+NoNewPrivileges=true
+RestrictSUIDSGID=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictRealtime=true
+LockPersonality=true
 
 [Install]
 WantedBy=multi-user.target
 `, s.Description, bin, args.String())
+}
+
+// EnsureUnit remet le fichier d'unité à jour s'il a changé (par exemple pour ajouter des protections
+// après une mise à jour), sans rien faire si le service n'est pas géré par systemd ou est déjà à jour.
+// Les nouvelles protections s'appliquent au redémarrage suivant.
+func (s Service) EnsureUnit() error {
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	want := s.unit(s.Bin())
+	cur, err := os.ReadFile(s.unitPath())
+	if err != nil || string(cur) == want {
+		return nil
+	}
+	if err := os.WriteFile(s.unitPath(), []byte(want), 0o644); err != nil {
+		return err
+	}
+	return command("systemctl", "daemon-reload")
 }
 
 func (s Service) Install() error {

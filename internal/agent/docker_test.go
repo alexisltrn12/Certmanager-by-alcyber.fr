@@ -299,8 +299,10 @@ func TestDockerRollback(t *testing.T) {
 	r.start("-p", "127.0.0.1::443", "-v", "DIR/site.conf:/etc/nginx/conf.d/default.conf:ro", "-v", "DIR/certs:/etc/nginx/certs:ro", "nginx:alpine")
 	before, old, d := r.snapshot(), r.one().probes[0].got, r.deployment()
 	b, m := material(t)
-	other, _ := material(t)
-	b.KeyPEM = other.KeyPEM
+	// L'agent réécrit le certificat et la clé à partir du contenu vérifié (m), plus des octets reçus.
+	// Pour qu'un conteneur refuse le certificat, la clé de m doit cesser de correspondre à sa feuille.
+	_, om := material(t)
+	m.Key = om.Key
 	if _, err := r.c.applyFiles(t.Context(), d, b, m); err == nil || !strings.Contains(err.Error(), "remis en place") || strings.Contains(err.Error(), "ATTENTION") {
 		t.Fatal(err)
 	}

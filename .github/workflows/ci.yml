@@ -18,9 +18,9 @@ jobs:
       - run: go test ./...
       - name: Gérer un site dans de vrais conteneurs
         run: sudo env "PATH=$PATH" CERTMANAGER_TEST_DOCKER=1 go test -run Docker -v ./internal/agent
+      # Sans la clé de signature : ce travail tourne à chaque poussée et exécute le code des dépendances.
+      # La signature n'a lieu que pour une étiquette de version (travaux release et image).
       - run: ./build.sh
-        env:
-          CERTMANAGER_SIGNING_KEY: ${{ secrets.CERTMANAGER_SIGNING_KEY }}
   docker:
     runs-on: ubuntu-latest
     steps:
@@ -34,7 +34,8 @@ jobs:
           docker compose up -d --wait --wait-timeout 90 || { docker compose logs; exit 1; }
           # Le journal doit être à l'heure de TZ (Paris par défaut), comme l'heure de sauvegarde.
           docker compose logs --no-log-prefix | grep -e "$before" -e "$(TZ=Europe/Paris date '+%Y/%m/%d %H:')"
-          curl -fsSk -H 'X-Certmanager: 1' -d '{"login":"admin","password":"certmanager"}' https://localhost:8443/api/login
+          pw=$(docker compose exec -T certmanager cat /data/initial-password.txt)
+          curl -fsSk -H 'X-Certmanager: 1' -d "{\"login\":\"admin\",\"password\":\"$pw\"}" https://localhost:8443/api/login
           docker compose down -v
       - name: Installer avec la commande unique, puis la relancer
         run: |
@@ -47,6 +48,8 @@ jobs:
       - name: Sauvegarder, essayer la sauvegarde à part, puis tout restaurer
         run: |
           api() { curl -fsSk -b /tmp/c -c /tmp/c -H 'X-Certmanager: 1' -X "$1" "https://localhost:8443$2" -d "$3"; }
+          totp() { python3 -c "import sys,base64,hmac,hashlib,struct,time;s=sys.argv[1];k=base64.b32decode(s+'='*((8-len(s)%8)%8));h=hmac.new(k,struct.pack('>Q',int(time.time())//30),hashlib.sha1).digest();o=h[19]&15;print('%06d'%((struct.unpack('>I',h[o:o+4])[0]&0x7fffffff)%1000000))" "$1"; }
+          enroll() { s=$(api POST /api/totp/setup '{}' | jq -r .secret); api POST /api/totp/enable "{\"code\":\"$(totp "$s")\"}" >/dev/null; }
           # compose.yaml fait partie de la sauvegarde : certupdater en dépose une copie.
           sudo mkdir -m 777 /srv/sauvegardes
           sudo sed -i 's#- donnees:/data#- donnees:/data\n      - /srv/sauvegardes:/sauvegardes#; s|# - "8444|- "8444|' /opt/certmanager/compose.yaml
@@ -54,8 +57,9 @@ jobs:
           data=$(docker volume inspect certmanager_donnees --format '{{.Mountpoint}}')
           sudo rm -f "$data/compose.json" # la copie d'avant ce changement
           timeout 150 sh -c "until sudo grep -q certmanager $data/compose.json; do sleep 3; done"
-          api POST /api/login '{"login":"admin","password":"certmanager"}'
+          api POST /api/login "{\"login\":\"admin\",\"password\":\"$(sudo cat "$data/initial-password.txt")\"}"
           api POST /api/password '{"next":"mot-de-passe-de-la-ci"}'
+          enroll # la double authentification est exigée avant toute autre action
           # Port réservé aux agents : il ne montre rien de l'interface, et revient après la restauration.
           outside() {
             for p in / /api/login /agent/v1/download/linux-amd64; do test "$(curl -sk -o /dev/null -w '%{http_code}' "https://localhost:8444$p")" = 404; done
@@ -87,6 +91,8 @@ jobs:
       - name: Passer dans Docker un serveur 1.24.1 installé comme service
         run: |
           api() { curl -fsSk -b /tmp/c -c /tmp/c -H 'X-Certmanager: 1' -X "$1" "https://localhost:8443$2" -d "$3"; }
+          totp() { python3 -c "import sys,base64,hmac,hashlib,struct,time;s=sys.argv[1];k=base64.b32decode(s+'='*((8-len(s)%8)%8));h=hmac.new(k,struct.pack('>Q',int(time.time())//30),hashlib.sha1).digest();o=h[19]&15;print('%06d'%((struct.unpack('>I',h[o:o+4])[0]&0x7fffffff)%1000000))" "$1"; }
+          enroll() { s=$(api POST /api/totp/setup '{}' | jq -r .secret); api POST /api/totp/enable "{\"code\":\"$(totp "$s")\"}" >/dev/null; }
           # Compilé depuis l'étiquette : les anciennes versions ne restent pas publiées sur GitHub.
           git fetch -q --depth 1 origin tag v1.24.1
           git worktree add -q /tmp/ancien v1.24.1
@@ -116,6 +122,7 @@ jobs:
           systemctl is-active certupdater
           rm /tmp/c
           api POST /api/login '{"login":"admin","password":"mot-de-passe-de-la-ci"}'
+          enroll # le serveur passé en 2.0 exige la double authentification avant toute autre action
           test "$before" = "$(api GET /api/state '' | jq -r '.certs[0].current.fingerprint')"
           sudo sh -c 'cd /opt/certmanager && docker compose down -v && cd / && rm -rf /opt/certmanager'
       - name: Mettre à jour d'un coup un conteneur 1.8.0

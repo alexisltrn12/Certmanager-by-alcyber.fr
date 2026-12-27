@@ -537,16 +537,53 @@ func (c *Config) apply(ctx context.Context, d proto.Deployment, b *proto.Bundle)
 
 // verifyTLS se connecte au service et compare le certificat réellement servi.
 func verifyTLS(ctx context.Context, addr, want, name string) error {
-	// « Contrôle » ne vérifie que le service sur la machine de l'agent : une autre adresse est refusée,
-	// car elle permettrait de se servir de l'agent pour sonder le réseau interne.
+	if err := localTarget(ctx, addr); err != nil {
+		return err
+	}
+	return verifyWithin(ctx, addr, want, name, 12)
+}
+
+// localTarget n'autorise « Contrôle » que vers la machine de l'agent : boucle locale, une adresse
+// de ses interfaces, ou un nom qui n'y mène que. Cela évite de se servir de l'agent pour sonder le
+// réseau interne, tout en acceptant un service qui n'écoute que sur l'adresse réseau de la machine.
+func localTarget(ctx context.Context, addr string) error {
 	host := addr
 	if h, _, err := net.SplitHostPort(addr); err == nil {
 		host = h
 	}
-	if ip := net.ParseIP(host); !strings.EqualFold(host, "localhost") && (ip == nil || !ip.IsLoopback()) {
-		return fmt.Errorf("le contrôle est limité à la machine elle-même (127.0.0.1, ::1 ou localhost) : %s n'est pas une adresse locale", addr)
+	var ips []net.IP
+	if ip := net.ParseIP(host); ip != nil {
+		ips = []net.IP{ip}
+	} else if strings.EqualFold(host, "localhost") {
+		return nil
+	} else {
+		found, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+		if err != nil {
+			return fmt.Errorf("le contrôle est limité à la machine elle-même : %s n'y mène pas", addr)
+		}
+		for _, a := range found {
+			ips = append(ips, a.IP)
+		}
 	}
-	return verifyWithin(ctx, addr, want, name, 12)
+	local, err := net.InterfaceAddrs()
+	if err != nil {
+		return err
+	}
+	mine := map[string]bool{}
+	for _, a := range local {
+		if n, ok := a.(*net.IPNet); ok {
+			mine[n.IP.String()] = true
+		}
+	}
+	for _, ip := range ips {
+		if !ip.IsLoopback() && !mine[ip.String()] {
+			return fmt.Errorf("le contrôle est limité à la machine elle-même : %s n'y mène pas", addr)
+		}
+	}
+	if len(ips) == 0 {
+		return fmt.Errorf("le contrôle est limité à la machine elle-même : %s n'y mène pas", addr)
+	}
+	return nil
 }
 
 // verifyWithin abandonne après refusals connexions refusées de suite. Un simple rechargement n'en provoque

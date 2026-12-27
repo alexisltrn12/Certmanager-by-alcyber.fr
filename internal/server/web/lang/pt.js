@@ -949,7 +949,7 @@ loadCatalog({
  },
  "server": {
   "seul un administrateur peut indiquer un chemin de fichier : un opérateur installe par un site géré": "só um administrador pode indicar um caminho de ficheiro: um operador instala através de um site gerido",
-  "le contrôle est limité à la machine elle-même (127.0.0.1, ::1 ou localhost) : {0} n'est pas une adresse locale": "o controlo limita-se à própria máquina (127.0.0.1, ::1 ou localhost): {0} não é um endereço local",
+  "le contrôle est limité à la machine elle-même : {0} n'y mène pas": "o controlo limita-se à própria máquina: {0} não aponta para ela",
   "{0} existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser": "{0} já existe e não é um certificado nem uma chave: o agente recusa-se a substituí-lo",
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "a duração da autoridade deve estar entre 1 e 100 anos",
   "la durée des certificats doit être comprise entre 1 et 36500 jours": "a duração dos certificados deve estar entre 1 e 36500 dias",

@@ -106,3 +106,18 @@ func TestWriteSanitizes(t *testing.T) {
 		t.Error("nginx.conf a été modifié alors qu'il aurait dû être laissé intact")
 	}
 }
+
+// TestLocalTarget vérifie que « Contrôle » n'accepte que la machine de l'agent (point 6).
+func TestLocalTarget(t *testing.T) {
+	ctx := context.Background()
+	for _, ok := range []string{"127.0.0.1:443", "[::1]:8443", "localhost:443"} {
+		if err := localTarget(ctx, ok); err != nil {
+			t.Errorf("%s aurait dû être accepté : %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"203.0.113.5:443", "198.51.100.7:8443"} {
+		if err := localTarget(ctx, bad); err == nil {
+			t.Errorf("%s aurait dû être refusé", bad)
+		}
+	}
+}

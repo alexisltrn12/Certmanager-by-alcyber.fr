@@ -25,11 +25,11 @@ import (
 const (
 	outsideAddr       = ":8444"
 	outsidePortNumber = 8444
-	outsideConns      = 500      // connexions simultanées
+	outsideConns      = 2000     // connexions simultanées : de la marge pour que quelques adresses ne saturent pas le port
 	outsidePerIP      = 50       // et par adresse : plusieurs machines peuvent partager la même box
 	outsideBody       = 64 << 10 // demande d'une machine qui n'a pas encore d'accès
 	outsideFailures   = 20       // demandes refusées, par adresse et par failWindow
-	outsideTracked    = 10000    // adresses suivies en même temps
+	outsideTracked    = 50000    // adresses suivies en même temps
 )
 
 // OutsideSettings est l'adresse publique par laquelle les machines extérieures joignent ce port.

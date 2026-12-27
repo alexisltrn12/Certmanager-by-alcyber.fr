@@ -360,7 +360,7 @@ func TestServerCAYearsAtFirstLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &testClient{t: t, h: s.routes()}
-	c.call("POST", "/api/login", map[string]any{"login": "admin", "password": startPw})
+	c.call("POST", "/api/login", map[string]any{"login": "admin", "password": firstPW(t, cfg.DataDir)})
 	if _, out := c.call("GET", "/api/state", nil); out["chooseCa"] != true {
 		t.Fatal(out)
 	}

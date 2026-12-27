@@ -377,10 +377,11 @@ main() {
   say ""
   say "Certmanager est installé dans $DIR."
   say ""
-  say "  1. Ouvrez https://${names%%,*}:8443"
+  say "  1. Lisez le mot de passe de départ (tiré au hasard) avec :"
+  say "       cd $DIR && docker compose exec certmanager cat /data/initial-password.txt"
+  say "  2. Ouvrez https://${names%%,*}:8443"
   say "     Le navigateur affiche un avertissement : c'est normal la première fois."
-  say "  2. Connectez-vous avec « admin » et « certmanager »."
-  say "  3. Choisissez tout de suite votre mot de passe : celui de départ est public."
+  say "  3. Connectez-vous avec « admin » et ce mot de passe, puis changez-le tout de suite."
 }
 
 # Sur la dernière ligne : un téléchargement coupé en route ne lance rien.

@@ -34,9 +34,8 @@ const (
 	enrollTTL     = time.Hour
 	initialPwFile = "initial-password.txt"
 
-	// Compte local. Le mot de passe de départ est public : rien n'est accessible avant de l'avoir changé.
+	// Compte local. Le mot de passe de départ est tiré au hasard (voir New) ; rien n'est accessible avant de l'avoir changé.
 	adminLogin = "admin"
-	startPw    = "certmanager"
 	localAdmin = "l'administrateur local"
 )
 
@@ -107,9 +106,17 @@ func New(cfg *Config) (*Server, error) {
 		return nil, err
 	}
 	if st.View().AdminHash == "" {
-		if err := st.Update(func(d *DB) error { d.AdminHash, d.MustChange = hashPassword(startPw), true; return nil }); err != nil {
+		// Mot de passe de départ tiré au hasard, écrit dans un fichier lisible par le seul
+		// propriétaire : il n'est jamais connu d'avance. Il reste à changer à la première connexion.
+		pw := newSecret()[:20]
+		if err := st.Update(func(d *DB) error { d.AdminHash, d.MustChange = hashPassword(pw), true; return nil }); err != nil {
 			return nil, err
 		}
+		path := filepath.Join(s.cfg.DataDir, initialPwFile)
+		if err := WriteFileAtomic(path, []byte(pw+"\n"), 0o600); err != nil {
+			return nil, err
+		}
+		log.Printf("Mot de passe de départ du compte « %s » écrit dans %s", adminLogin, path)
 	}
 	return s, nil
 }
@@ -195,7 +202,7 @@ func (s *Server) Run(ctx context.Context) error {
 	}
 	log.Printf("Interface disponible sur %s", s.interfaceURL())
 	if s.store.View().MustChange {
-		log.Printf("Première connexion : identifiant « %s », mot de passe « %s ». Changez-le tout de suite : il est connu de tous.", adminLogin, startPw)
+		log.Printf("Première connexion : identifiant « %s ». Le mot de passe de départ est dans le fichier %s du dossier de données. Changez-le tout de suite.", adminLogin, initialPwFile)
 	}
 	var err error
 	select {

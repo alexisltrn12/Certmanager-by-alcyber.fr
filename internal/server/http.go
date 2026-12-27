@@ -491,7 +491,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) (any, error) {
 	if err := readJSON(r, &in); err != nil {
 		return nil, err
 	}
-	x := session{role: roleAdmin, login: adminLogin}
+	x := session{role: roleAdmin} // login vide : c'est l'administrateur local (voir l'invariant plus haut)
 	var err error
 	// Un identifiant vide désigne aussi le compte local, comme avant la 1.12.
 	if login := strings.TrimSpace(in.Login); login != "" && !strings.EqualFold(login, adminLogin) {

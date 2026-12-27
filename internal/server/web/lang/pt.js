@@ -948,6 +948,7 @@ loadCatalog({
   "Documentation": "Documentação (em francês)"
  },
  "server": {
+  "{0} existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser": "{0} já existe e não é um certificado nem uma chave: o agente recusa-se a substituí-lo",
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "a duração da autoridade deve estar entre 1 e 100 anos",
   "la durée des certificats doit être comprise entre 1 et 36500 jours": "a duração dos certificados deve estar entre 1 e 36500 dias",
   "Durée des certificats de l'autorité interne {0} réglée sur {1} jour(s) par {2}": "Duração dos certificados da autoridade interna {0} definida para {1} dia(s) por {2}",

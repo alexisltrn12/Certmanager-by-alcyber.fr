@@ -948,6 +948,7 @@ loadCatalog({
   "Documentation": "Documentation (in French)"
  },
  "server": {
+  "{0} existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser": "{0} already exists and is not a certificate or a key: the agent refuses to overwrite it",
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "the lifetime of the authority must be between 1 and 100 years",
   "la durée des certificats doit être comprise entre 1 et 36500 jours": "the lifetime of the certificates must be between 1 and 36500 days",
   "Durée des certificats de l'autorité interne {0} réglée sur {1} jour(s) par {2}": "Lifetime of the certificates of internal authority {0} set to {1} day(s) by {2}",

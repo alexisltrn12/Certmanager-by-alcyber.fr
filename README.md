@@ -538,6 +538,10 @@ l'annuaire qui porte ce nom ne peut donc pas se connecter.
 Un opérateur choisit sur quel serveur relié un certificat est installé, avec sa clé : celui qui administre cette machine
 peut donc la lire. Ne donnez pas ce rôle à quelqu'un qui administre un serveur relié sans avoir droit à toutes les clés.
 
+Depuis la 2.0.1, un opérateur n'importe une nouvelle version que d'un certificat lui-même importé, et venant d'une autorité
+reconnue ou de la même autorité que le précédent. Pour une autorité interne, joignez son certificat au fichier. Le certificat
+de l'interface et ceux obtenus par une source sont réservés aux administrateurs.
+
 **Depuis une version antérieure à la 1.14 :** les membres du groupe déjà choisi restent administrateurs. À leur prochaine
 connexion, ils doivent activer la double authentification. Ajoutez ensuite les deux autres groupes avec « Modifier ».
 

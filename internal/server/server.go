@@ -36,6 +36,7 @@ const (
 
 	// Compte local. Le mot de passe de départ est tiré au hasard (voir New) ; rien n'est accessible avant de l'avoir changé.
 	adminLogin = "admin"
+	oldStartPw = "certmanager" // celui des versions antérieures à la 2.0
 	localAdmin = "l'administrateur local"
 )
 
@@ -105,7 +106,8 @@ func New(cfg *Config) (*Server, error) {
 	if s.tls, err = s.newTLSManager(cfg); err != nil {
 		return nil, err
 	}
-	if st.View().AdminHash == "" {
+	// Avant la 2.0, le mot de passe de départ était le même partout : s'il est encore en place, il est remplacé.
+	if db := st.View(); db.AdminHash == "" || db.MustChange && checkPassword(db.AdminHash, oldStartPw) {
 		// Mot de passe de départ tiré au hasard, écrit dans un fichier lisible par le seul
 		// propriétaire : il n'est jamais connu d'avance. Il reste à changer à la première connexion.
 		pw := newSecret()[:20]

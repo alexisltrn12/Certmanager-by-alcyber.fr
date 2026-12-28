@@ -972,6 +972,11 @@ loadCatalog({
  "server": {
   "seul un administrateur peut indiquer un chemin de fichier : un opérateur installe par un site géré": "solo un amministratore può indicare un percorso di file: un operatore installa tramite un sito gestito",
   "le contrôle est limité à la machine elle-même : {0} n'y mène pas": "il controllo è limitato alla macchina stessa: {0} non punta a essa",
+  "seul un administrateur peut importer une nouvelle version de ce certificat": "solo un amministratore può importare una nuova versione di questo certificato",
+  "ce certificat ne vient pas de la même autorité que le précédent : joignez le certificat de l'autorité, ou demandez à un administrateur": "questo certificato non proviene dalla stessa autorità del precedente: allegate il certificato dell'autorità o chiedete a un amministratore",
+  "{0} contient des autorités reconnues par cette machine : l'agent refuse d'y toucher": "{0} contiene autorità riconosciute da questa macchina: l'agente rifiuta di modificarlo",
+  "{0} n'est pas utilisé par ce site": "{0} non è utilizzato da questo sito",
+  "retour en arrière refusé : ce n'est pas un site géré": "ripristino rifiutato: non è un sito gestito",
   "{0} existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser": "{0} esiste già e non è un certificato né una chiave: l'agente rifiuta di sovrascriverlo",
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "la durata dell'autorità deve essere compresa tra 1 e 100 anni",
   "la durée des certificats doit être comprise entre 1 et 36500 jours": "la durata dei certificati deve essere compresa tra 1 e 36500 giorni",

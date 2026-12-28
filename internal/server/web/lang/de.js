@@ -972,6 +972,11 @@ loadCatalog({
  "server": {
   "seul un administrateur peut indiquer un chemin de fichier : un opérateur installe par un site géré": "nur ein Administrator kann einen Dateipfad angeben: ein Operator installiert über eine verwaltete Website",
   "le contrôle est limité à la machine elle-même : {0} n'y mène pas": "die Prüfung ist auf den eigenen Rechner beschränkt: {0} verweist nicht darauf",
+  "seul un administrateur peut importer une nouvelle version de ce certificat": "nur ein Administrator kann eine neue Version dieses Zertifikats importieren",
+  "ce certificat ne vient pas de la même autorité que le précédent : joignez le certificat de l'autorité, ou demandez à un administrateur": "dieses Zertifikat stammt nicht von derselben Zertifizierungsstelle wie das vorherige: Fügen Sie das Zertifikat der Zertifizierungsstelle bei oder fragen Sie einen Administrator",
+  "{0} contient des autorités reconnues par cette machine : l'agent refuse d'y toucher": "{0} enthält Zertifizierungsstellen, denen dieser Rechner vertraut: der Agent ändert daran nichts",
+  "{0} n'est pas utilisé par ce site": "{0} wird von dieser Website nicht verwendet",
+  "retour en arrière refusé : ce n'est pas un site géré": "Zurücksetzen abgelehnt: Dies ist keine verwaltete Website",
   "{0} existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser": "{0} existiert bereits und ist weder ein Zertifikat noch ein Schlüssel: der Agent überschreibt sie nicht",
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "die Laufzeit der Zertifizierungsstelle muss zwischen 1 und 100 Jahren liegen",
   "la durée des certificats doit être comprise entre 1 et 36500 jours": "die Laufzeit der Zertifikate muss zwischen 1 und 36500 Tagen liegen",

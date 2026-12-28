@@ -2,6 +2,7 @@ package server
 
 import (
 	"cmp"
+	"crypto/x509"
 	"embed"
 	"encoding/base64"
 	"encoding/json"
@@ -799,6 +800,12 @@ func (s *Server) certImport(_ http.ResponseWriter, r *http.Request) (any, error)
 		if c == nil {
 			return nil, errNotFound
 		}
+		if x, _ := s.session(r); x.role < roleAdmin {
+			more, _ := pki.ParseCerts([]byte(in.Pem)) // avec l'autorité elle-même, si elle est jointe
+			if err := operatorImport(s.store.View(), c, m, more); err != nil {
+				return nil, err
+			}
+		}
 		return nil, s.addVersion(r, c.ID, certs, m.Key, c.Domains)
 	}
 	c := &Certificate{Name: in.Name, Source: "import", Domains: sans(m.Leaf)}
@@ -813,6 +820,41 @@ func (s *Server) certImport(_ http.ResponseWriter, r *http.Request) (any, error)
 		return nil, err
 	}
 	return map[string]string{"id": c.ID}, nil
+}
+
+// operatorImport dit si un opérateur peut remplacer c par m : il choisit la clé, qui part sur toutes les machines. Il renouvelle
+// donc un certificat importé, auprès de la même autorité ou d'une autorité reconnue ; le reste revient à un administrateur.
+func operatorImport(db *DB, c *Certificate, m *pki.Material, more []*x509.Certificate) error {
+	if c.Source != "import" || db.Web != nil && db.Web.CertID == c.ID {
+		return httpError{403, "seul un administrateur peut importer une nouvelle version de ce certificat"}
+	}
+	cur := c.Current()
+	if cur == nil {
+		return nil
+	}
+	if trustedLeaf(m) {
+		return nil
+	}
+	old, err := pki.ParseCerts([]byte(cur.LeafPEM + cur.ChainPEM))
+	if err != nil {
+		return err
+	}
+	for _, ca := range slices.Concat(old[1:], m.Chain, more) {
+		if ca.IsCA && old[0].CheckSignatureFrom(ca) == nil && m.Leaf.CheckSignatureFrom(ca) == nil {
+			return nil
+		}
+	}
+	return httpError{403, "ce certificat ne vient pas de la même autorité que le précédent : joignez le certificat de l'autorité, ou demandez à un administrateur"}
+}
+
+// trustedLeaf dit si une autorité reconnue par ce serveur a signé le certificat.
+func trustedLeaf(m *pki.Material) bool {
+	pool := x509.NewCertPool()
+	for _, c := range m.Chain {
+		pool.AddCert(c)
+	}
+	_, err := m.Leaf.Verify(x509.VerifyOptions{Intermediates: pool})
+	return err == nil
 }
 
 func (s *Server) createCert(c *Certificate) error {

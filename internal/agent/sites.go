@@ -498,14 +498,21 @@ func (c *Config) prepareSite(ctx context.Context, d proto.Deployment, m *pki.Mat
 			return nil, errors.New("la configuration n'utilise plus ce certificat : si c'est voulu, retirez ce déploiement")
 		}
 		to = map[string]string{}
+		used := map[string]bool{}
 		for _, e := range s.edits {
 			for _, k := range []string{"cert", "key", "chain"} {
 				if p[k+"_path"] != "" && w.onHost(e.path) == p[k+"_path"] {
-					to[e.path] = w.seen(p["old_"+k])
+					to[e.path], used[k] = w.seen(p["old_"+k]), true
 				}
 			}
 			if !safePath.MatchString(to[e.path]) {
 				return nil, errors.New("la configuration a été modifiée depuis l'installation : le retour doit se faire à la main")
+			}
+		}
+		// Ces fichiers seront effacés : ils doivent être ceux que ce site utilise.
+		for _, k := range []string{"cert", "key", "chain"} {
+			if p[k+"_path"] != "" && !used[k] {
+				return nil, fmt.Errorf("%s n'est pas utilisé par ce site", p[k+"_path"])
 			}
 		}
 	} else {
@@ -572,6 +579,9 @@ func (c *Config) undoSite(ctx context.Context, d proto.Deployment) (string, erro
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Minute)
 	defer cancel()
 	p := d.Params
+	if p["site_id"] == "" {
+		return "", errors.New("retour en arrière refusé : ce n'est pas un site géré")
+	}
 	if !exists(p["cert_path"]) {
 		return "rien à remettre : le site n'avait pas été modifié", nil
 	}
@@ -602,6 +612,9 @@ func (c *Config) undoSite(ctx context.Context, d proto.Deployment) (string, erro
 				continue
 			}
 			f = p[k]
+		}
+		if s, err := in.snapshot(f); err != nil || !s.exists || s.link != "" || !isCertOrKey(s.data, false) || isStore(s.data) {
+			continue // jamais autre chose qu'un certificat ou une clé
 		}
 		in.remove(f)
 	}

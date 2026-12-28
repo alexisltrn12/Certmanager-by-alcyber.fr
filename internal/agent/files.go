@@ -3,12 +3,14 @@ package agent
 import (
 	"bytes"
 	"context"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -185,6 +187,47 @@ func isCertOrKey(data []byte, bin bool) bool {
 	return err == nil
 }
 
+var (
+	// Dossiers d'où la machine tire ses autorités reconnues : rien n'y est écrit.
+	storeDirs = []string{"/etc/pki/ca-trust", "/etc/ca-certificates", "/usr/share/ca-certificates", "/usr/local/share/ca-certificates", "/usr/share/pki"}
+	// Dossiers partagés entre ces autorités et les certificats des services : une autorité n'y est pas écrite.
+	mixedDirs  = []string{"/etc/ssl/certs", "/etc/pki/tls/certs"}
+	storeNames = []string{"ca-certificates.crt", "ca-bundle.crt", "ca-bundle.trust.crt", "tls-ca-bundle.pem", "ca-bundle.pem"}
+	hashName   = regexp.MustCompile(`^[0-9a-f]{8}\.r?[0-9]+$`) // nom sous lequel OpenSSL cherche une autorité
+)
+
+func inDirs(path string, dirs []string) bool {
+	return slices.ContainsFunc(dirs, func(d string) bool {
+		if real, err := filepath.EvalSymlinks(d); err == nil {
+			d = real
+		}
+		_, ok := below(d, path)
+		return ok
+	})
+}
+
+// checkTrust refuse un emplacement qui changerait les autorités reconnues par la machine.
+func checkTrust(path string, leaf *x509.Certificate) error {
+	base := filepath.Base(path)
+	if slices.Contains(storeNames, base) || path == "/etc/ssl/cert.pem" || path == "/etc/pki/tls/cert.pem" || hashName.MatchString(base) || inDirs(path, storeDirs) ||
+		leaf.IsCA && inDirs(path, mixedDirs) {
+		return fmt.Errorf("%s contient des autorités reconnues par cette machine : l'agent refuse d'y toucher", path)
+	}
+	return nil
+}
+
+// isStore reconnaît une liste d'autorités : un certificat de service, même avec sa chaîne, n'a pas plusieurs racines.
+func isStore(data []byte) bool {
+	certs, _ := pki.ParseCerts(data)
+	n := 0
+	for _, c := range certs {
+		if c.IsCA && bytes.Equal(c.RawIssuer, c.RawSubject) {
+			n++
+		}
+	}
+	return n > 1
+}
+
 func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bundle, m *pki.Material) (string, error) {
 	p := d.Params
 	setOwner, err := ownerFunc(p["owner"], p["group"])
@@ -295,7 +338,26 @@ func (c *Config) applyFiles(ctx context.Context, d proto.Deployment, b *proto.Bu
 		}
 		// On n'écrase un fichier déjà présent que s'il est lui-même un certificat ou une clé : jamais un
 		// fichier de configuration, un script ou le magasin de confiance de la machine.
-		if f.guard && s.exists && s.link == "" && !isCertOrKey(s.data, f.bin) {
+		if f.guard {
+			if err := checkTrust(f.path, m.Leaf); err != nil {
+				return "", err
+			}
+		}
+		old := s.data
+		if f.guard && s.link != "" { // le lien serait remplacé : ce qu'il désigne compte autant qu'un fichier
+			if real, err := filepath.EvalSymlinks(f.path); err == nil {
+				if err := checkTrust(real, m.Leaf); err != nil {
+					return "", err
+				}
+				if old, err = readFile(real, maxConfSize); err != nil {
+					return "", err
+				}
+			}
+		}
+		if f.guard && s.exists && isStore(old) {
+			return "", fmt.Errorf("%s contient des autorités reconnues par cette machine : l'agent refuse d'y toucher", f.path)
+		}
+		if f.guard && s.exists && !isCertOrKey(old, f.bin) {
 			return "", fmt.Errorf("%s existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser", f.path)
 		}
 		undo, data = append(undo, s), append(data, f.data)

@@ -972,6 +972,11 @@ loadCatalog({
  "server": {
   "seul un administrateur peut indiquer un chemin de fichier : un opérateur installe par un site géré": "only an administrator can give a file path: an operator installs through a managed site",
   "le contrôle est limité à la machine elle-même : {0} n'y mène pas": "the check is limited to the machine itself: {0} does not point to it",
+  "seul un administrateur peut importer une nouvelle version de ce certificat": "only an administrator can import a new version of this certificate",
+  "ce certificat ne vient pas de la même autorité que le précédent : joignez le certificat de l'autorité, ou demandez à un administrateur": "this certificate does not come from the same authority as the previous one: include the authority's certificate, or ask an administrator",
+  "{0} contient des autorités reconnues par cette machine : l'agent refuse d'y toucher": "{0} contains authorities trusted by this machine: the agent refuses to touch it",
+  "{0} n'est pas utilisé par ce site": "{0} is not used by this site",
+  "retour en arrière refusé : ce n'est pas un site géré": "rollback refused: this is not a managed site",
   "{0} existe déjà et n'est pas un certificat ni une clé : l'agent refuse de l'écraser": "{0} already exists and is not a certificate or a key: the agent refuses to overwrite it",
   "la durée de l'autorité doit être comprise entre 1 et 100 ans": "the lifetime of the authority must be between 1 and 100 years",
   "la durée des certificats doit être comprise entre 1 et 36500 jours": "the lifetime of the certificates must be between 1 and 36500 days",

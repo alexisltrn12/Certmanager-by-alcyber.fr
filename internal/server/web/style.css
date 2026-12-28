@@ -239,12 +239,10 @@ textarea { min-height: 7rem; resize: vertical; font-size: .95rem; }
 summary { cursor: pointer; font-weight: 600; }
 details[open] summary { margin-bottom: .6rem; }
 .foot { display: flex; flex-wrap: wrap; gap: .6rem; justify-content: flex-end; }
-.menu { position: relative; display: inline-block; }
-.menu > summary { list-style: none; min-height: 2.75rem; padding: .45rem .85rem; letter-spacing: .1em; }
-.menu > summary::-webkit-details-marker { display: none; }
-.menu > summary::marker { content: ""; }
-.menu[open] > summary { margin-bottom: 0; background: var(--well); border-color: var(--edge); }
-.menu .pop { position: fixed; z-index: 10; min-width: 11rem; display: flex; flex-direction: column; gap: .2rem; padding: .35rem; background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r-s); box-shadow: var(--float); }
+.menu { display: inline-block; }
+.menu > .dots { min-height: 2.75rem; padding: .45rem .85rem; letter-spacing: .1em; }
+.menu .pop { position: fixed; inset: auto; margin: 0; z-index: 10; min-width: 11rem; display: flex; flex-direction: column; gap: .2rem; padding: .35rem; background: var(--sheet); border: 1px solid var(--rule); border-radius: var(--r-s); box-shadow: var(--float); }
+.menu .pop:not(:popover-open) { display: none; }
 .menu .pop .btn { justify-content: flex-start; width: 100%; border-color: transparent; background: none; }
 .menu .pop .btn:hover { background: var(--well); border-color: transparent; }
 .menu .pop .btn.danger:hover { background: color-mix(in srgb, var(--bad) 8%, var(--sheet)); }

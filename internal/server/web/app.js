@@ -233,18 +233,27 @@ const searchBox = (id, placeholder, get, set) => h("div", { class: "tools" }, h(
 const moreMenu = (...actions) => {
   const items = actions.filter(Boolean);
   if (!items.length) return null;
-  const pop = h("div", { class: "pop" }, items);
-  const d = h("details", { class: "menu" },
-    h("summary", { class: "btn", "aria-label": T`Plus d'actions`, title: T`Plus d'actions` }, "…"), pop);
-  // La carte a overflow:hidden : le menu est placé en position fixe pour ne pas être rogné.
-  const place = () => { const r = d.firstChild.getBoundingClientRect(); pop.style.left = Math.max(8, r.right - pop.offsetWidth) + "px"; pop.style.top = (r.bottom + 4) + "px"; };
-  const follow = () => { if (d.open) place(); };
-  d.addEventListener("toggle", () => {
-    if (d.open) { place(); addEventListener("scroll", follow, true); addEventListener("resize", follow); }
+  // La carte a « isolation: isolate » et « overflow: hidden » : chaque carte forme
+  // son propre contexte d'empilement, donc un simple position:fixed reste rogné et
+  // passe derrière la carte suivante. On rend le menu dans la « top layer » du
+  // navigateur (attribut popover), qui échappe à tout rognage et empilement.
+  const id = "menu-" + Math.random().toString(36).slice(2, 9);
+  const pop = h("div", { class: "pop", id, popover: "auto" }, items);
+  const btn = h("button", { class: "btn dots", type: "button", popovertarget: id, "aria-label": T`Plus d'actions`, title: T`Plus d'actions` }, "…");
+  const place = () => {
+    const r = btn.getBoundingClientRect(), w = pop.offsetWidth, ht = pop.offsetHeight;
+    let top = r.bottom + 4;
+    if (top + ht > innerHeight - 8 && r.top - 4 - ht > 8) top = r.top - 4 - ht; // pas de place en dessous : on remonte
+    pop.style.left = Math.max(8, Math.min(r.right - w, innerWidth - 8 - w)) + "px";
+    pop.style.top = Math.max(8, top) + "px";
+  };
+  const follow = () => { if (pop.matches(":popover-open")) place(); };
+  pop.addEventListener("toggle", (e) => {
+    if (e.newState === "open") { place(); addEventListener("scroll", follow, true); addEventListener("resize", follow); }
     else { removeEventListener("scroll", follow, true); removeEventListener("resize", follow); }
   });
-  pop.addEventListener("click", () => { d.open = false; });
-  return d;
+  pop.addEventListener("click", () => pop.hidePopover());
+  return h("span", { class: "menu" }, btn, pop);
 };
 // tag : range une carte de réglages dans un onglet (ignoré si la carte est absente).
 const tag = (name, el) => { if (el) el.dataset.tab = name; return el; };
